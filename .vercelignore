@@ -1,0 +1,47 @@
+# ==============================================================================
+# SAVATCHI - Vercel Deployment Ignore File (.vercelignore)
+# ==============================================================================
+
+# 1. Environment variables & secrets (Configured securely in Vercel Project Settings)
+.env
+.env.*
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+
+# 2. Backups & historical data
+/backups/
+
+# 3. Supabase local temp files & migrations
+/supabase/.temp/
+/supabase/
+
+# 4. Audit, debug and diagnostic scripts
+/audit_*.js
+/debug_*.js
+/inspect_*.js
+/run_*.js
+/fix_*.js
+/server/
+
+# 5. Local audit reports & markdown logs
+/*.md
+
+# 6. Automated tests, runner scripts, & test results
+/test_*.js
+/test_*.cjs
+/run_all_tests.js
+/test_results_summary.json
+/test_standalone_sidebar.html
+
+# 7. Scratch, IDE and temporary workspace files
+/scratch/
+/.cursor/
+/.vscode/
+/.idea/
+*.log
+*.tmp
+.DS_Store
+Thumbs.db
+desktop.ini

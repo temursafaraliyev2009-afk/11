@@ -38,7 +38,18 @@ import { isAccountStoreOwner, updateUserRoleInSystem } from '../services/account
 import {
   syncStoreEmployeesWithAcceptedInvitations,
   getOwnerEmployeesAsync,
+  fetchOwnerEmployeesCloud,
+  verifyEmployeeMembershipCloud,
+  getUserMailMessagesAsync,
+  syncSingleInvitationRowToLocalStorage,
+  removeInvitationFromLocalStorage,
   deactivateStoreEmployeeInvitations,
+  markEmployeeDeletedOwnerWide,
+  removeEmployeeFromOwnerLocalStores,
+  getCombinedDeletedEmployees,
+  isEmployeeInDeletedList,
+  isEmployeeMatch,
+  getOwnerDeletedEmployeesKey,
   saveStoreEmployeesToStorage,
   removeStoreEmployeeCloud
 } from '../services/mailService';
@@ -143,10 +154,11 @@ export const loadUserStoresFromStorage = (userId, userEmail = null) => {
 
   try {
     let stores = [];
+    let userScopedRaw = null;
     if (strUserId) {
-      const userScoped = localStorage.getItem(getUserStoresKey(strUserId));
-      if (userScoped) {
-        const parsed = JSON.parse(userScoped);
+      userScopedRaw = localStorage.getItem(getUserStoresKey(strUserId));
+      if (userScopedRaw) {
+        const parsed = JSON.parse(userScopedRaw);
         if (Array.isArray(parsed)) stores = [...parsed];
       }
     }
@@ -164,23 +176,13 @@ export const loadUserStoresFromStorage = (userId, userEmail = null) => {
       }
     }
 
-    // O'chirilgan xodimlik do'konlarini xavfsiz tozalash (Talab 2, 9)
+    const empCandidate = { id: strUserId, accountId: strUserId, userId: strUserId, email: normEmail };
+
+    // O'chirilgan xodimlik do'konlarini (ham store, ham owner darajasida) xavfsiz tozalash
     stores = stores.filter(s => {
       if (!s.isEmployeeStore && s.role !== 'Xodim') return true;
-      try {
-        const rawDel = localStorage.getItem(`savatchi_deleted_employees_${s.id}`);
-        if (rawDel) {
-          const delList = JSON.parse(rawDel);
-          if (Array.isArray(delList)) {
-            const isDel = delList.some(d =>
-              (strUserId && (d.accountId === strUserId || d.id === strUserId)) ||
-              (normEmail && d.email && d.email.trim().toLowerCase() === normEmail)
-            );
-            if (isDel) return false;
-          }
-        }
-      } catch (e) {}
-      return true;
+      const combinedDel = getCombinedDeletedEmployees(s.id, s.ownerId);
+      return !isEmployeeInDeletedList(empCandidate, combinedDel);
     });
 
     // 1. Xodim sifatida qabul qilingan takliflar orqali do'konlarni qo'shish (ID va EMAIL bo'yicha)
@@ -199,20 +201,8 @@ export const loadUserStoresFromStorage = (userId, userEmail = null) => {
           });
 
           acceptedInvites.forEach(inv => {
-            // O'chirilgan xodimlar ro'yxatini tekshirish
-            let isDeleted = false;
-            try {
-              const rawDel = localStorage.getItem(`savatchi_deleted_employees_${inv.storeId}`);
-              if (rawDel) {
-                const delList = JSON.parse(rawDel);
-                if (Array.isArray(delList)) {
-                  isDeleted = delList.some(d =>
-                    (strUserId && (d.accountId === strUserId || d.id === strUserId)) ||
-                    (normEmail && d.email && d.email.trim().toLowerCase() === normEmail)
-                  );
-                }
-              }
-            } catch (e) {}
+            const combinedDel = getCombinedDeletedEmployees(inv.storeId, inv.fromUser?.id);
+            const isDeleted = isEmployeeInDeletedList(empCandidate, combinedDel);
 
             if (!isDeleted && !stores.some(s => s.id === inv.storeId)) {
               stores.push({
@@ -237,22 +227,6 @@ export const loadUserStoresFromStorage = (userId, userEmail = null) => {
         if (key && key.startsWith('savatchi_employees_')) {
           const sId = key.replace('savatchi_employees_', '');
 
-          // O'chirilgan xodimlar ro'yxatini tekshirish
-          let isDel = false;
-          try {
-            const rawDel = localStorage.getItem(`savatchi_deleted_employees_${sId}`);
-            if (rawDel) {
-              const delList = JSON.parse(rawDel);
-              if (Array.isArray(delList)) {
-                isDel = delList.some(d =>
-                  (strUserId && (d.accountId === strUserId || d.id === strUserId)) ||
-                  (normEmail && d.email && d.email.trim().toLowerCase() === normEmail)
-                );
-              }
-            }
-          } catch (e) {}
-          if (isDel) continue;
-
           const rawEmps = localStorage.getItem(key);
           if (rawEmps) {
             const empList = JSON.parse(rawEmps);
@@ -265,17 +239,19 @@ export const loadUserStoresFromStorage = (userId, userEmail = null) => {
               );
               if (foundEmp && !stores.some(s => s.id === sId)) {
                 let storeMeta = null;
+                let resolvedOwnId = foundEmp.ownerId || null;
                 try {
                   const rawAllMsgs = localStorage.getItem('savatchi_mail_messages');
                   if (rawAllMsgs) {
                     const allM = JSON.parse(rawAllMsgs);
                     const inv = allM.find(m => m.storeId === sId);
                     if (inv) {
+                      resolvedOwnId = resolvedOwnId || inv.fromUser?.id;
                       storeMeta = {
                         id: sId,
                         name: inv.storeName || 'Savatchi Do‘koni',
                         type: inv.storeType || 'food',
-                        ownerId: inv.fromUser?.id,
+                        ownerId: resolvedOwnId,
                         ownerEmail: inv.fromUser?.email,
                         role: foundEmp.role || 'Xodim',
                         isEmployeeStore: true
@@ -284,11 +260,15 @@ export const loadUserStoresFromStorage = (userId, userEmail = null) => {
                   }
                 } catch (e) {}
 
+                const combinedDel = getCombinedDeletedEmployees(sId, resolvedOwnId);
+                if (isEmployeeInDeletedList(empCandidate, combinedDel)) continue;
+
                 if (!storeMeta) {
                   storeMeta = {
                     id: sId,
                     name: 'Savatchi Do‘koni',
                     type: 'food',
+                    ownerId: resolvedOwnId || undefined,
                     role: foundEmp.role || 'Xodim',
                     isEmployeeStore: true
                   };
@@ -312,9 +292,16 @@ export const loadUserStoresFromStorage = (userId, userEmail = null) => {
       });
 
       employeeOwners.forEach(ownId => {
+        // Agar xodim ushbu egadan o'chirilgan bo'lsa, hech qanday do'kon qo'shilmaydi
+        if (isEmployeeInDeletedList(empCandidate, getCombinedDeletedEmployees(null, ownId))) {
+          return;
+        }
         const ownerActiveId = localStorage.getItem(getActiveStoreKey(ownId)) ||
                               localStorage.getItem(`savatchi_owner_${ownId}_active_store`);
         if (ownerActiveId && !stores.some(s => s.id === ownerActiveId)) {
+          if (isEmployeeInDeletedList(empCandidate, getCombinedDeletedEmployees(ownerActiveId, ownId))) {
+            return;
+          }
           let ownerStoreObj = null;
           const rawOwnerStores = localStorage.getItem(getUserStoresKey(ownId));
           if (rawOwnerStores) {
@@ -342,7 +329,7 @@ export const loadUserStoresFromStorage = (userId, userEmail = null) => {
       });
     } catch (e) {}
 
-    if (stores.length > 0 && strUserId) {
+    if (strUserId && (stores.length > 0 || userScopedRaw !== null)) {
       localStorage.setItem(getUserStoresKey(strUserId), JSON.stringify(stores));
     }
     return stores;
@@ -943,29 +930,31 @@ export const StoreProvider = ({ children }) => {
       // ── OWNER-WIDE STAFFING (2.0): Cloud xodimlarini Owner UUID bo'yicha yuklash ──
       // loadStoreData'dan farqli ravishda, bu owner_id bo'yicha filtr qilib
       // Owner'ning BARCHA do'konlaridagi xodimlarni olib keladi.
+      // Cloud so'rov muvaffaqiyatli bo'lsa (hatto [] qaytarsa ham) keshdan o'chirilgan
+      // xodimlarni tozalab, haqiqiy jamoa bilan sinxronlaydi.
       const ownerForEmployees = currentStore?.ownerId || (isOwner ? currentUserId : null);
       if (ownerForEmployees) {
-        getOwnerEmployeesAsync(ownerForEmployees).then((cloudEmployees) => {
+        fetchOwnerEmployeesCloud(ownerForEmployees).then(({ ok, employees: cloudEmployees }) => {
           if (currentStore?.id !== sId) return;
-          if (!cloudEmployees || cloudEmployees.length === 0) return;
+          if (!ok) return;
 
-          setEmployees(prev => {
-            const merged = Array.isArray(prev) ? [...prev] : [];
-            cloudEmployees.forEach(ce => {
-              const exists = merged.some(e =>
-                (e.email && ce.email && e.email.toLowerCase() === ce.email.toLowerCase()) ||
-                (e.accountId && ce.accountId && e.accountId === ce.accountId) ||
-                (e.id && ce.id && e.id === ce.id)
-              );
-              if (!exists) {
-                merged.push(ce);
-              }
-            });
-            return sanitizeStoreEmployees(merged, currentStore?.ownerId, currentStore?.ownerEmail);
-          });
+          const deletedList = getCombinedDeletedEmployees(sId, ownerForEmployees);
+          const cleanCloud = (cloudEmployees || []).filter(ce => !isEmployeeInDeletedList(ce, deletedList));
+          const sanitizedCloud = sanitizeStoreEmployees(cleanCloud, currentStore?.ownerId, currentStore?.ownerEmail);
+
+          setEmployees(sanitizedCloud);
+          saveStoreEmployeesToStorage(sId, sanitizedCloud);
+          try {
+            localStorage.setItem(getEmployeesKey(ownerForEmployees, sId), JSON.stringify(sanitizedCloud));
+          } catch (e) {}
         }).catch(() => {
           // Cloud xatolik bo'lsa jim o'tkazamiz
         });
+
+        // Boshqa qurilmada bekor qilingan takliflar mahalliy pochta keshida qolib ketmasligi uchun
+        if (authUser) {
+          getUserMailMessagesAsync(authUser, { silent: false }).catch(() => {});
+        }
       }
     }
   }, [currentStore?.id, currentStore?.ownerId, currentStore?.type, currentUserId]);
@@ -1073,7 +1062,7 @@ export const StoreProvider = ({ children }) => {
         const toEmail = (e.detail.invitation.toUser?.email || '').toLowerCase();
         const myEmail = (authUser?.email || '').toLowerCase();
         if ((toId && toId === currentUserId) || (toEmail && myEmail && toEmail === myEmail)) {
-          const reloadedStores = loadUserStoresFromStorage(currentUserId);
+          const reloadedStores = loadUserStoresFromStorage(currentUserId, authUser?.email);
           userStoresHydratedUserRef.current = currentUserId;
           setUserStores(reloadedStores);
           if (e.detail.storeId) {
@@ -1170,7 +1159,21 @@ export const StoreProvider = ({ children }) => {
     try {
       const ch = new BroadcastChannel('savatchi_store_sync');
       ch.onmessage = (e) => {
-        const { entity, storeId, senderId } = e.data || {};
+        const data = e.data || {};
+        const { type, entity, storeId, senderId, ownerId } = data;
+        if (type === 'OWNER_EMPLOYEE_REMOVED') {
+          const curOwnerId = currentStore?.ownerId || currentUserId;
+          if (ownerId && curOwnerId && String(ownerId) === String(curOwnerId)) {
+            setEmployees(prev =>
+              sanitizeStoreEmployees(
+                (prev || []).filter(emp => !isEmployeeMatch(emp, { accountId: data.employeeUserId, email: data.employeeEmail })),
+                currentStore?.ownerId,
+                currentStore?.ownerEmail
+              )
+            );
+          }
+          return;
+        }
         if (storeId && currentStore?.id && storeId === currentStore.id && senderId !== currentUserId) {
           const sId = currentStore.id;
           if (entity === 'products') {
@@ -1201,7 +1204,7 @@ export const StoreProvider = ({ children }) => {
         ch.close();
       };
     } catch (err) {}
-  }, [currentStore?.id, currentStore?.ownerId, currentUserId]);
+  }, [currentStore?.id, currentStore?.ownerId, currentStore?.ownerEmail, currentUserId]);
 
   useEffect(() => {
     const sId = currentStore?.id;
@@ -1691,11 +1694,79 @@ export const StoreProvider = ({ children }) => {
     const mins = String(now.getMinutes()).padStart(2, '0');
     const timeStr = `${hours}:${mins}`;
 
+    const hasItemsArray = Array.isArray(saleData?.items) && saleData.items.length > 0;
+    let normalizedItems = null;
+    let stockDeltaMap = new Map();
+
+    if (hasItemsArray) {
+      normalizedItems = saleData.items.map((item) => {
+        const matchedProd = item.productId ? products.find(p => p.id === item.productId) : null;
+        const qty = Math.floor(Number(item.qty));
+        if (!Number.isFinite(qty) || qty < 1) {
+          throw new Error(`"${item.productName || item.product || 'Mahsulot'}" miqdori kamida 1 bo‘lishi kerak.`);
+        }
+        const price = Number(item.price ?? matchedProd?.price ?? 0);
+        const itemTotal = item.total !== undefined ? Number(item.total) : qty * price;
+        let itemCostPrice = null;
+        let itemCostStatus = 'unknown';
+        if (item.costPrice !== undefined && item.costPrice !== null && !isNaN(Number(item.costPrice)) && Number(item.costPrice) >= 0) {
+          itemCostPrice = Number(item.costPrice);
+          itemCostStatus = 'exact';
+        } else if (matchedProd && matchedProd.costPrice !== undefined && matchedProd.costPrice !== null && !isNaN(Number(matchedProd.costPrice)) && Number(matchedProd.costPrice) >= 0) {
+          itemCostPrice = Number(matchedProd.costPrice);
+          itemCostStatus = 'exact';
+        }
+        if (item.productId && !saleData.isDebtCollection) {
+          stockDeltaMap.set(item.productId, (stockDeltaMap.get(item.productId) || 0) + qty);
+        }
+        return {
+          slotNumber: item.slotNumber || undefined,
+          productId: item.productId || null,
+          productName: item.productName || item.product || matchedProd?.name || 'Mahsulot',
+          emoji: item.emoji || matchedProd?.emoji || '📦',
+          unit: item.unit || matchedProd?.unit || 'dona',
+          qty,
+          price,
+          total: itemTotal,
+          costPrice: itemCostPrice,
+          costStatus: itemCostStatus
+        };
+      });
+
+      // Omborda yetarli qoldiq borligini har bir noyob mahsulot bo'yicha birinchi tekshiramiz (xatolikda ombor o'zgarmaydi)
+      if (!saleData.isDebtCollection) {
+        for (const [prodId, neededQty] of stockDeltaMap.entries()) {
+          const matchedProd = products.find(p => p.id === prodId);
+          if (!matchedProd) {
+            throw new Error('Tanlangan mahsulot omborda topilmadi.');
+          }
+          const available = Math.max(0, Math.floor(Number(matchedProd.stock) || 0));
+          if (neededQty > available) {
+            throw new Error(`"${matchedProd.name}" omborda yetarli emas (Qoldiq: ${available}, so‘ralgan: ${neededQty}).`);
+          }
+        }
+      }
+    } else if (saleData.productId && !saleData.isDebtCollection) {
+      const qty = Number(saleData.qty) !== undefined ? Number(saleData.qty) : 1;
+      stockDeltaMap.set(saleData.productId, qty);
+    }
+
     // Snapshot exact cost price at the moment of sale
     let costPrice = null;
     let costStatus = 'unknown';
 
-    if (saleData.costPrice !== undefined && saleData.costPrice !== null && !isNaN(Number(saleData.costPrice)) && Number(saleData.costPrice) >= 0) {
+    if (normalizedItems) {
+      const totalQty = normalizedItems.reduce((sum, it) => sum + it.qty, 0);
+      const allExact = normalizedItems.every(it => it.costStatus === 'exact');
+      if (allExact && totalQty > 0) {
+        const totalCostSum = normalizedItems.reduce((sum, it) => sum + (it.costPrice * it.qty), 0);
+        costPrice = Number((totalCostSum / totalQty).toFixed(2));
+        costStatus = 'exact';
+      } else {
+        costPrice = null;
+        costStatus = 'unknown';
+      }
+    } else if (saleData.costPrice !== undefined && saleData.costPrice !== null && !isNaN(Number(saleData.costPrice)) && Number(saleData.costPrice) >= 0) {
       costPrice = Number(saleData.costPrice);
       costStatus = 'exact';
     } else if (saleData.productId) {
@@ -1709,20 +1780,50 @@ export const StoreProvider = ({ children }) => {
       costStatus = 'not_applicable';
     }
 
+    let summaryProduct = saleData.productName || saleData.product;
+    let summaryQty = Number(saleData.qty) !== undefined ? Number(saleData.qty) : 1;
+    let summaryUnit = saleData.unit || 'dona';
+    let summaryPrice = Number(saleData.price) || 0;
+    let summaryTotal = saleData.total !== undefined ? Number(saleData.total) : (summaryQty * summaryPrice);
+    let summaryProductId = saleData.productId || null;
+    let summaryEmoji = saleData.emoji || '📦';
+
+    if (normalizedItems) {
+      summaryQty = normalizedItems.reduce((sum, it) => sum + it.qty, 0);
+      summaryTotal = normalizedItems.reduce((sum, it) => sum + it.total, 0);
+      if (normalizedItems.length === 1) {
+        summaryProductId = normalizedItems[0].productId;
+        summaryProduct = normalizedItems[0].productName;
+        summaryUnit = normalizedItems[0].unit;
+        summaryPrice = normalizedItems[0].price;
+        summaryEmoji = normalizedItems[0].emoji;
+      } else {
+        summaryProductId = null;
+        const previewNames = normalizedItems.slice(0, 3).map(it => it.productName).join(', ');
+        summaryProduct = normalizedItems.length > 3
+          ? `${previewNames} (+${normalizedItems.length - 3} ta)`
+          : previewNames;
+        summaryUnit = 'dona';
+        summaryPrice = summaryQty > 0 ? Math.round(summaryTotal / summaryQty) : 0;
+        summaryEmoji = '🛒';
+      }
+    }
+
     const newSale = {
       id: saleData.id || ('s-' + Date.now()),
       time: timeStr,
       date: getLocalDateString(now),
-      productId: saleData.productId || null,
-      product: saleData.productName || saleData.product,
-      emoji: saleData.emoji || '📦',
-      qty: Number(saleData.qty) !== undefined ? Number(saleData.qty) : 1,
-      unit: saleData.unit || 'dona',
-      price: Number(saleData.price) || 0,
+      productId: summaryProductId,
+      product: summaryProduct,
+      emoji: summaryEmoji,
+      qty: summaryQty,
+      unit: summaryUnit,
+      price: summaryPrice,
       costPrice: costPrice,
       costStatus: costStatus,
       costSnapshotDate: now.toISOString(),
-      total: saleData.total !== undefined ? Number(saleData.total) : (Number(saleData.qty) || 1) * (Number(saleData.price) || 0),
+      total: summaryTotal,
+      ...(normalizedItems ? { items: normalizedItems } : {}),
       seller: currentUserName || saleData.seller || userName || 'Foydalanuvchi',
       sellerId: currentUserId,
       paymentType: saleData.saleType === 'installment_contract' ? 'Nasiya' : (saleData.paymentType || 'Naqd'),
@@ -1734,9 +1835,44 @@ export const StoreProvider = ({ children }) => {
 
     setSales(prev => [newSale, ...prev]);
 
-    // Decrease stock if product exists and not a debt collection
-    if (saleData.productId && !saleData.isDebtCollection) {
-      adjustStock(saleData.productId, -(Number(saleData.qty) || 1), userName);
+    // Decrease stock for all sold items cleanly (aggregated per productId)
+    if (stockDeltaMap.size > 0 && !saleData.isDebtCollection) {
+      if (normalizedItems) {
+        const stockSyncTargets = [];
+        const currentStoreIdForStock = currentStore?.id;
+        for (const [prodId, deductQty] of stockDeltaMap.entries()) {
+          const curProd = products.find(p => p.id === prodId);
+          if (curProd) {
+            const oldStock = Number(curProd.stock) || 0;
+            const newStock = Math.max(0, oldStock - deductQty);
+            logActivity(userName, `${curProd.name} zaxirasini o‘zgartirdi`, `${curProd.name}: ${oldStock} → ${newStock} ${curProd.unit || 'dona'}`, 'Ombor');
+            stockSyncTargets.push({ id: prodId, newStock });
+          }
+        }
+        setProducts(prev => prev.map(p => {
+          const deductQty = stockDeltaMap.get(p.id);
+          if (!deductQty) return p;
+          const oldStock = Number(p.stock) || 0;
+          const newStock = Math.max(0, oldStock - deductQty);
+          const status = newStock > 10 ? 'Yetarli' : newStock > 0 ? 'Kam' : 'Tugagan';
+          return { ...p, stock: newStock, status, updatedAt: new Date().toISOString() };
+        }));
+        if (isSupabaseConfigured && currentStoreIdForStock && stockSyncTargets.length > 0) {
+          (async () => {
+            try {
+              if (ensureStoreFnRef.current) await ensureStoreFnRef.current();
+              for (const tStock of stockSyncTargets) {
+                await svcDB.products.updateStock(currentStoreIdForStock, tStock.id, tStock.newStock);
+              }
+            } catch (err) {
+              console.error('[Supabase multi-sale updateStock]', err?.message || err);
+              notifySyncEvent('error', { entity: 'products', action: 'updateStock', id: newSale.id, message: err?.message });
+            }
+          })();
+        }
+      } else if (saleData.productId) {
+        adjustStock(saleData.productId, -(Number(saleData.qty) || 1), userName);
+      }
     }
 
     logActivity(userName, `Savdo amalga oshirildi`, `${newSale.product}: ${newSale.total.toLocaleString()} so‘m`, 'Savdo');
@@ -2049,6 +2185,7 @@ export const StoreProvider = ({ children }) => {
       qty: orderData.qty || '10 dona',
       total: Number(orderData.total) || 0,
       status: orderData.status || 'Hali yo‘lda',
+      expectedArrivalDate: orderData.expectedArrivalDate || null,
       storeId: currentStore?.id || activeStoreId || ''
     };
 
@@ -2222,7 +2359,7 @@ export const StoreProvider = ({ children }) => {
     return newEmp;
   };
 
-  const deleteEmployee = (id, userName) => {
+  const deleteEmployee = async (id, userName) => {
     userName = currentUserName || userName || 'Foydalanuvchi';
     const emp = employees.find(e => e.id === id);
     if (!emp) return;
@@ -2250,12 +2387,34 @@ export const StoreProvider = ({ children }) => {
       throw new Error("Do‘kon egasini xodimlar ro‘yxatidan o‘chirib bo‘lmaydi!");
     }
 
-    logActivity(userName, `Xodim o‘chirildi: ${emp.name}`, `Do‘kon xodimlari ro‘yxatidan olib tashlandi`, 'Xodimlar');
+    const ownerUUID = storeOwnId || myId;
 
-    const filtered = employees.filter(e => e.id !== id);
+    // Owner'ga tegishli BARCHA do'konlar ro'yxatini yig'ish (boshqa egalarning do'konlari kirmaydi!)
+    const storedOwnerStores = ownerUUID ? loadUserStoresFromStorage(ownerUUID, authUser?.email) : [];
+    const allOwnedStoreIds = [...new Set([
+      currentStore?.id,
+      ...userStores
+        .filter(s => !s.isEmployeeStore && s.role !== 'Xodim' && (!s.ownerId || String(s.ownerId) === String(ownerUUID)))
+        .map(s => s.id),
+      ...storedOwnerStores
+        .filter(s => !s.isEmployeeStore && s.role !== 'Xodim' && (!s.ownerId || String(s.ownerId) === String(ownerUUID)))
+        .map(s => s.id)
+    ].filter(Boolean))];
+
+    // 1. Supabase Cloud RPC orqali Owner-Wide o'chirish (barcha do'konlardan olib tashlaydi)
+    if (currentStore?.id) {
+      const rpcRes = await removeStoreEmployeeCloud(currentStore.id, emp);
+      if (rpcRes && rpcRes.ok === false && rpcRes.error && !rpcRes.error.includes('Xodim topilmadi')) {
+        console.warn('[deleteEmployee] Cloud RPC xabari:', rpcRes.error);
+      }
+    }
+
+    logActivity(userName, `Xodim o‘chirildi: ${emp.name}`, `Egasining barcha do‘konlaridan olib tashlandi`, 'Xodimlar');
+
+    const filtered = employees.filter(e => e.id !== id && !isEmployeeMatch(e, emp));
     setEmployees(filtered);
 
-    // 1. Storage ga saqlash
+    // 2. Hozirgi va egasining BARCHA boshqa do'konlaridagi localStorage xodim keshini tozalash
     if (currentStore?.id) {
       saveStoreEmployeesToStorage(currentStore.id, filtered);
       try {
@@ -2264,69 +2423,92 @@ export const StoreProvider = ({ children }) => {
         }
       } catch (err) {}
     }
+    const otherOwnedStoreIds = allOwnedStoreIds.filter(sid => sid !== currentStore?.id);
+    removeEmployeeFromOwnerLocalStores(ownerUUID, otherOwnedStoreIds, emp);
 
-    // 2. Qayta tiklanishdan himoya qilish (O'chirilganlar ro'yxatiga qo'shish)
-    // Owner-Wide (2.0): Owner'ga tegishli barcha do'konlardagi deleted listga yozish
-    try {
-      const delEntry = {
-        id: emp.id,
-        accountId: emp.accountId || null,
-        email: emp.email || '',
-        name: emp.name || '',
-        deletedAt: new Date().toISOString()
-      };
-      // Hozirgi faol do'kon uchun
-      if (currentStore?.id) {
-        const delKey = `savatchi_deleted_employees_${currentStore.id}`;
-        const rawDel = localStorage.getItem(delKey);
-        let delList = rawDel ? JSON.parse(rawDel) : [];
-        if (!Array.isArray(delList)) delList = [];
-        if (!delList.some(d => d.email === delEntry.email)) {
-          delList.push(delEntry);
-          localStorage.setItem(delKey, JSON.stringify(delList));
-        }
-      }
-      // Owner'ga tegishli boshqa do'konlarga ham o'chirilganlik belgisi qo'yish
-      const ownedStoreIds = userStores
-        .filter(s => !s.isEmployeeStore && s.role !== 'Xodim')
-        .map(s => s.id)
-        .filter(sid => sid && sid !== currentStore?.id);
-      ownedStoreIds.forEach(sid => {
-        try {
-          const dk = `savatchi_deleted_employees_${sid}`;
-          const rd = localStorage.getItem(dk);
-          let dl = rd ? JSON.parse(rd) : [];
-          if (!Array.isArray(dl)) dl = [];
-          if (!dl.some(d => d.email === delEntry.email)) {
-            dl.push(delEntry);
-            localStorage.setItem(dk, JSON.stringify(dl));
+    // 3. Qayta tiklanishdan himoya (Owner-Wide + barcha tegishli do'konlar tombstone)
+    markEmployeeDeletedOwnerWide(ownerUUID, allOwnedStoreIds, emp);
+
+    // 4. Shu egaga tegishli barcha do'konlardagi pochta takliflarini bekor qilish (boshqa egalarga tegmaydi!)
+    deactivateStoreEmployeeInvitations(currentStore?.id, emp, allOwnedStoreIds, ownerUUID);
+
+    // 5. Agar bitta brauzerda xodimning mahalliy user_stores keshi bo'lsa, faqat shu egaga tegishli do'konlarni olib tashlash
+    const empStorageTargets = [emp.accountId, emp.userId, emp.id].filter(Boolean).map(v => String(v).trim());
+    [...new Set(empStorageTargets)].forEach(eTid => {
+      try {
+        const key = getUserStoresKey(eTid);
+        const raw = localStorage.getItem(key);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            const nextStores = parsed.filter(s => {
+              if (!s.isEmployeeStore && s.role !== 'Xodim') return true;
+              const matchesRemovedOwner =
+                (ownerUUID && s.ownerId && String(s.ownerId) === String(ownerUUID)) ||
+                allOwnedStoreIds.includes(s.id);
+              return !matchesRemovedOwner;
+            });
+            localStorage.setItem(key, JSON.stringify(nextStores));
+            const activeK = getActiveStoreKey(eTid);
+            const curSel = localStorage.getItem(activeK);
+            if (curSel && !nextStores.some(s => s.id === curSel)) {
+              if (nextStores[0]?.id) {
+                localStorage.setItem(activeK, nextStores[0].id);
+              } else {
+                localStorage.removeItem(activeK);
+              }
+            }
           }
-        } catch (e2) {}
-      });
-    } catch (err) {}
+        }
+      } catch (e2) {}
+    });
 
-    // 3. Pochta takliflarini yangilash (Qabul qilindi -> O'chirilgan holatga o'tkazish)
-    try {
-      if (currentStore?.id) {
-        deactivateStoreEmployeeInvitations(currentStore.id, emp);
-      }
-    } catch (err) {}
-
-    // 3.1. Supabase Cloud RPC orqali xodimni o'chirish
-    //      remove_store_employee_rpc Owner-Wide modelda barcha do'konlardan o'chiradi
-    try {
-      if (currentStore?.id) {
-        removeStoreEmployeeCloud(currentStore.id, emp).catch(() => {});
-      }
-    } catch (err) {}
-
-    // 4. O'chirilgan xodimning tizimdagi rolini "Foydalanuvchi"ga o'tkazish
-    const empAccountIdentifier = emp.accountId || emp.email;
-    if (empAccountIdentifier) {
-      updateUserRoleInSystem(empAccountIdentifier, "Foydalanuvchi");
+    // 6. Boshqa tablar va faol qurilmalardagi xodim sessiyasini xabardor qilish
+    const removalPayload = {
+      type: 'OWNER_EMPLOYEE_REMOVED',
+      ownerId: ownerUUID,
+      employeeUserId: emp.accountId || emp.userId || null,
+      employeeEmail: empEmail,
+      storeIds: allOwnedStoreIds
+    };
+    if (typeof window !== 'undefined' && typeof BroadcastChannel !== 'undefined') {
+      try {
+        const ch = new BroadcastChannel('savatchi_store_sync');
+        ch.postMessage(removalPayload);
+        ch.close();
+      } catch (e) {}
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('savatchi_owner_employee_removed', { detail: removalPayload }));
+    }
+    if (isSupabaseConfigured && supabase && ownerUUID && isValidUUID(ownerUUID)) {
+      try {
+        const rtChannel = supabase.channel(`savatchi_owner_${ownerUUID}`);
+        rtChannel.send({
+          type: 'broadcast',
+          event: 'EMPLOYEE_REMOVED',
+          payload: removalPayload
+        });
+      } catch (err) {}
     }
 
-    // 5. Agar barcha faol xodimlar o'chirilgan bo'lsa, do'kon egasining roli "Foydalanuvchi"ga o'zgartiriladi (Talab 2)
+    // 7. O'chirilgan xodimning mahalliy rolini faqat boshqa faol ishi qolmagan bo'lsa "Foydalanuvchi"ga o'tkazish
+    const empAccountIdentifier = emp.accountId || emp.userId || emp.email;
+    if (empAccountIdentifier) {
+      let hasOtherEmployer = false;
+      try {
+        const eStores = loadUserStoresFromStorage(emp.accountId || emp.userId, empEmail);
+        hasOtherEmployer = eStores.some(s => (s.isEmployeeStore || s.role === 'Xodim') && s.ownerId && String(s.ownerId) !== String(ownerUUID));
+      } catch (e) {}
+      if (!hasOtherEmployer) {
+        updateUserRoleInSystem(empAccountIdentifier, "Foydalanuvchi");
+        if (empEmail && empEmail !== empAccountIdentifier) {
+          updateUserRoleInSystem(empEmail, "Foydalanuvchi");
+        }
+      }
+    }
+
+    // 8. Agar barcha faol xodimlar o'chirilgan bo'lsa, do'kon egasining roli "Foydalanuvchi"ga o'zgartiriladi
     const remainingActive = filtered.filter(e => e.status === 'Faol');
     if (remainingActive.length === 0 && authUser?.id) {
       updateUserRoleInSystem(authUser.id, "Foydalanuvchi");
@@ -3062,7 +3244,15 @@ export const StoreProvider = ({ children }) => {
     }
 
     // 4) Agar authUser roli do'kon egasi bo'lsa:
-    if (authUser.role && OWNER_ROLES.includes(authUser.role)) {
+    // KRITIK FIX: Faqat joriy do'kon xodimlik do'koni (isEmployeeStore) yoki
+    // xodim do'koni (role === 'Xodim') bo'lmagan taqdirdagina rol asosida egalikni tasdiqlash.
+    // Aks holda sinxronlash kechikishi paytida xodim vaqtinchalik egadek ko'rinishi mumkin edi.
+    if (
+      authUser.role &&
+      OWNER_ROLES.includes(authUser.role) &&
+      !currentStore?.isEmployeeStore &&
+      currentStore?.role !== 'Xodim'
+    ) {
       return true;
     }
 
@@ -3128,36 +3318,95 @@ export const StoreProvider = ({ children }) => {
     }
   }, [currentStore?.id, currentUserId, isOwner, isEmployee, ensureCurrentStoreInCloud]);
 
-  // Restore Owner stores from Cloud if LocalStorage is empty on new login/device
+  // Restore Owner OR Employee stores from Cloud if LocalStorage is empty on new login/device
   useEffect(() => {
     if (!isSupabaseConfigured || !currentUserId || !isValidUUID(currentUserId)) return;
     if (userStores && userStores.length > 0) return;
-    if (isEmployee) return;
 
-    svcDB.stores.readOwnerStores(currentUserId).then((cloudStores) => {
-      if (cloudStores && cloudStores.length > 0) {
-        const mapped = cloudStores.map(cs => ({
-          id: cs.id,
-          name: cs.name,
-          type: cs.store_type || cs.type || 'food',
-          emoji: cs.emoji || '🏪',
-          ownerId: cs.owner_id || currentUserId,
-          ownerEmail: authUser?.email || '',
-          createdAt: cs.created_at || new Date().toISOString()
-        }));
-        setUserStores(mapped);
+    let cancelled = false;
+    (async () => {
+      try {
+        if (!isEmployee) {
+          const cloudStores = await svcDB.stores.readOwnerStores(currentUserId);
+          if (!cancelled && cloudStores && cloudStores.length > 0) {
+            const mapped = cloudStores.map(cs => ({
+              id: cs.id,
+              name: cs.name,
+              type: cs.store_type || cs.type || 'food',
+              emoji: cs.emoji || '🏪',
+              ownerId: cs.owner_id || currentUserId,
+              ownerEmail: authUser?.email || '',
+              createdAt: cs.created_at || new Date().toISOString()
+            }));
+            setUserStores(mapped);
+            userStoresHydratedUserRef.current = currentUserId;
+            try {
+              localStorage.setItem(getUserStoresKey(currentUserId), JSON.stringify(mapped));
+            } catch (e) {}
+            if (!selectedStoreId && mapped[0]?.id) {
+              setSelectedStoreId(mapped[0].id);
+            }
+            return;
+          }
+        }
+
+        // Agar foydalanuvchi boshqa qurilmadan Xodim sifatida kirgan bo'lsa (localStorage bo'sh),
+        // serverdagi faol store_employees bog'lanishidan do'konni tiklash
+        const { data: activeMemberships, error: empErr } = await supabase
+          .from('store_employees')
+          .select('store_id, owner_id, role, user_id, email, status')
+          .eq('status', 'Faol');
+
+        if (cancelled || empErr || !Array.isArray(activeMemberships)) return;
+
+        const normEmail = (currentUserEmail || '').trim().toLowerCase();
+        const myMembership = activeMemberships.find(
+          (m) =>
+            (m.user_id && String(m.user_id) === String(currentUserId)) ||
+            (normEmail && m.email && m.email.trim().toLowerCase() === normEmail)
+        );
+        if (!myMembership) return;
+
+        let targetStoreId = myMembership.store_id;
+        if (myMembership.owner_id && isValidUUID(myMembership.owner_id)) {
+          try {
+            const { data: rpcActive } = await supabase.rpc('get_owner_active_store', {
+              owner_uuid: myMembership.owner_id
+            });
+            if (rpcActive) targetStoreId = rpcActive;
+          } catch (e) {}
+        }
+
+        let storeMeta = null;
+        try {
+          storeMeta = await svcDB.stores.readEmployeeStore(targetStoreId);
+        } catch (e) {}
+
+        if (cancelled) return;
+        const empStoreObj = {
+          id: targetStoreId,
+          name: storeMeta?.name || 'Savatchi Do‘koni',
+          type: storeMeta?.type || 'food',
+          emoji: '🏪',
+          ownerId: storeMeta?.ownerId || myMembership.owner_id,
+          ownerEmail: storeMeta?.ownerEmail || '',
+          role: myMembership.role || 'Xodim',
+          isEmployeeStore: true
+        };
+        setUserStores([empStoreObj]);
         userStoresHydratedUserRef.current = currentUserId;
         try {
-          localStorage.setItem(getUserStoresKey(currentUserId), JSON.stringify(mapped));
+          localStorage.setItem(getUserStoresKey(currentUserId), JSON.stringify([empStoreObj]));
+          localStorage.setItem(getActiveStoreKey(currentUserId), targetStoreId);
         } catch (e) {}
-        if (!selectedStoreId && mapped[0]?.id) {
-          setSelectedStoreId(mapped[0].id);
-        }
+        setSelectedStoreId(targetStoreId);
+      } catch (err) {
+        console.warn('[StoreContext] Cloud stores restore xatosi:', err?.message || err);
       }
-    }).catch(err => {
-      console.warn('[StoreContext] readOwnerStores fallback xatosi:', err?.message || err);
-    });
-  }, [currentUserId, userStores.length, isEmployee, selectedStoreId, authUser?.email]);
+    })();
+
+    return () => { cancelled = true; };
+  }, [currentUserId, currentUserEmail, userStores.length, isEmployee, selectedStoreId, authUser?.email]);
 
   // 4. Faol xodimlar soni (do'kon egasi o'zi xodim hisoblanmaydi)
   const activeEmployees = useMemo(() => {
@@ -3181,12 +3430,14 @@ export const StoreProvider = ({ children }) => {
     if (!authUser?.id) return;
 
     if (isEmployee) {
-      const targetRole = currentEmpRecord?.role || 'Xodim';
-      if (authUser.role !== targetRole) {
-        updateUserRoleInSystem(authUser.id, targetRole);
-        if (authUser.email) updateUserRoleInSystem(authUser.email, targetRole);
-        if (updateUserProfile) {
-          updateUserProfile({ role: targetRole });
+      if (currentEmpRecord || currentStore?.isEmployeeStore || currentStore?.role === 'Xodim') {
+        const targetRole = currentEmpRecord?.role || 'Xodim';
+        if (authUser.role !== targetRole) {
+          updateUserRoleInSystem(authUser.id, targetRole);
+          if (authUser.email) updateUserRoleInSystem(authUser.email, targetRole);
+          if (updateUserProfile) {
+            updateUserProfile({ role: targetRole });
+          }
         }
       }
       return;
@@ -3247,9 +3498,198 @@ export const StoreProvider = ({ children }) => {
     }
   }, [currentStore?.id, currentUserId, isOwner]);
 
-  // Xodim akkauntida Do'kon egasining faol do'konini real-vaqtda sinxronlash (Talab 1, 2, 3, 6, 7)
+  // Xodimning ushbu egaga tegishli barcha do'konlarga kirish huquqini bekor qilish (faqat jamoa a'zoligi yopiladi; Auth/savdolar saqlanadi)
+  const revokeEmployeeAccessForOwner = useCallback((removedOwnerId, removedStoreIds = []) => {
+    if (!currentUserId || !removedOwnerId) return;
+    if (String(currentUserId).trim() === String(removedOwnerId).trim()) return;
+
+    const ownerStr = String(removedOwnerId).trim();
+    const storeSet = new Set((Array.isArray(removedStoreIds) ? removedStoreIds : []).filter(Boolean));
+
+    const droppedIds = userStores
+      .filter(s => (s.isEmployeeStore || s.role === 'Xodim') && (String(s.ownerId || '').trim() === ownerStr || storeSet.has(s.id)))
+      .map(s => s.id);
+    const allDroppedIds = [...new Set([...droppedIds, ...storeSet])];
+
+    const empSelf = {
+      id: currentUserId,
+      accountId: currentUserId,
+      userId: currentUserId,
+      email: currentUserEmail || ''
+    };
+    markEmployeeDeletedOwnerWide(ownerStr, allDroppedIds, empSelf);
+    removeEmployeeFromOwnerLocalStores(ownerStr, allDroppedIds, empSelf);
+    deactivateStoreEmployeeInvitations(currentStore?.id, empSelf, allDroppedIds, ownerStr);
+
+    const remainingStores = userStores.filter(s => {
+      if (!s.isEmployeeStore && s.role !== 'Xodim') return true;
+      const matchesRemovedOwner =
+        (s.ownerId && String(s.ownerId).trim() === ownerStr) ||
+        allDroppedIds.includes(s.id);
+      return !matchesRemovedOwner;
+    });
+
+    userStoresHydratedUserRef.current = currentUserId;
+    setUserStores(remainingStores);
+    try {
+      localStorage.setItem(getUserStoresKey(currentUserId), JSON.stringify(remainingStores));
+    } catch (e) {}
+
+    const activeStillValid = selectedStoreId && remainingStores.some(s => s.id === selectedStoreId);
+    if (!activeStillValid) {
+      const nextStoreId = remainingStores[0]?.id || null;
+      loadedStoreIdRef.current = null;
+      hydratedScopeRef.current = null;
+      pendingHydrationRef.current = null;
+      salesHydratedScopeRef.current = null;
+      salesPendingLoadRef.current = null;
+
+      setProducts([]);
+      setSales([]);
+      setDebts([]);
+      setOrders([]);
+      setEmployees([]);
+      setActivities([]);
+      setRentals([]);
+      setInstallments([]);
+      setExpenses([]);
+
+      setSelectedStoreId(nextStoreId);
+      try {
+        if (nextStoreId) {
+          localStorage.setItem(getActiveStoreKey(currentUserId), nextStoreId);
+        } else {
+          localStorage.removeItem(getActiveStoreKey(currentUserId));
+          localStorage.removeItem(ACTIVE_STORE_KEY);
+        }
+      } catch (e) {}
+    }
+
+    const stillWorksElsewhere = remainingStores.some(s => s.isEmployeeStore || s.role === 'Xodim');
+    const ownsAnyStore = remainingStores.some(s => !s.isEmployeeStore && s.role !== 'Xodim');
+    if (!stillWorksElsewhere && !ownsAnyStore) {
+      updateUserRoleInSystem(currentUserId, 'Foydalanuvchi');
+      if (currentUserEmail) updateUserRoleInSystem(currentUserEmail, 'Foydalanuvchi');
+      if (updateUserProfile) {
+        updateUserProfile({ role: 'Foydalanuvchi' });
+      }
+    }
+
+    if (authUser) {
+      getUserMailMessagesAsync(authUser).catch(() => {});
+    }
+  }, [currentUserId, currentUserEmail, userStores, selectedStoreId, currentStore?.id, authUser, updateUserProfile]);
+
+  // Do'kon egasining jamoasini real-vaqtda sinxronlash (boshqa qurilmada xodim qabul qilsa yoki o'chirilsa)
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase || !isOwner || !currentUserId || !isValidUUID(currentUserId)) return;
+
+    const refreshOwnerTeam = () => {
+      fetchOwnerEmployeesCloud(currentUserId).then(({ ok, employees: cloudEmps }) => {
+        if (!ok || !currentStore?.id) return;
+        const deletedList = getCombinedDeletedEmployees(currentStore.id, currentUserId);
+        const cleanCloud = (cloudEmps || []).filter(ce => !isEmployeeInDeletedList(ce, deletedList));
+        const sanitized = sanitizeStoreEmployees(cleanCloud, currentStore?.ownerId, currentStore?.ownerEmail);
+        setEmployees(sanitized);
+        saveStoreEmployeesToStorage(currentStore.id, sanitized);
+      }).catch(() => {});
+    };
+
+    const empChannel = supabase
+      .channel(`owner_team_sync_${currentUserId}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'store_employees',
+          filter: `owner_id=eq.${currentUserId}`
+        },
+        () => {
+          refreshOwnerTeam();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      try { supabase.removeChannel(empChannel); } catch (e) {}
+    };
+  }, [isOwner, currentUserId, currentStore?.id, currentStore?.ownerId, currentStore?.ownerEmail]);
+
+  // Barcha autentifikatsiya qilingan foydalanuvchilar uchun xodimlik takliflarini real-vaqtda sinxronlash
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase || !currentUserId || !isValidUUID(currentUserId)) return;
+
+    let syncTimer = null;
+    const scheduleMailSync = () => {
+      if (syncTimer) clearTimeout(syncTimer);
+      syncTimer = setTimeout(() => {
+        if (authUser) {
+          getUserMailMessagesAsync(authUser, { silent: false }).catch(() => {});
+        }
+      }, 150);
+    };
+
+    const invChannel = supabase
+      .channel(`user_invitations_sync_${currentUserId}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'staff_invitations'
+        },
+        (payload) => {
+          const newRow = payload.new && Object.keys(payload.new).length > 0 ? payload.new : null;
+          const oldRow = payload.old && Object.keys(payload.old).length > 0 ? payload.old : null;
+          const row = newRow || oldRow;
+          if (!row) return;
+
+          const normMe = (currentUserEmail || '').trim().toLowerCase();
+          const isRelevant =
+            (row.from_user_id && String(row.from_user_id) === String(currentUserId)) ||
+            (row.to_user_id && String(row.to_user_id) === String(currentUserId)) ||
+            (normMe && row.to_email && String(row.to_email).trim().toLowerCase() === normMe) ||
+            payload.eventType === 'DELETE';
+
+          if (!isRelevant) return;
+
+          if (payload.eventType === 'DELETE' && row.id) {
+            removeInvitationFromLocalStorage(row.id);
+          } else if (newRow && newRow.id) {
+            syncSingleInvitationRowToLocalStorage(newRow, { silent: false });
+          }
+          scheduleMailSync();
+        }
+      )
+      .subscribe();
+
+    window.addEventListener('focus', scheduleMailSync);
+
+    return () => {
+      if (syncTimer) clearTimeout(syncTimer);
+      window.removeEventListener('focus', scheduleMailSync);
+      try { supabase.removeChannel(invChannel); } catch (e) {}
+    };
+  }, [currentUserId, currentUserEmail, authUser]);
+
+  // Xodim akkauntida Do'kon egasining faol do'konini va ruxsatini real-vaqtda sinxronlash (Talab 1, 2, 3, 6, 7)
   useEffect(() => {
     if (!currentUserId || !isEmployee || !effectiveOwnerId) return;
+
+    const verifyCloudMembershipNow = () => {
+      if (!isSupabaseConfigured || !isValidUUID(currentUserId) || !isValidUUID(effectiveOwnerId)) return;
+      verifyEmployeeMembershipCloud(currentUserId, currentUserEmail, effectiveOwnerId)
+        .then(({ ok, isMember }) => {
+          if (ok && !isMember) {
+            revokeEmployeeAccessForOwner(effectiveOwnerId, currentStore?.id ? [currentStore.id] : []);
+          }
+        })
+        .catch(() => {});
+    };
+
+    // Sahifaga kirganda / do'kon yuklanganda a'zolikni serverdan tekshirish
+    verifyCloudMembershipNow();
 
     const handleOwnerActiveStoreChange = (newStoreId, storeMeta = null) => {
       if (!newStoreId) return;
@@ -3350,6 +3790,19 @@ export const StoreProvider = ({ children }) => {
       }
     };
 
+    const matchesCurrentUserRemoval = (payload) => {
+      if (!payload) return false;
+      const matchesOwner = !payload.ownerId || String(payload.ownerId).trim() === String(effectiveOwnerId).trim();
+      if (!matchesOwner) return false;
+      const normMe = (currentUserEmail || '').trim().toLowerCase();
+      const targetUid = payload.employeeUserId || payload.employeeId;
+      const targetEmail = (payload.employeeEmail || '').trim().toLowerCase();
+      return (
+        (targetUid && String(targetUid).trim() === String(currentUserId).trim()) ||
+        (normMe && targetEmail && normMe === targetEmail)
+      );
+    };
+
     // A. Serverdan joriy egasining faol do'konini olish (RPC + REST fallback)
     let cleanupSupabase = null;
     if (isSupabaseConfigured && supabase) {
@@ -3394,7 +3847,7 @@ export const StoreProvider = ({ children }) => {
         )
         .subscribe();
 
-      // C. Supabase Realtime (Broadcast event)
+      // C. Supabase Realtime (Broadcast event: active store switch & employee removal)
       const broadcastChannel = supabase
         .channel(`savatchi_owner_${effectiveOwnerId}`)
         .on('broadcast', { event: 'ACTIVE_STORE_CHANGED' }, ({ payload }) => {
@@ -3402,12 +3855,69 @@ export const StoreProvider = ({ children }) => {
             handleOwnerActiveStoreChange(payload.storeId, payload.store);
           }
         })
+        .on('broadcast', { event: 'EMPLOYEE_REMOVED' }, ({ payload }) => {
+          if (matchesCurrentUserRemoval(payload)) {
+            revokeEmployeeAccessForOwner(effectiveOwnerId, payload.storeIds || []);
+          }
+        })
+        .subscribe();
+
+      // C2. Supabase Realtime (store_employees / invitations / own profile role changes)
+      const empMembershipChannel = supabase
+        .channel(`emp_access_guard_${currentUserId}`)
+        .on(
+          'postgres_changes',
+          {
+            event: 'DELETE',
+            schema: 'public',
+            table: 'store_employees'
+          },
+          (payload) => {
+            const oldRow = payload.old || {};
+            const normMe = (currentUserEmail || '').trim().toLowerCase();
+            const isMe =
+              (oldRow.user_id && String(oldRow.user_id) === String(currentUserId)) ||
+              (normMe && oldRow.email && oldRow.email.trim().toLowerCase() === normMe);
+            if (isMe && (!oldRow.owner_id || String(oldRow.owner_id) === String(effectiveOwnerId))) {
+              verifyCloudMembershipNow();
+            }
+          }
+        )
+        .on(
+          'postgres_changes',
+          {
+            event: 'UPDATE',
+            schema: 'public',
+            table: 'staff_invitations',
+            filter: `to_user_id=eq.${currentUserId}`
+          },
+          (payload) => {
+            if (payload.new?.status === 'Bekor qilindi' && payload.new?.from_user_id === effectiveOwnerId) {
+              verifyCloudMembershipNow();
+            }
+          }
+        )
+        .on(
+          'postgres_changes',
+          {
+            event: 'UPDATE',
+            schema: 'public',
+            table: 'profiles',
+            filter: `id=eq.${currentUserId}`
+          },
+          (payload) => {
+            if (payload.new?.role === 'Foydalanuvchi') {
+              verifyCloudMembershipNow();
+            }
+          }
+        )
         .subscribe();
 
       cleanupSupabase = () => {
         try {
           supabase.removeChannel(profileChannel);
           supabase.removeChannel(broadcastChannel);
+          supabase.removeChannel(empMembershipChannel);
         } catch (e) {}
       };
     }
@@ -3423,26 +3933,39 @@ export const StoreProvider = ({ children }) => {
             if (ownerId === effectiveOwnerId && storeId) {
               handleOwnerActiveStoreChange(storeId, store);
             }
+          } else if (e.data?.type === 'OWNER_EMPLOYEE_REMOVED') {
+            if (matchesCurrentUserRemoval(e.data)) {
+              revokeEmployeeAccessForOwner(effectiveOwnerId, e.data.storeIds || []);
+            }
           }
         };
       } catch (e) {}
     }
 
-    // E. DOM CustomEvent tinglovchisi (bitta oyna va test runner uchun)
+    // E. DOM CustomEvent va window focus tinglovchilari
     const handleLocalEvent = (evt) => {
       const { ownerId, storeId, store } = evt.detail || {};
       if (ownerId === effectiveOwnerId && storeId) {
         handleOwnerActiveStoreChange(storeId, store);
       }
     };
+    const handleLocalRemovedEvent = (evt) => {
+      if (matchesCurrentUserRemoval(evt.detail)) {
+        revokeEmployeeAccessForOwner(effectiveOwnerId, evt.detail?.storeIds || []);
+      }
+    };
     window.addEventListener('savatchi_owner_active_store_changed', handleLocalEvent);
+    window.addEventListener('savatchi_owner_employee_removed', handleLocalRemovedEvent);
+    window.addEventListener('focus', verifyCloudMembershipNow);
 
     return () => {
       if (cleanupSupabase) cleanupSupabase();
       if (bc) bc.close();
       window.removeEventListener('savatchi_owner_active_store_changed', handleLocalEvent);
+      window.removeEventListener('savatchi_owner_employee_removed', handleLocalRemovedEvent);
+      window.removeEventListener('focus', verifyCloudMembershipNow);
     };
-  }, [currentUserId, isEmployee, effectiveOwnerId, selectedStoreId, userStores]);
+  }, [currentUserId, currentUserEmail, isEmployee, effectiveOwnerId, selectedStoreId, userStores, currentStore?.id, revokeEmployeeAccessForOwner]);
 
   return (
     <StoreContext.Provider

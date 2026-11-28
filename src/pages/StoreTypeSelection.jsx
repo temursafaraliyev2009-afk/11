@@ -19,7 +19,7 @@ import { useToast } from '../context/ToastContext';
 import { BackgroundWaves } from '../components/BackgroundWaves';
 import { StoreBadgeIcon, StoreIcon } from '../components/StoreIcon';
 import { MailboxModal } from '../components/MailboxModal';
-import { getPendingInvitationsCount } from '../services/mailService';
+import { getPendingInvitationsCount, getPendingInvitationsCountAsync } from '../services/mailService';
 import { SavatchiLogo } from '../components/SavatchiLogo';
 
 export const StoreTypeSelection = ({ onSelectComplete }) => {
@@ -41,14 +41,21 @@ export const StoreTypeSelection = ({ onSelectComplete }) => {
   }, [isEmployee, selectedStoreId, onSelectComplete]);
 
   useEffect(() => {
+    let active = true;
     const updateCount = () => {
       setPendingCount(getPendingInvitationsCount(user));
     };
     updateCount();
+    if (user?.id || user?.email) {
+      getPendingInvitationsCountAsync(user)
+        .then((cnt) => { if (active) setPendingCount(cnt); })
+        .catch(() => {});
+    }
     window.addEventListener('savatchi_mail_updated', updateCount);
     window.addEventListener('savatchi_invitation_accepted', updateCount);
     window.addEventListener('savatchi_invitation_rejected', updateCount);
     return () => {
+      active = false;
       window.removeEventListener('savatchi_mail_updated', updateCount);
       window.removeEventListener('savatchi_invitation_accepted', updateCount);
       window.removeEventListener('savatchi_invitation_rejected', updateCount);

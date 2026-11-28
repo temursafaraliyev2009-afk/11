@@ -15,7 +15,8 @@ import {
   Bell,
   UserCheck,
   UserX,
-  RefreshCw
+  RefreshCw,
+  Trash2
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useStore } from '../context/StoreContext';
@@ -23,11 +24,13 @@ import { useToast } from '../context/ToastContext';
 import { useLanguage } from '../context/LanguageContext';
 import {
   getUserMailMessages,
+  getUserMailMessagesAsync,
   acceptStaffInvitation,
   rejectStaffInvitation,
+  deletePendingStaffInvitation,
   getAllMailMessages
 } from '../services/mailService';
-import { isAccountStoreOwner } from '../services/accountService';
+import { isAccountStoreOwner, isStoreOwnerRole } from '../services/accountService';
 
 
 export const MailboxModal = ({ isOpen, onClose }) => {
@@ -39,6 +42,7 @@ export const MailboxModal = ({ isOpen, onClose }) => {
   const [activeTab, setActiveTab] = useState('inbox'); // 'inbox', 'all'
   const [messages, setMessages] = useState([]);
   const [actionLoading, setActionLoading] = useState(null);
+  const [isLoadingMessages, setIsLoadingMessages] = useState(false);
 
   // Faqat haqiqiy login qilgan foydalanuvchi
   const effectiveUser = user || {
@@ -47,10 +51,23 @@ export const MailboxModal = ({ isOpen, onClose }) => {
     displayName: 'Foydalanuvchi'
   };
 
-  const loadMessages = () => {
-    if (effectiveUser) {
-      const msgs = getUserMailMessages(effectiveUser);
-      setMessages(msgs);
+  // Avval localStorage dan tez ko'rsat, keyin Supabase dan yangilashtir (multi-device)
+  const loadMessages = async () => {
+    if (!effectiveUser) return;
+    // 1. Darhol localStorage (sinxron) — UI bloklanmasin
+    const localMsgs = getUserMailMessages(effectiveUser);
+    setMessages(localMsgs);
+    // 2. Supabase cloud dan asinxron yangilash (boshqa qurilmadan kelgan yoki o'chirilgan takliflar)
+    try {
+      setIsLoadingMessages(true);
+      const cloudMsgs = await getUserMailMessagesAsync(effectiveUser);
+      if (Array.isArray(cloudMsgs)) {
+        setMessages(cloudMsgs);
+      }
+    } catch (e) {
+      // cloud yuklash muvaffaqiyatsiz bo'lsa, localStorage holati saqlansin
+    } finally {
+      setIsLoadingMessages(false);
     }
   };
 
@@ -62,24 +79,28 @@ export const MailboxModal = ({ isOpen, onClose }) => {
 
   useEffect(() => {
     const handleUpdate = () => {
-      loadMessages();
+      setMessages(getUserMailMessages(effectiveUser));
     };
     window.addEventListener('savatchi_mail_updated', handleUpdate);
     window.addEventListener('savatchi_invitation_accepted', handleUpdate);
     window.addEventListener('savatchi_invitation_rejected', handleUpdate);
+    window.addEventListener('savatchi_invitation_deleted', handleUpdate);
     return () => {
       window.removeEventListener('savatchi_mail_updated', handleUpdate);
       window.removeEventListener('savatchi_invitation_accepted', handleUpdate);
       window.removeEventListener('savatchi_invitation_rejected', handleUpdate);
+      window.removeEventListener('savatchi_invitation_deleted', handleUpdate);
     };
   }, [effectiveUser?.email, effectiveUser?.id]);
 
   if (!isOpen) return null;
 
-  const isEffectiveOwner = isAccountStoreOwner(effectiveUser);
+  const isEffectiveOwner = effectiveUser?.role
+    ? isStoreOwnerRole(effectiveUser.role)
+    : isAccountStoreOwner(effectiveUser);
 
   const handleAccept = async (invitation) => {
-    if (isAccountStoreOwner(effectiveUser)) {
+    if (isEffectiveOwner) {
       notifyError(
         t('error', 'Xatolik'),
         "Do‘kon egasi rolidagi foydalanuvchi boshqa do‘konga xodim sifatida qo‘shila olmaydi!"
@@ -96,6 +117,7 @@ export const MailboxModal = ({ isOpen, onClose }) => {
       loadMessages();
     } catch (err) {
       notifyError(t('error', 'Xatolik'), err.message || 'Taklifni qabul qilishda xatolik yuz berdi');
+      loadMessages();
     } finally {
       setActionLoading(null);
     }
@@ -117,10 +139,33 @@ export const MailboxModal = ({ isOpen, onClose }) => {
     }
   };
 
+  const handleDelete = async (invitation) => {
+    if (!invitation || invitation.status !== 'Kutilmoqda') return;
+    setActionLoading(invitation.id);
+    try {
+      await deletePendingStaffInvitation(invitation.id, effectiveUser);
+      notifyInfo(
+        t('invitationDeletedTitle', 'Taklif o‘chirildi'),
+        `"${invitation.storeName}" do‘koniga oid taklif o‘chirildi.`
+      );
+      setMessages(getUserMailMessages(effectiveUser));
+    } catch (err) {
+      notifyError(t('error', 'Xatolik'), err.message || 'Taklifni o‘chirishda xatolik yuz berdi');
+      setMessages(getUserMailMessages(effectiveUser));
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  // O'chirilgan/bekor qilingan takliflarni ro'yxatdan chiqarib tashlash
+  const visibleMessages = messages.filter(
+    (m) => !(m.type === 'staff_invitation' && (m.status === 'Bekor qilindi' || m.status === 'O‘chirilgan'))
+  );
+
   // Faqat joriy foydalanuvchiga kelgan kiruvchi takliflar. Do'kon egasiga xodimlik takliflari kelmaydi (Qoida 3).
   const incomingInvitations = isEffectiveOwner
     ? []
-    : messages.filter((m) => {
+    : visibleMessages.filter((m) => {
         const toEmail = (m.toUser?.email || '').toLowerCase();
         const toId = m.toUser?.id || m.toUser?.uid;
         const userEmail = (effectiveUser.email || '').toLowerCase();
@@ -218,7 +263,7 @@ export const MailboxModal = ({ isOpen, onClose }) => {
               }`}
             >
               <Bell className="w-4 h-4" />
-              <span>{t('allMessagesTab', 'Barcha xabarlar')} ({messages.length})</span>
+              <span>{t('allMessagesTab', 'Barcha xabarlar')} ({visibleMessages.length})</span>
             </button>
           </div>
 
@@ -277,10 +322,21 @@ export const MailboxModal = ({ isOpen, onClose }) => {
                         {/* Status Badge */}
                         <div className="flex items-center gap-2">
                           {inv.status === 'Kutilmoqda' && (
-                            <span className="inline-flex items-center gap-1 text-[11px] font-extrabold px-2.5 py-1 rounded-xl bg-amber-100 text-amber-800 border border-amber-200">
-                              <Clock className="w-3.5 h-3.5 text-amber-600 animate-spin" style={{ animationDuration: '4s' }} />
-                              {t('waitingOrders', 'Kutilmoqda')}
-                            </span>
+                            <>
+                              <span className="inline-flex items-center gap-1 text-[11px] font-extrabold px-2.5 py-1 rounded-xl bg-amber-100 text-amber-800 border border-amber-200">
+                                <Clock className="w-3.5 h-3.5 text-amber-600 animate-spin" style={{ animationDuration: '4s' }} />
+                                {t('waitingOrders', 'Kutilmoqda')}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => handleDelete(inv)}
+                                disabled={actionLoading === inv.id}
+                                className="p-1.5 rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer disabled:opacity-50"
+                                title={t('delete', 'O‘chirish')}
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </>
                           )}
                           {inv.status === 'Qabul qilindi' && (
                             <span className="inline-flex items-center gap-1 text-[11px] font-extrabold px-2.5 py-1 rounded-xl bg-emerald-100 text-emerald-800 border border-emerald-200">
@@ -292,6 +348,12 @@ export const MailboxModal = ({ isOpen, onClose }) => {
                             <span className="inline-flex items-center gap-1 text-[11px] font-extrabold px-2.5 py-1 rounded-xl bg-rose-100 text-rose-800 border border-rose-200">
                               <XCircle className="w-3.5 h-3.5 text-rose-600" />
                               {t('invitationRejectedTitle', 'Rad etildi')}
+                            </span>
+                          )}
+                          {(inv.status === 'Bekor qilindi' || inv.status === 'O‘chirilgan') && (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-extrabold px-2.5 py-1 rounded-xl bg-slate-100 text-slate-700 border border-slate-200">
+                              <XCircle className="w-3.5 h-3.5 text-slate-500" />
+                              Bekor qilindi
                             </span>
                           )}
                         </div>
@@ -378,6 +440,20 @@ export const MailboxModal = ({ isOpen, onClose }) => {
                           )}
                         </div>
                       )}
+
+                      {(inv.status === 'Bekor qilindi' || inv.status === 'O‘chirilgan') && (
+                        <div className="p-2.5 rounded-2xl bg-slate-100 text-slate-600 text-xs font-semibold flex items-center justify-between">
+                          <span className="flex items-center gap-1.5">
+                            <XCircle className="w-4 h-4 text-slate-500 shrink-0" />
+                            Ushbu taklif yoki xodimlik bog‘lanishi bekor qilingan.
+                          </span>
+                          {inv.respondedAt && (
+                            <span className="text-[10px] text-slate-500 font-bold">
+                              {formatDate(inv.respondedAt)}
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </div>
                   ))
                 )}
@@ -386,7 +462,7 @@ export const MailboxModal = ({ isOpen, onClose }) => {
 
             {activeTab === 'all' && (
               <>
-                {messages.length === 0 ? (
+                {visibleMessages.length === 0 ? (
                   <div className="py-12 text-center space-y-3">
                     <div className="w-16 h-16 rounded-3xl bg-slate-100 text-slate-400 flex items-center justify-center mx-auto">
                       <Bell className="w-8 h-8 stroke-[1.5]" />
@@ -399,7 +475,7 @@ export const MailboxModal = ({ isOpen, onClose }) => {
                     </div>
                   </div>
                 ) : (
-                  messages.map((m) => (
+                  visibleMessages.map((m) => (
                     <div
                       key={m.id}
                       className="p-4 rounded-3xl bg-slate-50 border border-slate-200/80 space-y-2 text-xs"
@@ -415,9 +491,22 @@ export const MailboxModal = ({ isOpen, onClose }) => {
                             </span>
                           )}
                         </div>
-                        <span className="text-[10px] text-slate-400 font-medium">
-                          {formatDate(m.createdAt)}
-                        </span>
+                        <div className="flex items-center gap-2">
+                          <span className="text-[10px] text-slate-400 font-medium">
+                            {formatDate(m.createdAt)}
+                          </span>
+                          {m.type === 'staff_invitation' && m.status === 'Kutilmoqda' && (
+                            <button
+                              type="button"
+                              onClick={() => handleDelete(m)}
+                              disabled={actionLoading === m.id}
+                              className="p-1.5 rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer disabled:opacity-50"
+                              title={t('delete', 'O‘chirish')}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
                       </div>
                       <p className="text-slate-700 font-medium leading-relaxed">
                         {m.message ||

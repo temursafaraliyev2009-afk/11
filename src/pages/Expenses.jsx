@@ -1,6 +1,6 @@
 // src/pages/Expenses.jsx
 // SAVATCHI — Qo'shimcha Xarajatlar sahifasi
-import React, { useState, useMemo, useCallback } from 'react';
+import React, { useState, useMemo, useCallback, useEffect } from 'react';
 import {
   Plus,
   Search,
@@ -9,58 +9,50 @@ import {
   Edit2,
   Trash2,
   X,
-  Check,
   Wallet,
   TrendingDown,
   Hash,
   Percent,
   ChevronLeft,
   ChevronRight,
-  Zap,
-  Home,
-  Wrench,
-  Users,
-  Wifi,
-  Droplets,
-  ShoppingBag,
-  BarChart3
+  ChevronUp,
+  ChevronDown,
+  CreditCard,
+  Banknote,
+  Building2,
+  BarChart3,
+  Save
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { useLanguage } from '../context/LanguageContext';
 import { getLocalDateString } from '../utils/dateUtils';
 
-// Xarajat turlari uchun emoji mapperlar
-const EXPENSE_EMOJI_MAP = {
-  'Elektr toki': '⚡',
-  'Xodim maoshi': '👥',
-  'Internet': '🌐',
-  'Suv': '💧',
-  'Ijara': '🏠',
-  "Ta'mirlash": '🔧',
-  'Dekoratsiya': '🎨',
-  'Jihozlar': '🛠️',
-  'Transport': '🚗',
-  'Reklama': '📢',
-  'Soliq': '📋',
-  'Tozalash': '🧹',
-  'Xavfsizlik': '🔒',
-  'Sug\'urta': '🛡️',
-  'Qog\'oz va kanstovar': '📝'
-};
+// Default xarajat turlari ro'yxati
+const DEFAULT_EXPENSE_TYPES = [
+  'Elektr toki',
+  'Xodim maoshi',
+  'Internet',
+  'Suv',
+  'Ijara',
+  "Ta'mirlash",
+  'Dekoratsiya',
+  'Jihozlar',
+  'Transport',
+  'Reklama',
+  'Soliq',
+  'Tozalash',
+  'Xavfsizlik',
+  "Sug'urta",
+  "Qog'oz va kanstovar"
+];
 
-const getExpenseEmoji = (name) => {
-  if (!name) return '💰';
-  for (const [key, emoji] of Object.entries(EXPENSE_EMOJI_MAP)) {
-    if (name.toLowerCase().includes(key.toLowerCase())) return emoji;
-  }
-  return '💰';
-};
+const EXPENSE_TYPES_STORAGE_KEY = 'savatchi_expense_types_order';
 
-// To'lov usuli ikonkalari
-const PAYMENT_ICONS = {
-  'Naqd': '💵',
-  'Karta': '💳',
-  'Bank o\'tkazmasi': '🏦'
+// To'lov usuli lucide ikonkalari
+const PaymentIcon = ({ type, className = 'w-4 h-4' }) => {
+  if (type === 'Karta') return <CreditCard className={className} />;
+  if (type === "Bank o'tkazmasi") return <Building2 className={className} />;
+  return <Banknote className={className} />;
 };
 
 const ITEMS_PER_PAGE = 10;
@@ -84,12 +76,29 @@ export const Expenses = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [filterCategory, setFilterCategory] = useState('Barchasi');
   const [currentPage, setCurrentPage] = useState(1);
+  const [isSaving, setIsSaving] = useState(false);
 
-  // Date range (default: current month)
+  // Xarajat turlari — localStorage dan yuklash, tartib saqlanadi
+  const [expenseTypes, setExpenseTypes] = useState(() => {
+    try {
+      const saved = localStorage.getItem(EXPENSE_TYPES_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {}
+    return [...DEFAULT_EXPENSE_TYPES];
+  });
+
+  // expenseTypes o'zgarganda localStorage ga saqlash
+  useEffect(() => {
+    try {
+      localStorage.setItem(EXPENSE_TYPES_STORAGE_KEY, JSON.stringify(expenseTypes));
+    } catch {}
+  }, [expenseTypes]);
+
+  // Bugungi sana (forma uchun)
   const today = getLocalDateString();
-  const currentYearMonth = today.substring(0, 7);
-  const [dateFrom, setDateFrom] = useState(`${currentYearMonth}-01`);
-  const [dateTo, setDateTo] = useState(today);
 
   // Form state
   const [formData, setFormData] = useState({
@@ -100,11 +109,21 @@ export const Expenses = () => {
     note: ''
   });
 
+  // Forma to'liqligini tekshirish (disabled logic)
+  const isFormValid = useMemo(() => {
+    const name = (formData.name || '').trim();
+    const amount = Number(formData.amount);
+    const date = (formData.date || '').trim();
+    const paymentType = (formData.paymentType || '').trim();
+    return name.length > 0 && amount > 0 && date.length > 0 && paymentType.length > 0;
+  }, [formData]);
+
   // Reset form
   const resetForm = useCallback(() => {
     setFormData({ name: '', amount: '', date: today, paymentType: 'Naqd', note: '' });
     setEditingExpense(null);
     setShowForm(false);
+    setIsSaving(false);
   }, [today]);
 
   // Open edit form
@@ -118,14 +137,18 @@ export const Expenses = () => {
     });
     setEditingExpense(expense);
     setShowForm(true);
+    setIsSaving(false);
   }, [today]);
 
   // Handle form submit
   const handleSubmit = useCallback((e) => {
     e.preventDefault();
+    if (!isFormValid || isSaving) return;
     const name = formData.name.trim();
     const amount = Number(formData.amount);
     if (!name || !amount || amount <= 0) return;
+
+    setIsSaving(true);
 
     const expenseData = {
       name,
@@ -140,8 +163,14 @@ export const Expenses = () => {
     } else {
       addExpense(expenseData);
     }
+
+    // Yangi tur qo'shilgan bo'lsa ro'yxatga kiriting
+    if (name && !expenseTypes.includes(name)) {
+      setExpenseTypes(prev => [...prev, name]);
+    }
+
     resetForm();
-  }, [formData, editingExpense, today, addExpense, updateExpense, resetForm]);
+  }, [formData, editingExpense, today, addExpense, updateExpense, resetForm, isFormValid, isSaving, expenseTypes]);
 
   // Handle delete
   const handleDelete = useCallback((id) => {
@@ -150,13 +179,29 @@ export const Expenses = () => {
     }
   }, [deleteExpense]);
 
+  // Xarajat turini yuqoriga ko'chirish
+  const moveTypeUp = useCallback((index) => {
+    if (index <= 0) return;
+    setExpenseTypes(prev => {
+      const next = [...prev];
+      [next[index - 1], next[index]] = [next[index], next[index - 1]];
+      return next;
+    });
+  }, []);
+
+  // Xarajat turini pastga ko'chirish
+  const moveTypeDown = useCallback((index) => {
+    setExpenseTypes(prev => {
+      if (index >= prev.length - 1) return prev;
+      const next = [...prev];
+      [next[index], next[index + 1]] = [next[index + 1], next[index]];
+      return next;
+    });
+  }, []);
+
   // ═══════ FILTRLANGAN VA SARALANGAN XARAJATLAR ═══════
   const filteredExpenses = useMemo(() => {
     let list = [...expenses];
-
-    // Date range filter
-    if (dateFrom) list = list.filter(e => (e.date || '') >= dateFrom);
-    if (dateTo) list = list.filter(e => (e.date || '') <= dateTo);
 
     // Search filter
     if (searchQuery.trim()) {
@@ -175,7 +220,7 @@ export const Expenses = () => {
     // Sort by date descending
     list.sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.id || '').localeCompare(a.id || ''));
     return list;
-  }, [expenses, dateFrom, dateTo, searchQuery, filterCategory]);
+  }, [expenses, searchQuery, filterCategory]);
 
   // ═══════ STATISTIKALAR ═══════
   const stats = useMemo(() => {
@@ -183,29 +228,18 @@ export const Expenses = () => {
     const count = filteredExpenses.length;
     const avg = count > 0 ? Math.round(total / count) : 0;
 
-    // Savdoga nisbati: Tanlangan davrdagi jami savdo tushumiga nisbatan
     let salesTotal = 0;
     const relevantSales = (sales || []).filter(s => {
       if (!s || !s.date) return false;
       if (s.isReturned || s.status === 'Qaytarilgan' || s.status === 'Bekor qilingan') return false;
       if (s.isDebtCollection || s.saleType === 'debt_collection' || s.saleType === 'installment_payment') return false;
-      if (dateFrom && s.date < dateFrom) return false;
-      if (dateTo && s.date > dateTo) return false;
       return true;
     });
     salesTotal = relevantSales.reduce((sum, s) => sum + (Number(s.total) || 0), 0);
     const salesRatio = salesTotal > 0 ? ((total / salesTotal) * 100).toFixed(1) : '0.0';
 
-    // Previous period comparison (simple month-over-month)
-    const totalAllExpenses = expenses.reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
-    const prevMonthTotal = totalAllExpenses - total; // simplified
-    const changePercent = prevMonthTotal > 0
-      ? (((total - prevMonthTotal) / prevMonthTotal) * 100).toFixed(1)
-      : total > 0 ? '100' : '0';
-    const isIncrease = Number(changePercent) > 0;
-
-    return { total, count, avg, salesRatio, changePercent, isIncrease };
-  }, [filteredExpenses, sales, dateFrom, dateTo, expenses]);
+    return { total, count, avg, salesRatio };
+  }, [filteredExpenses, sales]);
 
   // ═══════ SAHIFALASH ═══════
   const totalPages = Math.max(1, Math.ceil(filteredExpenses.length / ITEMS_PER_PAGE));
@@ -215,9 +249,9 @@ export const Expenses = () => {
   }, [filteredExpenses, currentPage]);
 
   // Page reset on filter change
-  useMemo(() => { setCurrentPage(1); }, [searchQuery, filterCategory, dateFrom, dateTo]);
+  useMemo(() => { setCurrentPage(1); }, [searchQuery, filterCategory]);
 
-  // Unique expense names for suggestions
+  // Unique expense names for suggestions (foydalanuvchi qo'shganlari)
   const uniqueNames = useMemo(() => {
     const names = new Set(expenses.map(e => e.name).filter(Boolean));
     return [...names].sort();
@@ -244,26 +278,9 @@ export const Expenses = () => {
             Do'koningiz uchun qo'shimcha xarajatlarni qo'shing va ularni boshqaring
           </p>
         </div>
-        <div className="flex items-center gap-3">
-          {/* Date range picker */}
-          <div className="flex items-center gap-2 bg-white px-3 py-2 rounded-2xl border border-slate-200 shadow-xs">
-            <Calendar className="w-4 h-4 text-slate-400" />
-            <input
-              type="date"
-              value={dateFrom}
-              onChange={e => setDateFrom(e.target.value)}
-              className="text-xs font-semibold text-slate-700 bg-transparent outline-none w-28"
-            />
-            <span className="text-slate-300">–</span>
-            <input
-              type="date"
-              value={dateTo}
-              onChange={e => setDateTo(e.target.value)}
-              className="text-xs font-semibold text-slate-700 bg-transparent outline-none w-28"
-            />
-          </div>
+        <div className="flex items-center gap-3 flex-wrap">
           <button
-            onClick={() => { setShowForm(true); setEditingExpense(null); setFormData({ name: '', amount: '', date: today, paymentType: 'Naqd', note: '' }); }}
+            onClick={() => { setShowForm(true); setEditingExpense(null); setFormData({ name: '', amount: '', date: today, paymentType: 'Naqd', note: '' }); setIsSaving(false); }}
             className="flex items-center gap-2 px-5 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-2xl text-sm font-bold shadow-lg shadow-blue-600/25 hover:shadow-xl hover:scale-[1.02] transition-all"
           >
             <Plus className="w-4 h-4" />
@@ -283,9 +300,8 @@ export const Expenses = () => {
             <div className="text-2xl sm:text-[26px] font-black text-slate-900 tracking-tight">
               {stats.total.toLocaleString()} <span className="text-sm font-bold text-slate-400">so'm</span>
             </div>
-            <div className={`text-[11px] font-bold flex items-center gap-1 mt-1 ${stats.isIncrease ? 'text-rose-600' : 'text-emerald-600'}`}>
-              <TrendingDown className="w-3.5 h-3.5" />
-              <span>{stats.isIncrease ? '↑' : '↓'} {Math.abs(Number(stats.changePercent))}%</span>
+            <div className="text-[11px] font-bold text-slate-400 mt-1">
+              Barcha vaqt bo'yicha
             </div>
           </div>
           <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-orange-500 to-red-500 text-white flex items-center justify-center shadow-lg shadow-orange-500/25 shrink-0 group-hover:scale-105 transition-transform">
@@ -333,7 +349,7 @@ export const Expenses = () => {
         <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-purple-200 transition-all flex items-center justify-between group">
           <div className="space-y-1">
             <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 block">
-              Savdaga nisbati
+              Savdoga nisbatan
             </span>
             <div className="text-2xl sm:text-[26px] font-black text-purple-600 tracking-tight">
               {stats.salesRatio}%
@@ -372,9 +388,9 @@ export const Expenses = () => {
                 className="pl-9 pr-8 py-3 bg-white border border-slate-200 rounded-2xl text-sm font-semibold text-slate-700 appearance-none cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-500/30"
               >
                 <option value="Barchasi">Barchasi</option>
-                <option value="Naqd">💵 Naqd</option>
-                <option value="Karta">💳 Karta</option>
-                <option value="Bank o'tkazmasi">🏦 Bank o'tkazmasi</option>
+                <option value="Naqd">Naqd</option>
+                <option value="Karta">Karta</option>
+                <option value="Bank o'tkazmasi">Bank o'tkazmasi</option>
               </select>
             </div>
           </div>
@@ -409,17 +425,15 @@ export const Expenses = () => {
                           {formatDate(expense.date)}
                         </td>
                         <td className="py-4 px-5">
-                          <div className="flex items-center gap-2.5">
-                            <span className="text-lg">{getExpenseEmoji(expense.name)}</span>
-                            <span className="font-bold text-slate-900">{expense.name}</span>
-                          </div>
+                          <span className="font-bold text-slate-900">{expense.name}</span>
                         </td>
                         <td className="py-4 px-5 font-black text-slate-900 whitespace-nowrap">
                           {Number(expense.amount || 0).toLocaleString()} so'm
                         </td>
                         <td className="py-4 px-5">
                           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold bg-slate-100 text-slate-700 border border-slate-200/80">
-                            {PAYMENT_ICONS[expense.paymentType] || '💰'} {expense.paymentType || 'Naqd'}
+                            <PaymentIcon type={expense.paymentType} className="w-3.5 h-3.5" />
+                            {expense.paymentType || 'Naqd'}
                           </span>
                         </td>
                         <td className="py-4 px-5 text-slate-500 text-xs max-w-[200px] truncate">
@@ -482,7 +496,7 @@ export const Expenses = () => {
 
         {/* RIGHT: Expense Form */}
         {showForm && (
-          <div className="w-full xl:w-[340px] shrink-0">
+          <div className="w-full xl:w-[360px] shrink-0">
             <div className="bg-white rounded-3xl border border-slate-200/80 shadow-xs p-6 space-y-5 sticky top-28">
               <div className="flex items-center justify-between">
                 <h3 className="font-black text-slate-900 text-base flex items-center gap-2">
@@ -495,90 +509,125 @@ export const Expenses = () => {
               </div>
 
               <form onSubmit={handleSubmit} className="space-y-4">
-                {/* Xarajat turi */}
+                {/* Xarajat turi — ro'yxat va tartib boshqaruvi */}
                 <div>
                   <label className="text-xs font-bold text-slate-600 mb-1.5 block">
                     Xarajat turi <span className="text-rose-500">*</span>
                   </label>
+
+                  {/* Xarajat turlari ro'yxati (tartib boshqaruvi bilan) */}
+                  <div className="mb-2 border border-slate-200 rounded-2xl overflow-hidden max-h-[180px] overflow-y-auto bg-slate-50">
+                    {expenseTypes.map((type, index) => {
+                      const isSelected = formData.name === type;
+                      return (
+                        <div
+                          key={type}
+                          className={`flex items-center justify-between px-3 py-2 cursor-pointer transition-colors border-b border-slate-100 last:border-0 ${
+                            isSelected
+                              ? 'bg-blue-50 text-blue-700'
+                              : 'hover:bg-slate-100 text-slate-700'
+                          }`}
+                        >
+                          <span
+                            className="flex-1 text-sm font-semibold truncate"
+                            onClick={() => setFormData(prev => ({ ...prev, name: type }))}
+                          >
+                            {type}
+                          </span>
+                          {isSelected && (
+                            <div className="flex items-center gap-0.5 ml-2 shrink-0">
+                              <button
+                                type="button"
+                                onClick={(e) => { e.stopPropagation(); moveTypeUp(index); }}
+                                disabled={index === 0}
+                                className="p-1 rounded-lg text-blue-600 hover:bg-blue-100 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+                                title="Yuqoriga ko'chirish"
+                              >
+                                <ChevronUp className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => { e.stopPropagation(); moveTypeDown(index); }}
+                                disabled={index === expenseTypes.length - 1}
+                                className="p-1 rounded-lg text-blue-600 hover:bg-blue-100 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+                                title="Pastga ko'chirish"
+                              >
+                                <ChevronDown className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Erkin kiritish maydoni */}
+                  <input
+                    type="text"
+                    list="expense-names-list"
+                    value={formData.name}
+                    onChange={e => setFormData(prev => ({ ...prev, name: e.target.value }))}
+                    placeholder="Yoki o'z nomini kiriting..."
+                    className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-semibold text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-400 transition-all"
+                    required
+                  />
+                  <datalist id="expense-names-list">
+                    {uniqueNames.map(n => <option key={n} value={n} />)}
+                    {expenseTypes.map(n => <option key={`t-${n}`} value={n} />)}
+                  </datalist>
+                </div>
+
+                {/* Summa */}
+                <div>
+                  <label className="text-xs font-bold text-slate-600 mb-1.5 block">
+                    Summa <span className="text-rose-500">*</span>
+                  </label>
                   <div className="relative">
-                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-lg">{getExpenseEmoji(formData.name)}</span>
                     <input
-                      type="text"
-                      list="expense-names-list"
-                      value={formData.name}
-                      onChange={e => setFormData(prev => ({ ...prev, name: e.target.value }))}
-                      placeholder="Elektr toki"
-                      className="w-full pl-10 pr-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-semibold text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-400 transition-all"
+                      type="number"
+                      min="0"
+                      step="1000"
+                      value={formData.amount}
+                      onChange={e => setFormData(prev => ({ ...prev, amount: e.target.value }))}
+                      placeholder="0"
+                      className="w-full pr-12 pl-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-bold text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-400 transition-all"
                       required
                     />
-                    <datalist id="expense-names-list">
-                      {uniqueNames.map(n => <option key={n} value={n} />)}
-                      {!uniqueNames.includes('Elektr toki') && <option value="Elektr toki" />}
-                      {!uniqueNames.includes('Xodim maoshi') && <option value="Xodim maoshi" />}
-                      {!uniqueNames.includes("Ta'mirlash") && <option value="Ta'mirlash" />}
-                      {!uniqueNames.includes('Internet') && <option value="Internet" />}
-                      {!uniqueNames.includes('Suv') && <option value="Suv" />}
-                      {!uniqueNames.includes('Ijara') && <option value="Ijara" />}
-                      {!uniqueNames.includes('Jihozlar') && <option value="Jihozlar" />}
-                      {!uniqueNames.includes('Dekoratsiya') && <option value="Dekoratsiya" />}
-                    </datalist>
+                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">so'm</span>
                   </div>
                 </div>
 
-                {/* Summa va Sana */}
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="text-xs font-bold text-slate-600 mb-1.5 block">
-                      Summa <span className="text-rose-500">*</span>
-                    </label>
-                    <div className="relative">
-                      <input
-                        type="number"
-                        min="0"
-                        step="1000"
-                        value={formData.amount}
-                        onChange={e => setFormData(prev => ({ ...prev, amount: e.target.value }))}
-                        placeholder="0"
-                        className="w-full pr-12 pl-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-bold text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-400 transition-all"
-                        required
-                      />
-                      <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">so'm</span>
-                    </div>
-                  </div>
-                  <div>
-                    <label className="text-xs font-bold text-slate-600 mb-1.5 block">
-                      Sana <span className="text-rose-500">*</span>
-                    </label>
-                    <div className="relative">
-                      <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-                      <input
-                        type="date"
-                        value={formData.date}
-                        onChange={e => setFormData(prev => ({ ...prev, date: e.target.value }))}
-                        className="w-full pl-9 pr-3 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-400 transition-all"
-                        required
-                      />
-                    </div>
+                {/* Sana — to'liq kenglikda */}
+                <div>
+                  <label className="text-xs font-bold text-slate-600 mb-1.5 block">
+                    Sana <span className="text-rose-500">*</span>
+                  </label>
+                  <div className="relative">
+                    <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
+                    <input
+                      type="date"
+                      value={formData.date}
+                      onChange={e => setFormData(prev => ({ ...prev, date: e.target.value }))}
+                      className="w-full pl-9 pr-3 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-400 transition-all"
+                      required
+                    />
                   </div>
                 </div>
 
                 {/* To'lov usuli */}
                 <div>
                   <label className="text-xs font-bold text-slate-600 mb-1.5 block">
-                    To'lov usuli
+                    To'lov usuli <span className="text-rose-500">*</span>
                   </label>
-                  <div className="relative">
-                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm">{PAYMENT_ICONS[formData.paymentType] || '💰'}</span>
-                    <select
-                      value={formData.paymentType}
-                      onChange={e => setFormData(prev => ({ ...prev, paymentType: e.target.value }))}
-                      className="w-full pl-9 pr-8 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-semibold text-slate-800 appearance-none cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-400 transition-all"
-                    >
-                      <option value="Naqd">Naqd</option>
-                      <option value="Karta">Karta</option>
-                      <option value="Bank o'tkazmasi">Bank o'tkazmasi</option>
-                    </select>
-                  </div>
+                  <select
+                    value={formData.paymentType}
+                    onChange={e => setFormData(prev => ({ ...prev, paymentType: e.target.value }))}
+                    className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-semibold text-slate-800 appearance-none cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-400 transition-all"
+                  >
+                    <option value="Naqd">Naqd</option>
+                    <option value="Karta">Karta</option>
+                    <option value="Bank o'tkazmasi">Bank o'tkazmasi</option>
+                  </select>
                 </div>
 
                 {/* Izoh */}
@@ -613,9 +662,14 @@ export const Expenses = () => {
                   </button>
                   <button
                     type="submit"
-                    className="flex-1 flex items-center justify-center gap-2 px-4 py-3 bg-gradient-to-r from-emerald-500 to-teal-600 text-white rounded-2xl text-sm font-bold shadow-lg shadow-emerald-500/25 hover:shadow-xl hover:scale-[1.02] transition-all"
+                    disabled={!isFormValid || isSaving}
+                    className={`flex-1 flex items-center justify-center gap-2 px-4 py-3 rounded-2xl text-sm font-bold transition-all ${
+                      isFormValid && !isSaving
+                        ? 'bg-gradient-to-r from-emerald-500 to-teal-600 text-white shadow-lg shadow-emerald-500/25 hover:shadow-xl hover:scale-[1.02]'
+                        : 'bg-slate-100 text-slate-400 cursor-not-allowed'
+                    }`}
                   >
-                    <Check className="w-4 h-4" />
+                    <Save className="w-4 h-4" />
                     Saqlash
                   </button>
                 </div>

@@ -139,7 +139,46 @@ function fromDBProduct(row) {
 }
 
 // 2. SALES
-function toDBSale(s, storeId) {
+const SALE_ITEMS_ENVELOPE_PREFIX = '__SAVATCHI_SALE_V1__:';
+
+export function encodeSaleNoteWithItems(plainNote, items) {
+  if (!Array.isArray(items) || items.length === 0) {
+    return plainNote || null;
+  }
+  const compactItems = items.map(it => ({
+    slotNumber: it.slotNumber || undefined,
+    productId: it.productId || null,
+    productName: it.productName || it.product || '',
+    emoji: it.emoji || '📦',
+    unit: it.unit || 'dona',
+    qty: Number(it.qty) || 1,
+    price: Number(it.price) || 0,
+    total: Number(it.total) || 0,
+    costPrice: it.costPrice !== undefined && it.costPrice !== null ? Number(it.costPrice) : null,
+    costStatus: it.costStatus || 'unknown'
+  }));
+  return SALE_ITEMS_ENVELOPE_PREFIX + JSON.stringify({
+    n: plainNote || null,
+    items: compactItems
+  });
+}
+
+export function decodeSaleNoteAndItems(rawNote) {
+  if (typeof rawNote !== 'string' || !rawNote.startsWith(SALE_ITEMS_ENVELOPE_PREFIX)) {
+    return { note: rawNote || null, items: undefined };
+  }
+  try {
+    const parsed = JSON.parse(rawNote.slice(SALE_ITEMS_ENVELOPE_PREFIX.length));
+    return {
+      note: parsed && parsed.n !== undefined ? parsed.n : null,
+      items: Array.isArray(parsed?.items) ? parsed.items : undefined
+    };
+  } catch (e) {
+    return { note: rawNote, items: undefined };
+  }
+}
+
+export function toDBSale(s, storeId) {
   return {
     store_id: storeId,
     id: s.id,
@@ -148,7 +187,7 @@ function toDBSale(s, storeId) {
     product_id: s.productId || null,
     product_name: s.product || s.productName || '',
     emoji: s.emoji || '📦',
-    quantity: Number(s.qty) !== undefined ? Number(s.qty) : 1,
+    quantity: s.qty !== undefined && s.qty !== null ? Math.round(Number(s.qty)) : 1,
     unit: s.unit || 'dona',
     unit_price: Number(s.price) || 0,
     total: Number(s.total) || 0,
@@ -161,12 +200,13 @@ function toDBSale(s, storeId) {
     contract_id: s.contractId || null,
     date: s.date || new Date().toISOString().split('T')[0],
     time: s.time || new Date().toLocaleTimeString('uz-UZ', { hour: '2-digit', minute: '2-digit' }),
-    note: s.note || null,
+    note: encodeSaleNoteWithItems(s.note, s.items),
     updated_at: new Date().toISOString()
   };
 }
 
-function fromDBSale(row) {
+export function fromDBSale(row) {
+  const { note, items } = decodeSaleNoteAndItems(row.note);
   return {
     id: row.id,
     storeId: row.store_id,
@@ -175,11 +215,11 @@ function fromDBSale(row) {
     productId: row.product_id,
     product: row.product_name,
     emoji: row.emoji || '📦',
-    qty: Number(row.quantity) || 1,
+    qty: row.quantity !== undefined && row.quantity !== null ? Number(row.quantity) : 1,
     unit: row.unit || 'dona',
     price: Number(row.unit_price) || 0,
     total: Number(row.total) || 0,
-    costPrice: row.cost_price !== null ? Number(row.cost_price) : null,
+    costPrice: row.cost_price !== null && row.cost_price !== undefined ? Number(row.cost_price) : null,
     costStatus: row.cost_status,
     costSnapshotDate: row.cost_snapshot_date,
     paymentType: row.payment_type || 'Naqd',
@@ -188,7 +228,8 @@ function fromDBSale(row) {
     contractId: row.contract_id,
     date: row.date,
     time: row.time,
-    note: row.note,
+    note,
+    ...(items ? { items } : {}),
     updatedAt: row.updated_at
   };
 }
@@ -248,6 +289,7 @@ function toDBOrder(o, storeId) {
     paid_amount: Number(o.paidAmount) || 0,
     status: StatusMappers.order.toDB(o.status),
     note: o.note || null,
+    expected_arrival_date: o.expectedArrivalDate || null,
     updated_at: new Date().toISOString()
   };
 }
@@ -266,6 +308,7 @@ function fromDBOrder(row) {
     paidAmount: Number(row.paid_amount) || 0,
     status: StatusMappers.order.fromDB(row.status),
     note: row.note,
+    expectedArrivalDate: row.expected_arrival_date || null,
     updatedAt: row.updated_at
   };
 }

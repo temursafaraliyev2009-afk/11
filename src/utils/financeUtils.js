@@ -255,10 +255,16 @@ export const getSaleFinancials = (sale, productsList = []) => {
 
   // 3. Haqiqiy tovar savdosi (Merchandise Sale)
   const isContract = isInstallmentContractSale(sale);
-  const qty = Number(sale.qty) || 1;
-  const revenue = Number(sale.total) !== undefined && !isNaN(Number(sale.total))
+  const hasItems = Array.isArray(sale.items) && sale.items.length > 0;
+  const qty = hasItems
+    ? sale.items.reduce((sum, it) => sum + (Number(it.qty) || 0), 0)
+    : (Number(sale.qty) || 1);
+  const itemsRevenue = hasItems
+    ? sale.items.reduce((sum, it) => sum + (it.total !== undefined && !isNaN(Number(it.total)) ? Number(it.total) : (Number(it.price) || 0) * (Number(it.qty) || 1)), 0)
+    : null;
+  const revenue = sale.total !== undefined && sale.total !== null && !isNaN(Number(sale.total))
     ? Number(sale.total)
-    : (Number(sale.price) || 0) * qty;
+    : (hasItems ? itemsRevenue : (Number(sale.price) || 0) * qty);
 
   // MUHIM: Muddatli savdo shartnomasida umumiy summa (masalan 6 000 000 so‘m) tovar realizatsiyasi hisoblanadi,
   // lekin kassa kirimi ZERO (0). Kassa kirimi faqat haqiqiy qabul qilingan boshlang‘ich va keyingi to‘lovlardan hisoblanadi!
@@ -279,19 +285,41 @@ export const getSaleFinancials = (sale, productsList = []) => {
 
   // Tannarx snapshotini tekshirish (Tarixiy savdo paytidagi snapshot)
   let unitCost = null;
+  let exactTotalCostFromItems = null;
   let costStatus = 'unknown';
 
-  if (sale.costPrice !== undefined && sale.costPrice !== null && !isNaN(Number(sale.costPrice)) && Number(sale.costPrice) >= 0) {
-    unitCost = Number(sale.costPrice);
-    costStatus = 'exact';
-  } else if (sale.cost !== undefined && sale.cost !== null && !isNaN(Number(sale.cost)) && Number(sale.cost) >= 0) {
-    unitCost = qty > 0 ? Number(sale.cost) / qty : Number(sale.cost);
-    costStatus = 'exact';
-  } else {
-    // Tarixiy sotuvda tannarx snapshot bo'lmagan bo'lsa, uni bugungi katalog narxi bilan
-    // almashtirib yuborish taqiqlanadi (tarixiy hisobot xavfsizligi va audit yaxlitligi)
-    unitCost = null;
-    costStatus = 'unknown';
+  if (hasItems) {
+    let allItemsExact = true;
+    let totalCostAcc = 0;
+    for (const it of sale.items) {
+      const itQty = Number(it.qty) || 1;
+      if (it.costPrice !== undefined && it.costPrice !== null && !isNaN(Number(it.costPrice)) && Number(it.costPrice) >= 0) {
+        totalCostAcc += Number(it.costPrice) * itQty;
+      } else {
+        allItemsExact = false;
+        break;
+      }
+    }
+    if (allItemsExact) {
+      exactTotalCostFromItems = Math.round(totalCostAcc);
+      unitCost = qty > 0 ? totalCostAcc / qty : 0;
+      costStatus = 'exact';
+    }
+  }
+
+  if (costStatus !== 'exact' && !hasItems) {
+    if (sale.costPrice !== undefined && sale.costPrice !== null && !isNaN(Number(sale.costPrice)) && Number(sale.costPrice) >= 0) {
+      unitCost = Number(sale.costPrice);
+      costStatus = 'exact';
+    } else if (sale.cost !== undefined && sale.cost !== null && !isNaN(Number(sale.cost)) && Number(sale.cost) >= 0) {
+      unitCost = qty > 0 ? Number(sale.cost) / qty : Number(sale.cost);
+      costStatus = 'exact';
+    } else {
+      // Tarixiy sotuvda tannarx snapshot bo'lmagan bo'lsa, uni bugungi katalog narxi bilan
+      // almashtirib yuborish taqiqlanadi (tarixiy hisobot xavfsizligi va audit yaxlitligi)
+      unitCost = null;
+      costStatus = 'unknown';
+    }
   }
 
   let cost = null;
@@ -301,7 +329,7 @@ export const getSaleFinancials = (sale, productsList = []) => {
   let profitStatus = 'unknown';
 
   if (costStatus === 'exact') {
-    cost = Math.round(unitCost * qty);
+    cost = exactTotalCostFromItems !== null ? exactTotalCostFromItems : Math.round(unitCost * qty);
     profit = revenue - cost;
     isLoss = profit < 0;
     isProfit = profit >= 0;

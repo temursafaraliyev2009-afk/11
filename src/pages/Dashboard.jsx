@@ -118,18 +118,21 @@ export const Dashboard = ({ setActiveTab }) => {
   const todayProductsBreakdown = useMemo(() => {
     const map = {};
     todaySalesList.forEach(s => {
-      const name = s.product || 'Noma\'lum mahsulot';
-      if (!map[name]) {
-        map[name] = {
-          name,
-          qty: 0,
-          unit: s.unit || 'dona',
-          total: 0,
-          emoji: s.emoji || '📦'
-        };
-      }
-      map[name].qty += Number(s.qty) || 1;
-      map[name].total += Number(s.total) || 0;
+      const entryLines = (Array.isArray(s.items) && s.items.length > 0) ? s.items : [s];
+      entryLines.forEach(it => {
+        const name = it.productName || it.product || 'Noma\'lum mahsulot';
+        if (!map[name]) {
+          map[name] = {
+            name,
+            qty: 0,
+            unit: it.unit || 'dona',
+            total: 0,
+            emoji: it.emoji || '📦'
+          };
+        }
+        map[name].qty += Number(it.qty) || 1;
+        map[name].total += Number(it.total) || 0;
+      });
     });
     return Object.values(map).sort((a, b) => b.total - a.total);
   }, [todaySalesList]);
@@ -285,9 +288,12 @@ export const Dashboard = ({ setActiveTab }) => {
     // Aggregate sales by product name
     const productMap = {};
     activeValidSales.forEach(s => {
-      const name = s.product || 'Noma\'lum';
-      if (!productMap[name]) productMap[name] = 0;
-      productMap[name] += Number(s.qty) || 1;
+      const entryLines = (Array.isArray(s.items) && s.items.length > 0) ? s.items : [s];
+      entryLines.forEach(it => {
+        const name = it.productName || it.product || 'Noma\'lum';
+        if (!productMap[name]) productMap[name] = 0;
+        productMap[name] += Number(it.qty) || 1;
+      });
     });
     const sorted = Object.entries(productMap).sort((a, b) => b[1] - a[1]);
     const topItems = sorted.slice(0, 5);
@@ -415,19 +421,32 @@ export const Dashboard = ({ setActiveTab }) => {
     });
 
     (orders || []).forEach(o => {
-      if (o.status === "Hali yo‘lda" || o.status === "Hali yo'lda") {
+      // Kechikkan buyurtma: expectedArrivalDate o'tib ketgan, hali yetkazilmagan, bekor qilinmagan
+      if (
+        o.expectedArrivalDate &&
+        o.expectedArrivalDate < today &&
+        o.status !== 'Yetkazildi' &&
+        o.status !== 'Bekor qilindi'
+      ) {
+        const arrParts = o.expectedArrivalDate.split('-');
+        const arrFormatted = arrParts.length === 3
+          ? `${arrParts[2]}.${arrParts[1]}.${arrParts[0]}`
+          : o.expectedArrivalDate;
+        const daysLate = Math.max(1, Math.floor(
+          (new Date(today) - new Date(o.expectedArrivalDate)) / 86400000
+        ));
         list.push({
-          id: `alert-order-${o.id}`,
-          dotColor: 'bg-blue-500',
-          dotText: 'B',
-          title: `${o.product || 'Buyurtma'} — yo‘lda`,
-          subtitle: `Yetkazuvchi: ${o.supplier || o.customerName || 'Ta’minotchi'}`,
-          subtitleColor: 'text-blue-500'
+          id: `alert-order-overdue-${o.id}`,
+          dotColor: 'bg-orange-500',
+          dotText: '!',
+          title: `Buyurtma kechikti — ${o.product || 'Buyurtma'}`,
+          subtitle: `${o.supplier || o.customerName || 'Ta‘minotchi'} · ${arrFormatted} (${daysLate} kun)`,
+          subtitleColor: 'text-orange-600'
         });
       }
     });
 
-    return list.slice(0, 4);
+    return list;
   }, [products, debts, orders, today]);
 
   return (

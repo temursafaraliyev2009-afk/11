@@ -1,7 +1,7 @@
 // src/context/AuthContext.jsx
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import { supabase } from '../lib/supabase';
-import { registerSystemAccount, syncProfileToCloud, findAccountByIdentifier } from '../services/accountService';
+import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import { registerSystemAccount, syncProfileToCloud, findAccountByIdentifier, updateUserRoleInSystem } from '../services/accountService';
 
 const AuthContext = createContext();
 
@@ -9,6 +9,42 @@ export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [accounts, setAccounts] = useState([]);
   const [loading, setLoading] = useState(true);
+
+  // Cloud profiles jadvalidan haqiqiy rolni sinxronlash (boshqa qurilmadagi o'zgarishlar uchun)
+  const reconcileRoleFromCloud = async (sessionUser) => {
+    if (!isSupabaseConfigured || !sessionUser?.id) return;
+    try {
+      const normEmail = (sessionUser.email || '').trim().toLowerCase();
+      const [{ data: cloudProfile, error: profErr }, { data: allActiveEmps, error: empErr }] = await Promise.all([
+        supabase.from('profiles').select('role').eq('id', sessionUser.id).maybeSingle(),
+        supabase.from('store_employees').select('id, role, user_id, email').eq('status', 'Faol')
+      ]);
+      if (profErr && empErr) return;
+
+      const activeEmps = Array.isArray(allActiveEmps)
+        ? allActiveEmps.filter(
+            (e) =>
+              (e.user_id && String(e.user_id) === String(sessionUser.id)) ||
+              (normEmail && e.email && e.email.trim().toLowerCase() === normEmail)
+          )
+        : null;
+
+      let authoritativeRole = cloudProfile?.role || null;
+      if (!empErr && Array.isArray(activeEmps)) {
+        if (activeEmps.length > 0) {
+          authoritativeRole = activeEmps[0].role || 'Xodim';
+        } else if (authoritativeRole === 'Xodim') {
+          authoritativeRole = 'Foydalanuvchi';
+        }
+      }
+
+      if (authoritativeRole) {
+        updateUserRoleInSystem(sessionUser.id, authoritativeRole);
+        if (sessionUser.email) updateUserRoleInSystem(sessionUser.email.trim().toLowerCase(), authoritativeRole);
+        setUser((prev) => (prev && prev.id === sessionUser.id && prev.role !== authoritativeRole ? { ...prev, role: authoritativeRole } : prev));
+      }
+    } catch (e) {}
+  };
 
   // Supabase session'ni boshlang'ich yuklash
   useEffect(() => {
@@ -29,6 +65,7 @@ export const AuthProvider = ({ children }) => {
       if (session?.user) {
         sessionStorage.setItem('savatchi_session_active', 'true');
         setUser(formatUser(session.user));
+        reconcileRoleFromCloud(session.user);
         setLoading(false);
         return;
       }
@@ -66,10 +103,13 @@ export const AuthProvider = ({ children }) => {
 
     // Auth holati o'zgarganda eshitish
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
-      (_event, session) => {
+      (event, session) => {
         if (session?.user) {
           sessionStorage.setItem('savatchi_session_active', 'true');
           setUser(formatUser(session.user));
+          if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') {
+            reconcileRoleFromCloud(session.user);
+          }
         } else {
           setUser(null);
         }
@@ -290,6 +330,7 @@ export const AuthProvider = ({ children }) => {
 
       const formattedUser = formatUser(data.user);
       setUser(formattedUser);
+      reconcileRoleFromCloud(data.user);
       return formattedUser;
     } finally {
       setLoading(false);
@@ -497,6 +538,7 @@ export const AuthProvider = ({ children }) => {
       if (error) {
         console.warn('Supabase profile update warning:', error);
       } else if (data?.user) {
+        await syncProfileToCloud({ ...formatted, id: data.user.id }, { includeRole: true }).catch(() => {});
         const backendFormatted = formatUser(data.user);
         setUser(backendFormatted);
         return backendFormatted;

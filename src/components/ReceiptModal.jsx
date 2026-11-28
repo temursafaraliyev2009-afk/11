@@ -61,17 +61,37 @@ export const ReceiptModal = ({ sale, isOpen, onClose }) => {
           </div>
 
           <div className="border-t border-b border-dashed border-slate-300 py-2 space-y-1.5 text-left text-xs">
-            <div className="flex justify-between items-center">
-              <span className="font-bold text-slate-800 flex items-center gap-1">
-                <span>{sale.emoji || '🛒'}</span>
-                <span>{sale.product}</span>
-              </span>
-              <span className="text-slate-600 font-bold">{sale.qty} {tUnit(sale.unit || 'dona')}</span>
-            </div>
-            <div className="flex justify-between text-[11px] text-slate-500">
-              <span>{t('unitPrice', 'Dona narxi')}:</span>
-              <span>{sale.price?.toLocaleString()} {t('sum', 'so‘m')}</span>
-            </div>
+            {Array.isArray(sale.items) && sale.items.length > 1 ? (
+              sale.items.map((it, idx) => (
+                <div key={idx} className="space-y-0.5 border-b border-dashed border-slate-200/70 last:border-b-0 pb-1 last:pb-0">
+                  <div className="flex justify-between items-center">
+                    <span className="font-bold text-slate-800 flex items-center gap-1 truncate">
+                      <span>{it.emoji || '🛒'}</span>
+                      <span className="truncate">{it.productName || it.product}</span>
+                    </span>
+                    <span className="text-slate-600 font-bold shrink-0">{it.qty} {tUnit(it.unit || 'dona')}</span>
+                  </div>
+                  <div className="flex justify-between text-[11px] text-slate-500">
+                    <span>{Number(it.price || 0).toLocaleString()} × {it.qty}</span>
+                    <span className="font-semibold text-slate-700">{Number(it.total || 0).toLocaleString()} {t('sum', 'so‘m')}</span>
+                  </div>
+                </div>
+              ))
+            ) : (
+              <>
+                <div className="flex justify-between items-center">
+                  <span className="font-bold text-slate-800 flex items-center gap-1">
+                    <span>{sale.emoji || '🛒'}</span>
+                    <span>{sale.product}</span>
+                  </span>
+                  <span className="text-slate-600 font-bold">{sale.qty} {tUnit(sale.unit || 'dona')}</span>
+                </div>
+                <div className="flex justify-between text-[11px] text-slate-500">
+                  <span>{t('unitPrice', 'Dona narxi')}:</span>
+                  <span>{sale.price?.toLocaleString()} {t('sum', 'so‘m')}</span>
+                </div>
+              </>
+            )}
           </div>
 
           <div className="flex justify-between items-center text-sm font-black text-slate-900 pt-1">

@@ -1,5 +1,5 @@
 // src/components/QuickActionModal.jsx
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { ModalPortal } from './ModalPortal';
 import {
   X,
@@ -9,15 +9,24 @@ import {
   ShoppingBag,
   Banknote,
   CreditCard,
-  Layers,
-  Sparkles,
-  Check
+  Minus,
+  Plus,
+  AlertCircle
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useToast } from '../context/ToastContext';
 import { useAuth } from '../context/AuthContext';
 import { StoreIcon } from './StoreIcon';
+import {
+  createEmptySlots,
+  expandInitialProductToSlots,
+  setSlotProductSelection,
+  updateSlotQuantity,
+  getMaxAllowedQtyForSlot,
+  calculateSlotsSummary,
+  validateAndBuildQuickSale
+} from '../utils/quickSaleUtils';
 
 export const QuickActionModal = ({ type, isOpen, onClose }) => {
   const { user } = useAuth();
@@ -28,9 +37,29 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
   const sellerName = user?.displayName || user?.firstName || (user?.email ? user.email.split('@')[0] : '') || currentUserName || 'Foydalanuvchi';
 
   // State for Sale
-  const [selectedProduct, setSelectedProduct] = useState(products[0]?.id || '');
+  const [selectedProduct, setSelectedProduct] = useState('');
   const [saleQty, setSaleQty] = useState(1);
+  const [isSlotsExpanded, setIsSlotsExpanded] = useState(false);
+  const [slots, setSlots] = useState(() => createEmptySlots());
   const [paymentType, setPaymentType] = useState('Naqd');
+  const [saleError, setSaleError] = useState('');
+  const [isSubmittingSale, setIsSubmittingSale] = useState(false);
+
+  // Modal har safar "Tezkor savdo" rejimida ochilganda boshlang'ich holatga qaytariladi
+  useEffect(() => {
+    if (isOpen && type === 'sale') {
+      setSelectedProduct('');
+      setSaleQty(1);
+      setIsSlotsExpanded(false);
+      setSlots(createEmptySlots());
+      setPaymentType('Naqd');
+      setSaleError('');
+      setIsSubmittingSale(false);
+    }
+  }, [isOpen, type]);
+
+  const productMap = useMemo(() => new Map((products || []).map(p => [p.id, p])), [products]);
+  const slotsSummary = useMemo(() => calculateSlotsSummary(slots, products), [slots, products]);
 
   // State for Debt
   const [debtName, setDebtName] = useState('');
@@ -71,28 +100,121 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
   const [orderSupplier, setOrderSupplier] = useState('');
   const [orderQty, setOrderQty] = useState('');
   const [orderTotal, setOrderTotal] = useState('');
-  const [orderStatus, setOrderStatus] = useState('Hali yo‘lda');
+  const [orderArrivalDate, setOrderArrivalDate] = useState('');
 
   if (!isOpen || !type || (type === 'debt' && !isDebtsAllowed)) return null;
 
-  const currentProdObj = products.find(p => p.id === selectedProduct) || products[0];
+  const currentProdObj = selectedProduct ? (productMap.get(selectedProduct) || null) : null;
+  const currentProdStock = currentProdObj ? Math.max(0, Math.floor(Number(currentProdObj.stock) || 0)) : 0;
   const storeType = currentStore?.type || storeConfig?.id || 'food';
+
+  const blockInvalidQtyKey = (e) => {
+    if (['-', '+', 'e', 'E', '.', ','].includes(e.key)) {
+      e.preventDefault();
+    }
+  };
+
+  const handleInitialProductChange = (nextId) => {
+    setSaleError('');
+    setSelectedProduct(nextId);
+    if (!nextId) {
+      setSaleQty(1);
+      return;
+    }
+    const p = productMap.get(nextId);
+    const stock = Math.max(0, Math.floor(Number(p?.stock) || 0));
+    setSaleQty(stock >= 1 ? 1 : 0);
+  };
+
+  const handleInitialQtyChange = (rawVal) => {
+    if (!selectedProduct || !currentProdObj) return;
+    setSaleError('');
+    if (rawVal === '') {
+      setSaleQty('');
+      return;
+    }
+    const parsed = Math.floor(Number(rawVal));
+    if (!Number.isFinite(parsed)) return;
+    const clamped = Math.max(0, Math.min(parsed, currentProdStock));
+    setSaleQty(clamped);
+  };
+
+  const handleExpandSlots = () => {
+    if (!selectedProduct || !currentProdObj) return;
+    const expanded = expandInitialProductToSlots(selectedProduct, saleQty, products);
+    if (!expanded) {
+      setSaleError('Tanlangan mahsulot uchun omborda qoldiq mavjud emas.');
+      return;
+    }
+    setSaleError('');
+    setSlots(expanded);
+    setIsSlotsExpanded(true);
+  };
+
+  const handleSlotProductChange = (slotIdx, newProductId) => {
+    setSaleError('');
+    setSlots(prev => setSlotProductSelection(prev, slotIdx, newProductId, products));
+  };
+
+  const handleSlotQtyChange = (slotIdx, nextQty) => {
+    setSaleError('');
+    setSlots(prev => updateSlotQuantity(prev, slotIdx, nextQty, products));
+  };
+
+  const initialSaleAmount = currentProdObj
+    ? (Math.max(0, Math.floor(Number(saleQty) || 0)) * (Number(currentProdObj.price) || 0))
+    : 0;
+  const initialSaleValid = Boolean(
+    currentProdObj &&
+    Math.floor(Number(saleQty) || 0) >= 1 &&
+    Math.floor(Number(saleQty) || 0) <= currentProdStock
+  );
+
+  const displayedTotalAmount = isSlotsExpanded ? slotsSummary.totalAmount : initialSaleAmount;
+  const canConfirmSale = isSlotsExpanded ? slotsSummary.canSubmit : initialSaleValid;
 
   const handleSaleSubmit = (e) => {
     e.preventDefault();
-    if (!currentProdObj) return;
-    addSale({
-      productId: currentProdObj.id,
-      productName: currentProdObj.name,
-      qty: Number(saleQty),
-      unit: currentProdObj.unit,
-      price: currentProdObj.price,
-      costPrice: currentProdObj.costPrice,
-      seller: sellerName,
-      paymentType: paymentType
-    }, sellerName);
-    notifySuccess(t('saleSuccessTitle', 'Savdo saqlandi!'), `${currentProdObj.name} (${saleQty} ${currentProdObj.unit || 'dona'}) savdosi amalga oshirildi.`);
-    onClose();
+    if (isSubmittingSale) return;
+
+    const validation = validateAndBuildQuickSale({
+      isSlotsExpanded,
+      selectedProduct,
+      saleQty,
+      slots,
+      products,
+      paymentType,
+      sellerName
+    });
+
+    if (!validation.ok) {
+      setSaleError(validation.error || 'Savdo ma’lumotlarini tekshiring.');
+      return;
+    }
+
+    setIsSubmittingSale(true);
+    setSaleError('');
+    try {
+      const { payload } = validation;
+      addSale({ ...payload, seller: sellerName }, sellerName);
+      if (payload.items.length === 1) {
+        const it = payload.items[0];
+        notifySuccess(
+          t('saleSuccessTitle', 'Savdo saqlandi!'),
+          `${it.productName} (${it.qty} ${it.unit || 'dona'}) savdosi amalga oshirildi.`
+        );
+      } else {
+        notifySuccess(
+          t('saleSuccessTitle', 'Savdo saqlandi!'),
+          `${payload.items.length} xil mahsulot (${payload.qty} dona) — ${payload.total.toLocaleString()} so‘m savdo saqlandi.`
+        );
+      }
+      onClose();
+    } catch (err) {
+      setSaleError(err?.message || 'Savdoni saqlashda xatolik yuz berdi.');
+    } finally {
+      setIsSubmittingSale(false);
+    }
   };
 
   const handleDebtSubmit = (e) => {
@@ -151,18 +273,21 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
       customerName: orderSupplier,
       qty: orderQty || '10 dona',
       total: Number(orderTotal) || 0,
-      status: orderStatus
+      expectedArrivalDate: orderArrivalDate,
+      status: 'Hali yo’lda'
     });
     notifySuccess(t('orderSuccessTitle', 'Buyurtma saqlandi!'), `"${orderProduct}" uchun buyurtma ro‘yxatga olindi.`);
     onClose();
   };
 
+  const isSaleExpanded = type === 'sale' && isSlotsExpanded;
+
   return (
     <ModalPortal>
     <div className="fixed inset-0 z-[99999] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 font-sans select-none animate-in fade-in duration-150">
-      <div className="bg-white rounded-3xl p-6 sm:p-7 w-full max-w-lg shadow-2xl border border-slate-100 space-y-5 max-h-[90vh] overflow-y-auto">
+      <div className={`bg-white rounded-3xl p-6 sm:p-7 w-full ${isSaleExpanded ? 'max-w-2xl flex flex-col' : 'max-w-lg overflow-y-auto'} shadow-2xl border border-slate-100 space-y-5 max-h-[90vh]`}>
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-slate-100 pb-3.5">
+        <div className="flex items-center justify-between border-b border-slate-100 pb-3.5 shrink-0">
           <div className="flex items-center space-x-3">
             {type === 'sale' && (
               <div className="w-10 h-10 rounded-2xl bg-emerald-500 text-white flex items-center justify-center shadow-md shadow-emerald-500/20">
@@ -198,84 +323,305 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
             </div>
           </div>
 
-          <button onClick={onClose} className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer">
+          <button type="button" onClick={onClose} className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer">
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* 1. SALE FORM */}
         {type === 'sale' && (
-          <form onSubmit={handleSaleSubmit} className="space-y-4 text-xs font-sans">
-            <div>
-              <label className="block font-bold text-slate-700 mb-1">{t('colProduct', 'Mahsulotni tanlang')} *</label>
-              <select
-                value={selectedProduct}
-                onChange={(e) => setSelectedProduct(e.target.value)}
-                className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 cursor-pointer"
+          <form onSubmit={handleSaleSubmit} className={`space-y-4 text-xs font-sans ${isSaleExpanded ? 'flex flex-col min-h-0 flex-1' : ''}`}>
+            {!isSlotsExpanded ? (
+              <>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">{t('colProduct', 'Mahsulot')} *</label>
+                  <div className="flex items-stretch gap-2">
+                    <select
+                      value={selectedProduct}
+                      onChange={(e) => handleInitialProductChange(e.target.value)}
+                      className="flex-1 min-w-0 p-3 bg-slate-50 border border-slate-200 rounded-2xl font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/30 cursor-pointer"
+                    >
+                      <option value="">Mahsulotni tanlang...</option>
+                      {products.map(p => (
+                        <option key={p.id} value={p.id} disabled={(Number(p.stock) || 0) <= 0}>
+                          {p.name} — {(Number(p.price) || 0).toLocaleString()} {t('sum', 'so‘m')} ({p.stock} {p.unit || t('unitPiece', 'dona')})
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={handleExpandSlots}
+                      disabled={!selectedProduct}
+                      aria-label="Ko‘p mahsulotli 30 ta slotni ochish"
+                      className={`shrink-0 w-12 rounded-2xl border font-black text-lg flex items-center justify-center transition-all ${
+                        selectedProduct
+                          ? 'bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white border-blue-500/40 shadow-md shadow-blue-600/25 cursor-pointer active:scale-95'
+                          : 'bg-slate-100 dark:bg-slate-800/70 text-slate-400 dark:text-slate-500 border-slate-200 dark:border-slate-700/60 opacity-45 cursor-not-allowed'
+                      }`}
+                    >
+                      ↴
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">
+                    {t('colStock', 'Qoldiq miqdori')} ({currentProdObj?.unit || t('unitPiece', 'dona')})
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    max={currentProdStock || undefined}
+                    disabled={!selectedProduct}
+                    value={selectedProduct ? saleQty : 1}
+                    onKeyDown={blockInvalidQtyKey}
+                    onChange={(e) => handleInitialQtyChange(e.target.value)}
+                    onBlur={() => {
+                      if (selectedProduct && saleQty === '') setSaleQty(0);
+                    }}
+                    className={`w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/30 ${
+                      !selectedProduct ? 'opacity-50 cursor-not-allowed' : ''
+                    }`}
+                  />
+                  {currentProdObj && (
+                    <div className="flex items-center justify-between text-[11px] text-slate-400 mt-1 px-1">
+                      <span>Narxi: <strong className="text-slate-600">{(Number(currentProdObj.price) || 0).toLocaleString()} {t('sum', 'so‘m')}</strong></span>
+                      <span>Omborda: <strong className="text-slate-600">{currentProdStock} {currentProdObj.unit || t('unitPiece', 'dona')}</strong></span>
+                    </div>
+                  )}
+                </div>
+              </>
+            ) : (
+              <div className="flex flex-col min-h-0 flex-1 space-y-2.5">
+                <div className="flex items-center justify-between px-0.5 shrink-0">
+                  <span className="font-bold text-slate-700 text-xs">
+                    Mahsulot slotlari (30 ta)
+                  </span>
+                  <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200/70 dark:bg-blue-500/15 dark:text-blue-300 dark:border-blue-500/30">
+                    {slotsSummary.activeSlotCount} / 30 faol
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[290px] sm:max-h-[320px] overflow-y-auto pr-1 py-0.5">
+                  {slots.map((slot, idx) => {
+                    const isSlotActive = Boolean(slot.productId);
+                    const slotProd = isSlotActive ? productMap.get(slot.productId) : null;
+                    const slotMax = isSlotActive ? getMaxAllowedQtyForSlot(slots, idx, slot.productId, products) : 0;
+                    const currentSlotQty = isSlotActive ? Math.max(0, Math.floor(Number(slot.qty) || 0)) : 0;
+                    const lineTotal = slotProd ? currentSlotQty * (Number(slotProd.price) || 0) : 0;
+
+                    return (
+                      <div
+                        key={slot.slotNumber}
+                        className={`rounded-2xl p-3 border transition-all flex flex-col justify-between gap-2 ${
+                          isSlotActive
+                            ? 'bg-white dark:bg-[#152037] border-blue-500/70 dark:border-blue-400/70 ring-1 ring-blue-500/20 shadow-sm opacity-100'
+                            : 'bg-slate-50/70 dark:bg-[#0B1325]/80 border-slate-200/70 dark:border-slate-800/80 opacity-60'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className={`text-[10px] font-black px-2 py-0.5 rounded-lg border ${
+                              isSlotActive
+                                ? 'bg-blue-50 text-blue-700 border-blue-200/80 dark:bg-blue-500/20 dark:text-blue-300 dark:border-blue-500/40'
+                                : 'bg-slate-100 text-slate-400 border-slate-200/70 dark:bg-slate-800/70 dark:text-slate-500 dark:border-slate-700/60'
+                            }`}
+                          >
+                            {slot.slotNumber}-slot
+                          </span>
+
+                          {isSlotActive ? (
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="text-[11px] font-black text-emerald-600 truncate">
+                                {lineTotal.toLocaleString()} {t('sum', 'so‘m')}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => handleSlotProductChange(idx, '')}
+                                aria-label={`${slot.slotNumber}-slotni tozalash`}
+                                className="p-0.5 rounded-md text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer shrink-0"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="text-[10px] font-semibold text-slate-400">
+                              Bo‘sh
+                            </span>
+                          )}
+                        </div>
+
+                        <select
+                          value={slot.productId}
+                          onChange={(e) => handleSlotProductChange(idx, e.target.value)}
+                          aria-label={`${slot.slotNumber}-slot mahsuloti`}
+                          className={`w-full px-2.5 py-2 rounded-xl border text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500/30 cursor-pointer ${
+                            isSlotActive
+                              ? 'bg-slate-50 border-slate-200 text-slate-900'
+                              : 'bg-white/70 dark:bg-[#10192D] border-slate-200/80 text-slate-600'
+                          }`}
+                        >
+                          <option value="">Mahsulot tanlang...</option>
+                          {products.map(p => {
+                            const rem = getMaxAllowedQtyForSlot(slots, idx, p.id, products);
+                            const isPickable = rem > 0 || slot.productId === p.id;
+                            return (
+                              <option key={p.id} value={p.id} disabled={!isPickable}>
+                                {p.name} — {(Number(p.price) || 0).toLocaleString()} {t('sum', 'so‘m')} ({rem} {p.unit || t('unitPiece', 'dona')})
+                              </option>
+                            );
+                          })}
+                        </select>
+
+                        <div className="flex items-center justify-between gap-2 pt-0.5">
+                          <div className="text-[11px] truncate">
+                            {isSlotActive && slotProd ? (
+                              <span className="text-slate-600 font-semibold">
+                                {(Number(slotProd.price) || 0).toLocaleString()} {t('sum', 'so‘m')}
+                                <span className="text-slate-400 font-normal"> · {slotMax} {slotProd.unit || 'dona'}</span>
+                              </span>
+                            ) : (
+                              <span className="text-slate-400">Narx: —</span>
+                            )}
+                          </div>
+
+                          <div className={`flex items-center gap-1 shrink-0 ${!isSlotActive ? 'opacity-45' : ''}`}>
+                            <button
+                              type="button"
+                              disabled={!isSlotActive || currentSlotQty <= 0}
+                              onClick={() => handleSlotQtyChange(idx, Math.max(0, currentSlotQty - 1))}
+                              aria-label={`${slot.slotNumber}-slot miqdorini kamaytirish`}
+                              className={`w-7 h-7 rounded-lg border flex items-center justify-center transition-colors ${
+                                isSlotActive && currentSlotQty > 0
+                                  ? 'bg-slate-100 border-slate-200 text-slate-700 hover:bg-slate-200 cursor-pointer'
+                                  : 'bg-slate-100/70 border-slate-200/60 text-slate-400 cursor-not-allowed'
+                              }`}
+                            >
+                              <Minus className="w-3 h-3" />
+                            </button>
+
+                            <input
+                              type="number"
+                              min={0}
+                              max={isSlotActive ? slotMax : 0}
+                              disabled={!isSlotActive}
+                              readOnly={!isSlotActive}
+                              tabIndex={isSlotActive ? 0 : -1}
+                              value={isSlotActive ? slot.qty : ''}
+                              placeholder={isSlotActive ? '0' : ''}
+                              aria-label={`${slot.slotNumber}-slot miqdori`}
+                              onKeyDown={isSlotActive ? blockInvalidQtyKey : (e) => e.preventDefault()}
+                              onChange={isSlotActive ? (e) => handleSlotQtyChange(idx, e.target.value) : () => {}}
+                              onBlur={() => {
+                                if (isSlotActive && slot.qty === '') {
+                                  handleSlotQtyChange(idx, 0);
+                                }
+                              }}
+                              className={`w-12 h-7 text-center rounded-lg border text-xs font-bold focus:outline-none ${
+                                isSlotActive
+                                  ? 'bg-slate-50 border-slate-200 text-slate-900 focus:ring-2 focus:ring-blue-500/30'
+                                  : 'bg-slate-100/70 border-slate-200/60 text-slate-400 cursor-not-allowed select-none'
+                              }`}
+                            />
+
+                            <button
+                              type="button"
+                              disabled={!isSlotActive || currentSlotQty >= slotMax}
+                              onClick={() => handleSlotQtyChange(idx, currentSlotQty + 1)}
+                              aria-label={`${slot.slotNumber}-slot miqdorini oshirish`}
+                              className={`w-7 h-7 rounded-lg border flex items-center justify-center transition-colors ${
+                                isSlotActive && currentSlotQty < slotMax
+                                  ? 'bg-slate-100 border-slate-200 text-slate-700 hover:bg-slate-200 cursor-pointer'
+                                  : 'bg-slate-100/70 border-slate-200/60 text-slate-400 cursor-not-allowed'
+                              }`}
+                            >
+                              <Plus className="w-3 h-3" />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Pastki qism: Faqat Naqd va Karta to'lov turi */}
+            <div className="shrink-0 space-y-3 pt-1">
+              <div>
+                <label className="block font-bold text-slate-700 mb-1.5">To‘lov turi</label>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setPaymentType('Naqd')}
+                    className={`py-2.5 px-3 rounded-2xl border font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                      paymentType === 'Naqd'
+                        ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white border-blue-500/50 shadow-md shadow-blue-600/20'
+                        : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    <Banknote className="w-4 h-4" />
+                    <span>Naqd</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPaymentType('Karta')}
+                    className={`py-2.5 px-3 rounded-2xl border font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                      paymentType === 'Karta'
+                        ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white border-blue-500/50 shadow-md shadow-blue-600/20'
+                        : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    <CreditCard className="w-4 h-4" />
+                    <span>Karta</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">{t('navSeller', 'Sotuvchi')}</label>
+                  <input
+                    type="text"
+                    readOnly
+                    disabled
+                    value={sellerName}
+                    className="w-full p-3 bg-slate-100 border border-slate-200 rounded-2xl font-semibold text-slate-700 cursor-not-allowed select-none focus:outline-none"
+                  />
+                </div>
+
+                <div className="p-3 bg-emerald-50 rounded-2xl border border-emerald-100 flex flex-col justify-center">
+                  <span className="text-[10px] text-emerald-700 font-extrabold uppercase">Jami hisob:</span>
+                  <span className="text-base font-black text-emerald-800 mt-0.5">
+                    {displayedTotalAmount.toLocaleString()} {t('sum', 'so‘m')}
+                  </span>
+                  {isSlotsExpanded && slotsSummary.validItemCount > 0 && (
+                    <span className="text-[10px] font-semibold text-emerald-700/80 mt-0.5">
+                      {slotsSummary.validItemCount} xil · {slotsSummary.totalUnits} {t('unitPiece', 'dona')}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {saleError && (
+                <div className="p-2.5 rounded-2xl bg-rose-50 border border-rose-200/80 text-rose-600 text-xs font-bold flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{saleError}</span>
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={!canConfirmSale || isSubmittingSale}
+                className={`w-full font-extrabold py-3.5 rounded-2xl transition-all mt-1 ${
+                  canConfirmSale && !isSubmittingSale
+                    ? 'bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white shadow-lg shadow-blue-600/25 cursor-pointer'
+                    : 'bg-slate-100 dark:bg-slate-800/70 text-slate-400 dark:text-slate-500 border border-slate-200 dark:border-slate-700/60 opacity-50 cursor-not-allowed'
+                }`}
               >
-                {products.map(p => (
-                  <option key={p.id} value={p.id}>
-                    {p.name} — {p.price?.toLocaleString()} {t('sum', 'so‘m')} ({p.stock} {p.unit || t('unitPiece', 'dona')})
-                  </option>
-                ))}
-              </select>
+                {t('confirm', 'Tasdiqlash')}
+              </button>
             </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">
-                  {t('colStock', 'Miqdor')} ({currentProdObj?.unit || t('unitPiece', 'dona')})
-                </label>
-                <input
-                  type="number"
-                  min="1"
-                  max={currentProdObj?.stock || 999}
-                  required
-                  value={saleQty}
-                  onChange={(e) => setSaleQty(e.target.value)}
-                  className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
-                />
-              </div>
-
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">{t('paymentTypesTitle', 'To‘lov turi')}</label>
-                <select
-                  value={paymentType}
-                  onChange={(e) => setPaymentType(e.target.value)}
-                  className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl font-semibold text-slate-900 focus:outline-none cursor-pointer"
-                >
-                  <option value="Naqd">{t('kpiCash', 'Naqd pul')}</option>
-                  <option value="Karta">{t('kpiCard', 'Karta (UzCard/Humo)')}</option>
-                </select>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">{t('navSeller', 'Sotuvchi')}</label>
-                <input
-                  type="text"
-                  readOnly
-                  disabled
-                  value={sellerName}
-                  className="w-full p-3 bg-slate-100 border border-slate-200 rounded-2xl font-semibold text-slate-700 cursor-not-allowed select-none focus:outline-none"
-                />
-              </div>
-
-              <div className="p-3 bg-emerald-50 rounded-2xl border border-emerald-100 flex flex-col justify-center">
-                <span className="text-[10px] text-emerald-700 font-extrabold uppercase">Jami hisob:</span>
-                <span className="text-base font-black text-emerald-800 mt-0.5">
-                  {((Number(saleQty) || 0) * (currentProdObj?.price || 0)).toLocaleString()} {t('sum', 'so‘m')}
-                </span>
-              </div>
-            </div>
-
-            <button
-              type="submit"
-              className="w-full bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-extrabold py-3.5 rounded-2xl shadow-lg shadow-emerald-600/25 transition-all mt-2 cursor-pointer"
-            >
-              {t('confirm', 'Savdoni Tasdiqlash')}
-            </button>
           </form>
         )}
 
@@ -663,15 +1009,13 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
               </div>
 
               <div>
-                <label className="block font-bold text-slate-700 mb-1">{t('colOrderStatus', 'Holati')}</label>
-                <select
-                  value={orderStatus}
-                  onChange={(e) => setOrderStatus(e.target.value)}
-                  className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl font-semibold text-slate-900 focus:outline-none cursor-pointer"
-                >
-                  <option value="Hali yo‘lda">{t('orderStatusOnTheWay', 'Hali yo‘lda')}</option>
-                  <option value="Yetkazildi">{t('orderStatusDelivered', 'Yetkazildi')}</option>
-                </select>
+                <label className="block font-bold text-slate-700 mb-1">Yetib kelish sanasi</label>
+                <input
+                  type="date"
+                  value={orderArrivalDate}
+                  onChange={(e) => setOrderArrivalDate(e.target.value)}
+                  className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-purple-500/20"
+                />
               </div>
             </div>
 

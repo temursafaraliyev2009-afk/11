@@ -24,7 +24,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { MailboxModal } from './MailboxModal';
 import { SavatchiLogo } from './SavatchiLogo';
-import { getPendingInvitationsCount } from '../services/mailService';
+import { getPendingInvitationsCount, getPendingInvitationsCountAsync } from '../services/mailService';
 
 export const Header = ({ searchQuery, setSearchQuery, onSelectCategory }) => {
   const { user } = useAuth();
@@ -64,14 +64,21 @@ export const Header = ({ searchQuery, setSearchQuery, onSelectCategory }) => {
   const totalCartItems = cart.reduce((sum, item) => sum + item.quantity, 0);
 
   useEffect(() => {
+    let active = true;
     const updateCount = () => {
       setPendingCount(getPendingInvitationsCount(user));
     };
     updateCount();
+    if (user?.id || user?.email) {
+      getPendingInvitationsCountAsync(user)
+        .then((cnt) => { if (active) setPendingCount(cnt); })
+        .catch(() => {});
+    }
     window.addEventListener('savatchi_mail_updated', updateCount);
     window.addEventListener('savatchi_invitation_accepted', updateCount);
     window.addEventListener('savatchi_invitation_rejected', updateCount);
     return () => {
+      active = false;
       window.removeEventListener('savatchi_mail_updated', updateCount);
       window.removeEventListener('savatchi_invitation_accepted', updateCount);
       window.removeEventListener('savatchi_invitation_rejected', updateCount);

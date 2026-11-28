@@ -32,9 +32,14 @@ import {
 } from '../services/accountService';
 import {
   sendStaffInvitation,
+  syncInvitationToCloud,
+  removeInvitationFromLocalStorage,
+  deletePendingStaffInvitation,
   getAllMailMessages,
+  getUserMailMessagesAsync,
   updateEmployeeRoleInStorage
 } from '../services/mailService';
+import { isSupabaseConfigured } from '../lib/supabase';
 
 export const Employees = () => {
   const { user, updateUserProfile } = useAuth();
@@ -70,6 +75,7 @@ export const Employees = () => {
 
   // Ushbu do'kon uchun yuborilgan kutilayotgan takliflar
   const [pendingInvitations, setPendingInvitations] = useState([]);
+  const [deletingInviteId, setDeletingInviteId] = useState(null);
 
   useEffect(() => {
     if (searchTargetItem && searchTargetItem.type === 'employee') {
@@ -147,18 +153,43 @@ export const Employees = () => {
 
   useEffect(() => {
     loadPendingInvitations();
+    if (user?.id || user?.email) {
+      getUserMailMessagesAsync(user)
+        .then(() => loadPendingInvitations())
+        .catch(() => {});
+    }
     const handleMailUpdate = () => {
       loadPendingInvitations();
     };
     window.addEventListener('savatchi_mail_updated', handleMailUpdate);
     window.addEventListener('savatchi_invitation_accepted', handleMailUpdate);
     window.addEventListener('savatchi_invitation_rejected', handleMailUpdate);
+    window.addEventListener('savatchi_invitation_deleted', handleMailUpdate);
     return () => {
       window.removeEventListener('savatchi_mail_updated', handleMailUpdate);
       window.removeEventListener('savatchi_invitation_accepted', handleMailUpdate);
       window.removeEventListener('savatchi_invitation_rejected', handleMailUpdate);
+      window.removeEventListener('savatchi_invitation_deleted', handleMailUpdate);
     };
-  }, [currentStore?.id]);
+  }, [currentStore?.id, user?.id, user?.email]);
+
+  const handleDeletePendingInvitation = async (inv) => {
+    if (!inv || inv.status !== 'Kutilmoqda' || !isOwner) return;
+    setDeletingInviteId(inv.id);
+    try {
+      await deletePendingStaffInvitation(inv.id, user);
+      notifyInfo(
+        t('invitationDeletedTitle', 'Taklif o‘chirildi'),
+        `${inv.toUser?.name || inv.toUser?.email} uchun yuborilgan taklif o‘chirildi.`
+      );
+      loadPendingInvitations();
+    } catch (err) {
+      notifyError(t('error', 'Xatolik'), err.message || 'Taklifni o‘chirishda xatolik yuz berdi');
+      loadPendingInvitations();
+    } finally {
+      setDeletingInviteId(null);
+    }
+  };
 
   const handleCloseAdd = () => {
     setIsAddOpen(false);
@@ -290,13 +321,22 @@ export const Employees = () => {
     }
 
     try {
-      sendStaffInvitation({
+      const createdInv = sendStaffInvitation({
         storeId: currentStore.id,
         storeName: currentStore.name,
         storeType: currentStore.type,
         fromUser: user || { id: user?.id || 'usr-owner', name: user?.displayName || 'Do‘kon egasi', email: user?.email || '' },
         targetAccount: account
       });
+
+      if (isSupabaseConfigured) {
+        try {
+          await syncInvitationToCloud(createdInv, currentStore, { throwOnError: true });
+        } catch (cloudErr) {
+          removeInvitationFromLocalStorage(createdInv.id);
+          throw cloudErr;
+        }
+      }
 
       const fullName =
         account.displayName ||
@@ -516,9 +556,22 @@ export const Employees = () => {
                     Boshlang‘ich rol: "Xodim"
                   </div>
                 </div>
-                <span className="shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200">
-                  Pochtaga yuborilgan
-                </span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span className="shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200">
+                    Pochtaga yuborilgan
+                  </span>
+                  {isOwner && inv.status === 'Kutilmoqda' && (
+                    <button
+                      type="button"
+                      onClick={() => handleDeletePendingInvitation(inv)}
+                      disabled={deletingInviteId === inv.id}
+                      className="p-1.5 rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer disabled:opacity-50"
+                      title={t('delete', 'O‘chirish')}
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
               </div>
             ))}
           </div>

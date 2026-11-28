@@ -35,7 +35,7 @@ import { MailboxModal } from './MailboxModal';
 import { HelpModal } from './HelpModal';
 import { CreateStoreModal } from './CreateStoreModal';
 import { StoreIcon } from './StoreIcon';
-import { getPendingInvitationsCount } from '../services/mailService';
+import { getPendingInvitationsCount, getPendingInvitationsCountAsync } from '../services/mailService';
 
 export const DashboardHeader = ({
   searchQuery,
@@ -107,14 +107,21 @@ export const DashboardHeader = ({
   }, []);
 
   useEffect(() => {
+    let active = true;
     const updateCount = () => {
       setPendingCount(getPendingInvitationsCount(user));
     };
     updateCount();
+    if (user?.id || user?.email) {
+      getPendingInvitationsCountAsync(user)
+        .then((cnt) => { if (active) setPendingCount(cnt); })
+        .catch(() => {});
+    }
     window.addEventListener('savatchi_mail_updated', updateCount);
     window.addEventListener('savatchi_invitation_accepted', updateCount);
     window.addEventListener('savatchi_invitation_rejected', updateCount);
     return () => {
+      active = false;
       window.removeEventListener('savatchi_mail_updated', updateCount);
       window.removeEventListener('savatchi_invitation_accepted', updateCount);
       window.removeEventListener('savatchi_invitation_rejected', updateCount);
@@ -265,11 +272,13 @@ export const DashboardHeader = ({
       const idStr = String(s.id || '');
       const prod = String(s.product || '');
       const seller = String(s.seller || '');
+      const itemMatches = Array.isArray(s.items) && s.items.some(it => String(it.productName || '').toLowerCase().includes(q));
 
       if (
         idStr.toLowerCase().includes(q) ||
         prod.toLowerCase().includes(q) ||
-        seller.toLowerCase().includes(q)
+        seller.toLowerCase().includes(q) ||
+        itemMatches
       ) {
         const totalStr = Number(s.total || s.price || 0).toLocaleString() + ' so‘m';
         results.push({

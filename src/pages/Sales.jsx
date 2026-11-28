@@ -380,10 +380,13 @@ export const Sales = () => {
     const filtered = filterSalesByPeriod(selectedPeriod);
     const productMap = {};
     filtered.forEach(s => {
-      const name = s.product || 'Noma\'lum';
-      if (!productMap[name]) productMap[name] = { qty: 0, total: 0, unit: s.unit || 'dona' };
-      productMap[name].qty += Number(s.qty) || 1;
-      productMap[name].total += Number(s.total) || 0;
+      const entryLines = (Array.isArray(s.items) && s.items.length > 0) ? s.items : [s];
+      entryLines.forEach(it => {
+        const name = it.productName || it.product || 'Noma\'lum';
+        if (!productMap[name]) productMap[name] = { qty: 0, total: 0, unit: it.unit || 'dona' };
+        productMap[name].qty += Number(it.qty) || 1;
+        productMap[name].total += Number(it.total) || 0;
+      });
     });
     const sorted = Object.entries(productMap)
       .sort((a, b) => b[1].total - a[1].total)

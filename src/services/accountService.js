@@ -569,7 +569,7 @@ export const getRegisteredAccountByIdentifier = findAccountByIdentifier;
  * Foydalanuvchi profilini Supabase 'profiles' jadvaliga sinxronlashtirish.
  * Multi-device va qurilmalararo profil ma'lumotlarini markazlashtiradi.
  */
-export const syncProfileToCloud = async (profile) => {
+export const syncProfileToCloud = async (profile, { includeRole = false } = {}) => {
   if (!profile || !profile.id) return null;
   try {
     const email = (profile.email || '').trim().toLowerCase();
@@ -583,9 +583,14 @@ export const syncProfileToCloud = async (profile) => {
       last_name: profile.lastName || '',
       phone: profile.phone || '',
       photo_url: profile.photoURL || null,
-      role: profile.role || 'Foydalanuvchi',
       updated_at: new Date().toISOString()
     };
+
+    // Avvalgi keshdagi eski rol serverdagi haqiqiy rolni bosib ketmasligi uchun
+    // faqat aniq rol o'zgarganda (includeRole: true) role yoziladi.
+    if (includeRole && profile.role) {
+      payload.role = profile.role;
+    }
 
     const { data, error } = await supabase
       .from('profiles')

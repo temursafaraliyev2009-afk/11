@@ -14,7 +14,6 @@ import {
   Package,
   Calendar,
   Building,
-  Check
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { useLanguage } from '../context/LanguageContext';
@@ -262,6 +261,7 @@ export const Orders = () => {
                 <th className="py-4 px-6">{t('date', 'Sana')}</th>
                 <th className="py-4 px-6">{t('colOrderQty', 'Miqdor')}</th>
                 <th className="py-4 px-6">{t('colOrderTotal', 'Summa')}</th>
+                <th className="py-4 px-6">{t('colOrderArrival', 'Yetib kelish sanasi')}</th>
                 <th className="py-4 px-6">{t('colOrderStatus', 'Holat')}</th>
                 <th className="py-4 px-6 text-right">{t('actions', 'Amallar')}</th>
               </tr>
@@ -269,7 +269,7 @@ export const Orders = () => {
             <tbody className="divide-y divide-slate-100 font-medium">
               {filteredOrders.length === 0 ? (
                 <tr>
-                  <td colSpan="8" className="text-center py-16 text-slate-400 font-semibold text-sm">
+                  <td colSpan="9" className="text-center py-16 text-slate-400 font-semibold text-sm">
                     {t('error', 'Hech qanday buyurtma topilmadi')}
                   </td>
                 </tr>
@@ -326,31 +326,41 @@ export const Orders = () => {
                     <td className="py-4 px-6 font-black text-slate-900 text-sm">
                       {Number(o.total || 0).toLocaleString()} {t('sum', 'so‘m')}
                     </td>
+                    <td className="py-4 px-6 text-slate-500 font-medium text-xs">
+                      {o.expectedArrivalDate ? (() => {
+                        const parts = o.expectedArrivalDate.split('-');
+                        return parts.length === 3 ? `${parts[2]}.${parts[1]}.${parts[0]}` : o.expectedArrivalDate;
+                      })() : <span className="text-slate-300">—</span>}
+                    </td>
 
                     <td className="py-4 px-6">
-                      <select
-                        value={o.status || 'Hali yo‘lda'}
-                        onChange={(e) => {
-                          const newStatus = e.target.value;
-                          updateOrderStatus(o.id, newStatus);
-                          notifyInfo(t('orderStatusUpdated', 'Holat yangilandi'), `Buyurtma #${o.id} holati "${newStatus}" deb o‘zgartirildi.`);
-                        }}
-                        className={`text-xs font-bold px-3 py-1.5 rounded-xl border cursor-pointer focus:outline-none ${getStatusBadge(o.status)}`}
-                      >
-                        <option value="Hali yo‘lda">{t('orderStatusOnTheWay', 'Hali yo‘lda')}</option>
-                        <option value="Yetkazildi">{t('orderStatusDelivered', 'Yetkazildi')}</option>
-                        <option value="Bekor qilindi">{t('orderStatusCancelled', 'Bekor qilindi')}</option>
-                      </select>
+                      <span className={`text-xs font-bold px-3 py-1.5 rounded-xl border ${getStatusBadge(o.status)}`}>
+                        {getStatusLabel(o.status)}
+                      </span>
                     </td>
 
                     <td className="py-4 px-6 text-right">
-                      <button
+                      <div className="flex items-center justify-end gap-1.5">
+                        {o.status !== 'Yetkazildi' && o.status !== 'Bekor qilindi' && (
+                          <button
+                            onClick={() => {
+                              updateOrderStatus(o.id, 'Yetkazildi');
+                              notifySuccess(t('orderDelivered', 'Qabul qilindi'), `Buyurtma #${o.id} yetkazildi deb belgilandi.`);
+                            }}
+                            className="p-2 rounded-xl text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 transition-colors cursor-pointer font-bold text-base leading-none"
+                            title="Qabul qildim"
+                          >
+                            ⊡
+                          </button>
+                        )}
+                        <button
                         onClick={() => setDeletingOrder(o)}
                         className="p-2 rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
-                        title={t('delete', 'O‘chirish')}
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                        title={t('delete', 'O’chirish')}
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))

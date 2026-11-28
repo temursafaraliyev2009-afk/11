@@ -121,6 +121,88 @@ export const Reports = () => {
     }).reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
   }, [expenses, timeFilter]);
 
+  // Grafik uchun: qo'shimcha xarajatlar hisobga olingan chartData
+  const adjustedChartData = useMemo(() => {
+    const rawData = activePeriodData && activePeriodData.chartData;
+    if (!Array.isArray(rawData) || rawData.length === 0) return rawData || [];
+    if (!Array.isArray(expenses) || expenses.length === 0) return rawData;
+
+    const now = new Date();
+    const todayStr = now.toISOString().split('T')[0];
+    const currentYear = todayStr.substring(0, 4);
+    const currentYearMonth = todayStr.substring(0, 7);
+
+    return rawData.map((point) => {
+      let slotExpenses = 0;
+
+      if (timeFilter === 'Bugun') {
+        // Vaqt bo'yicha taqsimlash mumkin emas (expenses.date faqat kun),
+        // shuning uchun bugungi jami xarajatni non-future barlarga teng bo'lib qo'shamiz
+        const todayExp = expenses
+          .filter(function(e) { return (e.date || '') === todayStr; })
+          .reduce(function(s, e) { return s + (Number(e.amount) || 0); }, 0);
+        const nonFutureBars = rawData.filter(function(p) {
+          return !(p.savdo === 0 && p.xarajat === 0 && p.foyda === 0);
+        });
+        const slotCount = nonFutureBars.length || 1;
+        const isFuture = point.savdo === 0 && point.xarajat === 0 && point.foyda === 0;
+        if (!isFuture) {
+          slotExpenses = Math.round(todayExp / slotCount);
+        }
+      } else if (timeFilter === 'Hafta') {
+        // fullDate = 'Dush, 25.11' — kun va oyni ajratamiz
+        const fullDate = point.fullDate || '';
+        const datePart = fullDate.split(', ')[1] || '';
+        if (datePart) {
+          const parts = datePart.split('.');
+          const dd = parts[0];
+          const mm = parts[1];
+          const expDate = currentYear + '-' + mm + '-' + dd;
+          slotExpenses = expenses
+            .filter(function(e) { return (e.date || '') === expDate; })
+            .reduce(function(s, e) { return s + (Number(e.amount) || 0); }, 0);
+        }
+      } else if (timeFilter === 'Oy') {
+        // label = '1-7', '8-14', '15-21', '22-oxiri'
+        var label = point.label || '';
+        var startDay = 1, endDay = 31;
+        if (label === '1-7') { startDay = 1; endDay = 7; }
+        else if (label === '8-14') { startDay = 8; endDay = 14; }
+        else if (label === '15-21') { startDay = 15; endDay = 21; }
+        else if (label === '22-oxiri') { startDay = 22; endDay = 31; }
+        slotExpenses = expenses
+          .filter(function(e) {
+            var d = e.date || '';
+            if (!d.startsWith(currentYearMonth)) return false;
+            var day = parseInt(d.split('-')[2], 10);
+            return day >= startDay && day <= endDay;
+          })
+          .reduce(function(s, e) { return s + (Number(e.amount) || 0); }, 0);
+      } else if (timeFilter === 'Yil') {
+        // label = 'Yan', 'Fev', ...
+        var monthNames = ['Yan','Fev','Mar','Apr','May','Iyun','Iyul','Avg','Sen','Okt','Noy','Dek'];
+        var monthIdx = monthNames.indexOf(point.label);
+        if (monthIdx >= 0) {
+          var monthStr = String(monthIdx + 1).padStart(2, '0');
+          var prefix = currentYear + '-' + monthStr;
+          slotExpenses = expenses
+            .filter(function(e) { return (e.date || '').startsWith(prefix); })
+            .reduce(function(s, e) { return s + (Number(e.amount) || 0); }, 0);
+        }
+      }
+
+      if (slotExpenses === 0) return point;
+
+      var newXarajat = (point.xarajat || 0) + slotExpenses;
+      var newFoyda = (point.savdo || 0) - newXarajat;
+      return Object.assign({}, point, {
+        xarajat: newXarajat,
+        foyda: newFoyda,
+        isLoss: newFoyda < 0,
+      });
+    });
+  }, [activePeriodData, expenses, timeFilter]);
+
   // Real inventory calculations (separating verified cost from unknown cost)
   const totalStockCount = products.reduce((sum, p) => sum + (Number(p.stock) || 0), 0);
   const totalStockRetailValue = stats.totalInventoryValue ?? products.reduce((sum, p) => sum + ((Number(p.stock) || 0) * (Number(p.price) || 0)), 0);
@@ -139,7 +221,10 @@ export const Reports = () => {
   const baseRevenue = activePeriodData.currentRevenue;
   const realCost = activePeriodData.cost;
   const realProfit = activePeriodData.profit;
-  const adjustedProfit = realProfit - periodExpenses;
+  // Jami xarajatlar = Mahsulot tannarxi + Qo'shimcha xarajatlar
+  const totalCost = realCost + periodExpenses;
+  // Yalpi foyda = Jami tushum - Jami xarajatlar (har biri faqat bir marta)
+  const adjustedProfit = baseRevenue - totalCost;
   const isAdjustedLoss = adjustedProfit < 0;
   const isAdjustedProfit = adjustedProfit > 0;
   const realMarginPct = activePeriodData.profitMargin;
@@ -165,44 +250,55 @@ export const Reports = () => {
 
     const map = {};
     list.forEach(s => {
-      const fin = getSaleFinancials(s, products);
-      const name = s.product || s.productName || 'Noma\'lum';
-      if (!map[name]) {
-        const catalogItem = products.find(p => p.name === name || p.id === s.productId);
-        map[name] = {
-          name,
-          category: s.category || catalogItem?.category || 'Asosiy',
-          emoji: s.emoji || catalogItem?.emoji || '📦',
-          unit: s.unit || catalogItem?.unit || 'dona',
-          qty: 0,
-          revenue: 0,
-          cost: 0,
-          profit: 0,
-          hasExactCost: false,
-          hasUnknownCost: false,
-          unitPrices: [],
-          unitCosts: []
-        };
-      }
-      const item = map[name];
-      item.qty += fin.qty;
-      item.revenue += fin.revenue;
+      const entryLines = (Array.isArray(s.items) && s.items.length > 0)
+        ? s.items.map(it => ({
+            ...it,
+            product: it.productName || it.product,
+            date: s.date,
+            paymentType: s.paymentType
+          }))
+        : [s];
 
-      if (fin.costStatus === 'exact') {
-        item.hasExactCost = true;
-        item.cost += (fin.cost || 0);
-        item.profit += (fin.profit || 0);
-        if (fin.unitCost !== null && !item.unitCosts.includes(fin.unitCost)) {
-          item.unitCosts.push(fin.unitCost);
+      entryLines.forEach(line => {
+        const fin = getSaleFinancials(line, products);
+        const name = line.product || line.productName || 'Noma\'lum';
+        if (!map[name]) {
+          const catalogItem = products.find(p => p.name === name || p.id === line.productId);
+          map[name] = {
+            name,
+            category: line.category || s.category || catalogItem?.category || 'Asosiy',
+            emoji: line.emoji || catalogItem?.emoji || '📦',
+            unit: line.unit || catalogItem?.unit || 'dona',
+            qty: 0,
+            revenue: 0,
+            cost: 0,
+            profit: 0,
+            hasExactCost: false,
+            hasUnknownCost: false,
+            unitPrices: [],
+            unitCosts: []
+          };
         }
-      } else {
-        item.hasUnknownCost = true;
-      }
+        const item = map[name];
+        item.qty += fin.qty;
+        item.revenue += fin.revenue;
 
-      const uPrice = Number(s.price) || (fin.qty > 0 ? Math.round(fin.revenue / fin.qty) : 0);
-      if (!item.unitPrices.includes(uPrice)) {
-        item.unitPrices.push(uPrice);
-      }
+        if (fin.costStatus === 'exact') {
+          item.hasExactCost = true;
+          item.cost += (fin.cost || 0);
+          item.profit += (fin.profit || 0);
+          if (fin.unitCost !== null && !item.unitCosts.includes(fin.unitCost)) {
+            item.unitCosts.push(fin.unitCost);
+          }
+        } else {
+          item.hasUnknownCost = true;
+        }
+
+        const uPrice = Number(line.price) || (fin.qty > 0 ? Math.round(fin.revenue / fin.qty) : 0);
+        if (!item.unitPrices.includes(uPrice)) {
+          item.unitPrices.push(uPrice);
+        }
+      });
     });
 
     return Object.values(map).map(item => {
@@ -471,25 +567,6 @@ export const Reports = () => {
             </div>
 
             {/* Card 3: Rentabellik */}
-            {/* Qo'shimcha xarajatlar KPI card */}
-            {periodExpenses > 0 && (
-              <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-orange-200 transition-all flex items-center justify-between group">
-                <div className="space-y-1">
-                  <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 block">
-                    Qo'shimcha xarajatlar
-                  </span>
-                  <div className="text-2xl sm:text-[26px] font-black tracking-tight text-orange-600">
-                    -{periodExpenses.toLocaleString()} <span className="text-sm font-bold text-orange-500">{t('sum', "so'm")}</span>
-                  </div>
-                  <div className="text-[11px] font-bold text-slate-400 mt-1">
-                    {timeFilter} davridagi umumiy xarajatlar
-                  </div>
-                </div>
-                <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-orange-500 to-red-500 text-white flex items-center justify-center shadow-lg shadow-orange-500/25 shrink-0 group-hover:scale-105 transition-transform">
-                  <Layers className="w-6 h-6 stroke-[2.2]" />
-                </div>
-              </div>
-            )}
             <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-purple-200 transition-all flex items-center justify-between group">
               <div className="space-y-1">
                 <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 block">
@@ -514,10 +591,12 @@ export const Reports = () => {
                   {t('totalExpensesTitle', 'Xarajatlar')}
                 </span>
                 <div className="text-2xl sm:text-[26px] font-black text-amber-600 tracking-tight">
-                  {activePeriodData.cost.toLocaleString()} <span className="text-sm font-bold text-amber-500">{t('sum', 'so‘m')}</span>
+                  {totalCost.toLocaleString()} <span className="text-sm font-bold text-amber-500">{t('sum', 'so‘m')}</span>
                 </div>
                 <div className="text-[11px] font-semibold text-slate-400 mt-1">
-                  {t('costAndOperatingExpenses', 'Tannarx va operatsion xarajatlar')}
+                  {periodExpenses > 0
+                    ? `Tannarx + ${periodExpenses.toLocaleString()} so'm qo'sh. xarajat`
+                    : t('costAndOperatingExpenses', 'Tannarx va operatsion xarajatlar')}
                 </div>
               </div>
               <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-amber-500 to-orange-500 text-white flex items-center justify-center shadow-lg shadow-amber-500/25 shrink-0 group-hover:scale-105 transition-transform">
@@ -557,7 +636,7 @@ export const Reports = () => {
             <div className="h-[320px] w-full pt-4">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart
-                  data={activePeriodData.chartData}
+                  data={adjustedChartData}
                   margin={{ top: 20, right: 20, left: -10, bottom: 10 }}
                   barGap={4}
                   barCategoryGap="20%"
@@ -603,7 +682,7 @@ export const Reports = () => {
                   <Bar dataKey="savdo" name={t('revenueTitle', 'Tushum')} fill="#3B82F6" radius={[6, 6, 0, 0]} maxBarSize={28} minPointSize={3} />
                   <Bar dataKey="xarajat" name={t('totalExpensesTitle', 'Xarajat / Tannarx')} fill="#F59E0B" radius={[6, 6, 0, 0]} maxBarSize={28} minPointSize={3} />
                   <Bar dataKey="foyda" name={t('grossProfitTitle', 'Yalpi foyda')} maxBarSize={28} minPointSize={3}>
-                    {activePeriodData.chartData.map((entry, index) => (
+                    {adjustedChartData.map((entry, index) => (
                       <Cell
                         key={`cell-${index}`}
                         fill={entry.foyda < 0 ? '#EF4444' : '#10B981'}
@@ -650,19 +729,17 @@ export const Reports = () => {
             <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-amber-200 transition-all flex items-center justify-between group">
               <div className="space-y-1">
                 <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 block">
-                  Mahsulotlar Tannarxi
+                  Jami Xarajatlar
                 </span>
                 <div className="text-2xl sm:text-[26px] font-black text-amber-600 tracking-tight">
-                  {realCost.toLocaleString()} <span className="text-sm font-bold text-amber-500">{t('sum', 'so‘m')}</span>
+                  {totalCost.toLocaleString()} <span className="text-sm font-bold text-amber-500">{t('sum', 'so‘m')}</span>
                 </div>
                 <div className="text-[11px] font-semibold text-slate-400 mt-1">
-                  {activePeriodData.hasUnverifiedCosts ? (
-                    <span className="text-amber-600 font-bold bg-amber-50 px-2 py-0.5 rounded-lg border border-amber-200/60 inline-block">
-                      * {activePeriodData.unverifiedCount} ta tovar tannarxisiz
-                    </span>
-                  ) : (
-                    t('basedOnPurchasePrice', 'Xarid narxi asosida')
-                  )}
+{periodExpenses > 0
+                    ? `Tannarx: ${realCost.toLocaleString()} + ${periodExpenses.toLocaleString()} so'm`
+                    : activePeriodData.hasUnverifiedCosts
+                      ? <span className="text-amber-600 font-bold bg-amber-50 px-2 py-0.5 rounded-lg border border-amber-200/60 inline-block">* {activePeriodData.unverifiedCount} ta tovar tannarxisiz</span>
+                      : t('basedOnPurchasePrice', 'Xarid narxi asosida')}
                 </div>
               </div>
               <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-amber-500 to-orange-500 text-white flex items-center justify-center shadow-lg shadow-amber-500/25 shrink-0 group-hover:scale-105 transition-transform">
@@ -693,9 +770,7 @@ export const Reports = () => {
                   isAdjustedLoss ? 'text-rose-600' : isAdjustedProfit ? 'text-emerald-600' : 'text-slate-500'
                 }`}>
                   <span>
-                    {periodExpenses > 0
-                      ? `Qo'sh. xarajat (-${periodExpenses.toLocaleString()} so'm) ayirilgan`
-                      : isAdjustedLoss ? 'Zararli davr natijasi'
+                    {isAdjustedLoss ? 'Zararli davr natijasi'
                       : isAdjustedProfit ? 'Foydali davr natijasi'
                       : 'Nol natija (daromad va xarajat teng)'}
                   </span>
@@ -723,7 +798,7 @@ export const Reports = () => {
                   {adjustedMarginPct}
                 </div>
                 <div className="text-[11px] font-bold text-slate-400 mt-1">
-                  {periodExpenses > 0 ? "Xarajatlar hisobga olingan rentabellik" : "Yalpi rentabellik foizi"}
+                  {"Jami xarajatlar hisobga olingan rentabellik"}
                 </div>
               </div>
               <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-purple-600 to-indigo-600 text-white flex items-center justify-center shadow-lg shadow-purple-600/25 shrink-0 group-hover:scale-105 transition-transform">
