@@ -64,19 +64,19 @@ runTest("2. Sana offsetlari (kecha, 7 kun, 30 kun, kabisa yillari) to'g'ri hisob
   assert.strictEqual(getOffsetDateString(-1, '2025-03-01'), '2025-02-28');
 });
 
-// ─── 2. KELAJAK SANALARI VA SOATLARINI BLOKLASH ─────────────────────────────
-runTest("3. Kelajak sanalaridagi va kelajak soatlaridagi sotuvlar grafikga kirmasligi", () => {
+// ─── 2. KELAJAK SANALARI BLOKLASH VA 24 SOATLIK BUGUN GRAFIGI ─────────────────
+runTest("3. Kelajak sanalari bloklanishi va bugungi 24 soatlik sotuvlar o'z slotiga tushishi", () => {
   const mockNow = new Date('2026-11-01T14:00:00+05:00'); // 14:00 Toshkent vaqti
   const todayStr = getLocalDateString(mockNow);
 
   const testSales = [
-    // O'tgan haqiqiy savdo (soat 10:00) -> kiritilishi shart
+    // Haqiqiy savdo (soat 10:00) -> 10:00 slotiga kiritilishi shart
     { id: 's1', date: todayStr, time: '10:00', total: 100000, qty: 1, product: 'Non' },
-    // O'tgan haqiqiy savdo (soat 13:30) -> kiritilishi shart
+    // Haqiqiy savdo (soat 13:30) -> 13:00 slotiga kiritilishi shart
     { id: 's2', date: todayStr, time: '13:30', total: 200000, qty: 1, product: 'Sut' },
-    // Kelajak soatidagi savdo (soat 18:00, hozir 14:00) -> BLOKLANISHI SHART!
+    // Bugungi kechki savdo (soat 18:00) -> 24 soatlik Bugun davriga (18:00) kiritilishi shart!
     { id: 's3', date: todayStr, time: '18:00', total: 500000, qty: 1, product: 'Shakar' },
-    // Ertangi kundagi savdo -> BLOKLANISHI SHART!
+    // Ertangi kundagi savdo (00:00 va 10:00) -> BLOKLANISHI SHART!
     { id: 's4', date: getOffsetDateString(1, mockNow), time: '10:00', total: 900000, qty: 1, product: 'Yog\'' }
   ];
 
@@ -86,14 +86,14 @@ runTest("3. Kelajak sanalaridagi va kelajak soatlaridagi sotuvlar grafikga kirma
   // s1, s2 va s3 hisoblanishi kerak (100k + 200k + 500k = 800k); ertangi s4 bloklanadi
   assert.strictEqual(bugun.currentRevenue, 800000, "Bugungi tushum barcha bugungi savdolarni o'z ichiga olishi kerak");
   assert.strictEqual(bugun.salesCount, 3, "Faqat bugungi 3 ta savdo hisoblanishi kerak");
+  assert.strictEqual(bugun.chartData.length, 24, "Bugungi grafikda 24 ta soatlik slot (00:00-23:00) bo'lishi kerak");
 
-  // Grafikdagi 16:00, 18:00 va 20:00 slotlari qat'iy 0 bo'lishi kerak
   const slot18 = bugun.chartData.find(s => s.label === '18:00');
   assert.ok(slot18, "18:00 sloti mavjud");
-  assert.strictEqual(slot18.savdo, 0, "Kelajakdagi 18:00 slotida savdo 0 bo'lishi shart!");
+  assert.strictEqual(slot18.savdo, 500000, "18:00 slotidagi savdo 24 soatlik davrga kiritilishi shart!");
 
   const slot20 = bugun.chartData.find(s => s.label === '20:00');
-  assert.strictEqual(slot20.savdo, 0, "Kelajakdagi 20:00 slotida savdo 0 bo'lishi shart!");
+  assert.strictEqual(slot20.savdo, 0, "Savdo bo'lmagan 20:00 slotida 0 bo'lishi shart!");
 });
 
 // ─── 3. GRAFIK VA KARTALAR YIG'INDILARI MOSLIGI ──────────────────────────────

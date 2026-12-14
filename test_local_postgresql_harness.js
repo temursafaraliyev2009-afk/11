@@ -245,12 +245,21 @@ const AUTH_STUB_SQL = `
 CREATE SCHEMA IF NOT EXISTS auth;
 CREATE TABLE IF NOT EXISTS auth.users (
   id UUID PRIMARY KEY,
-  email TEXT,
-  raw_user_meta_data JSONB
+  email TEXT UNIQUE,
+  phone TEXT,
+  raw_user_meta_data JSONB DEFAULT '{}'::jsonb,
+  raw_app_meta_data JSONB DEFAULT '{}'::jsonb,
+  email_confirmed_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ DEFAULT now(),
+  updated_at TIMESTAMPTZ DEFAULT now()
 );
 CREATE OR REPLACE FUNCTION auth.uid()
   RETURNS UUID AS $$
   SELECT '00000000-0000-0000-0000-000000000001'::uuid;
+  $$ LANGUAGE sql STABLE;
+CREATE OR REPLACE FUNCTION auth.role()
+  RETURNS TEXT AS $$
+  SELECT 'authenticated'::text;
   $$ LANGUAGE sql STABLE;
 CREATE OR REPLACE FUNCTION auth.jwt()
   RETURNS JSONB AS $$

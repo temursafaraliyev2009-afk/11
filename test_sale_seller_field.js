@@ -31,8 +31,8 @@ assert(!content.includes('value={selectedSeller}'), 'selectedSeller state va sel
 assert(!content.includes("t('colEmployee', 'Sotuvchi (Kassir)')"), "'colEmployee' (Xodim) yorlig'i Yangi savdo kartasidan olib tashlangan");
 assert(!content.includes('employees.map(emp =>'), 'Xodimlar ro‘yxati (dropdown select) yangi savdo kartasidan olib tashlangan');
 
-// 2. "Sotuvchi" yozuvi ko'rsatilishi
-assert(content.includes("t('navSeller', 'Sotuvchi')"), '"Sotuvchi" yozuvi (label) ko\'rsatilgan');
+// 2. Sotuvchi nomi avtomatik olinishi va qo'lda tanlanmasligi (soddalashtirilgan POS modal)
+assert(content.includes('sellerName'), 'sellerName o\'zgaruvchisi mavjud');
 
 // 3. Sotuvchi nomi tizimga kirgan joriy foydalanuvchidan avtomatik olinishi
 assert(content.includes('const { user } = useAuth();'), 'useAuth() orqali tizimga kirgan joriy foydalanuvchi olingan');

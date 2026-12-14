@@ -424,7 +424,7 @@ runTest('12. Hisobotlar (tannarx, foyda, grafik) va Supabase sinxronlash (30 ta 
 });
 
 // 13. UI cheklovlari tekshiruvi: Qarz/Boshqa va ✓ olib tashlanganligi
-runTest('13. UI cheklovlari: Qarz/Boshqa olib tashlangani, ✓ yo‘qligi, faqat Naqd/Karta va dark/blue uslub', () => {
+runTest('13. UI cheklovlari: Qarz/Boshqa olib tashlangani, ✓ yo‘qligi, Naqd/Karta/Pul o\'tkazmasi va dark/blue uslub', () => {
   const modalSrc = fs.readFileSync(path.join(__dirname, 'src/components/QuickActionModal.jsx'), 'utf8');
   const saleSection = modalSrc.slice(modalSrc.indexOf('{/* 1. SALE FORM */}'), modalSrc.indexOf('{/* 2. DEBT FORM */}'));
 
@@ -433,10 +433,13 @@ runTest('13. UI cheklovlari: Qarz/Boshqa olib tashlangani, ✓ yo‘qligi, faqat
   assert.ok(!saleSection.includes('Qarz'), 'Tezkor savdoda Qarz tanlovi bo‘lmasligi kerak');
   assert.ok(!saleSection.includes('Boshqa'), 'Tezkor savdoda Boshqa tanlovi bo‘lmasligi kerak');
   assert.ok(!saleSection.includes('Lightbulb'), 'Lampochka ikonkasi qo‘shilmasligi kerak');
-  assert.ok(saleSection.includes("'Naqd'") && saleSection.includes("'Karta'"), 'Faqat Naqd va Karta bo‘lishi kerak');
+  assert.ok(
+    saleSection.includes("'Naqd'") && saleSection.includes("'Karta'") && saleSection.includes("Pul o'tkazmasi"),
+    'Naqd, Karta va Pul o\'tkazmasi bo‘lishi kerak'
+  );
   assert.ok(saleSection.includes('max-h-[290px]') && saleSection.includes('overflow-y-auto'), 'Slotlar konteyneri ichki scroll bilan cheklangan bo‘lishi kerak');
   assert.ok(saleSection.includes('sm:grid-cols-2'), 'Slotlar ikki ustunli maketda bo‘lishi kerak');
-  assert.deepStrictEqual(ALLOWED_QUICK_SALE_PAYMENT_TYPES, ['Naqd', 'Karta']);
+  assert.deepStrictEqual(ALLOWED_QUICK_SALE_PAYMENT_TYPES, ['Naqd', 'Karta', "Pul o'tkazmasi"]);
 });
 
 console.log('\n================================================================');

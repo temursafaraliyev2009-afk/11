@@ -103,8 +103,31 @@ async function runTests() {
   runPsql('postgres', `CREATE DATABASE ${testDbName};`);
 
   try {
-    // Auth stub yaratish
+    // Supabase rollari va auth stub yaratish
     runPsql(testDbName, `
+      -- Supabase builtin rollarini stub sifatida yaratish
+      DO $$ BEGIN
+        IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+          CREATE ROLE authenticated;
+        END IF;
+      END $$;
+      DO $$ BEGIN
+        IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN
+          CREATE ROLE service_role;
+        END IF;
+      END $$;
+      DO $$ BEGIN
+        IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
+          CREATE ROLE anon;
+        END IF;
+      END $$;
+      DO $$ BEGIN
+        IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'supabase_admin') THEN
+          CREATE ROLE supabase_admin;
+        END IF;
+      END $$;
+
+      -- Auth schema va funksiyalari
       CREATE SCHEMA IF NOT EXISTS auth;
       CREATE OR REPLACE FUNCTION auth.uid() RETURNS UUID AS $$
         SELECT 'a0000000-0000-0000-0000-000000000001'::UUID;
@@ -112,14 +135,72 @@ async function runTests() {
       CREATE OR REPLACE FUNCTION auth.jwt() RETURNS JSONB AS $$
         SELECT '{"email": "owner@savatchi.uz", "role": "authenticated"}'::JSONB;
       $$ LANGUAGE sql STABLE;
+      CREATE OR REPLACE FUNCTION auth.role() RETURNS TEXT AS $$
+        SELECT 'authenticated'::TEXT;
+      $$ LANGUAGE sql STABLE;
+      CREATE OR REPLACE FUNCTION auth.email() RETURNS TEXT AS $$
+        SELECT 'owner@savatchi.uz'::TEXT;
+      $$ LANGUAGE sql STABLE;
+
+      -- Auth users jadvali (Supabase auth.users to'liq strukturasi)
       CREATE TABLE IF NOT EXISTS auth.users (
         id UUID PRIMARY KEY,
-        email TEXT UNIQUE
+        email TEXT UNIQUE,
+        phone TEXT,
+        email_confirmed_at TIMESTAMPTZ,
+        phone_confirmed_at TIMESTAMPTZ,
+        confirmation_token TEXT,
+        recovery_token TEXT,
+        email_change TEXT,
+        email_change_token_new TEXT,
+        raw_app_meta_data JSONB DEFAULT '{}'::jsonb,
+        raw_user_meta_data JSONB DEFAULT '{}'::jsonb,
+        is_super_admin BOOLEAN DEFAULT false,
+        created_at TIMESTAMPTZ DEFAULT now(),
+        updated_at TIMESTAMPTZ DEFAULT now(),
+        last_sign_in_at TIMESTAMPTZ,
+        banned_until TIMESTAMPTZ,
+        deleted_at TIMESTAMPTZ,
+        role TEXT DEFAULT 'authenticated',
+        aud TEXT DEFAULT 'authenticated'
       );
-      INSERT INTO auth.users (id, email) VALUES
-        ('a0000000-0000-0000-0000-000000000001', 'owner@savatchi.uz'),
-        ('b0000000-0000-0000-0000-000000000002', 'employee@savatchi.uz')
+
+      -- Auth identities jadvali
+      CREATE TABLE IF NOT EXISTS auth.identities (
+        id TEXT PRIMARY KEY,
+        user_id UUID REFERENCES auth.users(id) ON DELETE CASCADE,
+        identity_data JSONB NOT NULL,
+        provider TEXT NOT NULL,
+        created_at TIMESTAMPTZ DEFAULT now(),
+        updated_at TIMESTAMPTZ DEFAULT now()
+      );
+
+      -- Auth sessions jadvali (ba'zi migratsiyalar uchun kerak)
+      CREATE TABLE IF NOT EXISTS auth.sessions (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        user_id UUID REFERENCES auth.users(id) ON DELETE CASCADE,
+        created_at TIMESTAMPTZ DEFAULT now(),
+        updated_at TIMESTAMPTZ DEFAULT now()
+      );
+
+      -- Auth refresh_tokens jadvali
+      CREATE TABLE IF NOT EXISTS auth.refresh_tokens (
+        id BIGSERIAL PRIMARY KEY,
+        token TEXT,
+        user_id TEXT,
+        revoked BOOLEAN DEFAULT false,
+        created_at TIMESTAMPTZ DEFAULT now()
+      );
+
+      INSERT INTO auth.users (id, email, email_confirmed_at) VALUES
+        ('a0000000-0000-0000-0000-000000000001', 'owner@savatchi.uz', now()),
+        ('b0000000-0000-0000-0000-000000000002', 'employee@savatchi.uz', now())
       ON CONFLICT DO NOTHING;
+
+      -- postgres foydalanuvchisiga authenticated role berish (RLS testlari uchun)
+      GRANT authenticated TO postgres;
+      GRANT service_role TO postgres;
+      GRANT anon TO postgres;
     `);
 
     // 8 ta migratsiyani ketma-ket qo'llash
