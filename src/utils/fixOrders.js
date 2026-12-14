@@ -103,7 +103,7 @@ export function fixAllOrders(storage = (typeof window !== 'undefined' ? window.l
 
         // 6. Holat (status)
         let status = o.status ? String(o.status).trim() : 'Hali yo‘lda';
-        if (status === 'Jarayonda' || status === 'Kuryer yo‘lda') {
+        if (status === 'Jarayonda' || status === 'Kuryer yo‘lda' || status === "Hali yo'lda" || status === 'Hali yo’lda') {
           status = 'Hali yo‘lda';
         }
 

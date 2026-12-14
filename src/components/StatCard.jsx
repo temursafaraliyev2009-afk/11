@@ -81,7 +81,7 @@ export const StatCard = ({
           </div>
 
           <div>
-            <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 block mb-0.5">
+            <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block mb-0.5">
               {title}
             </span>
             <div className="flex items-baseline space-x-1.5">
@@ -104,7 +104,7 @@ export const StatCard = ({
               const badgeColor = isNegative
                 ? 'text-rose-600'
                 : isNeutral
-                ? 'text-slate-400'
+                ? 'text-slate-600 dark:text-slate-300'
                 : 'text-emerald-600';
 
               const cleanText = bStr.replace(/^[↑↓]\s*/, '');

@@ -46,10 +46,12 @@ export const getTashkentHour = (d = new Date()) => {
     const str = new Intl.DateTimeFormat('en-US', {
       timeZone: TASHKENT_TIMEZONE,
       hour: 'numeric',
-      hour12: false
+      hour12: false,
+      hourCycle: 'h23'
     }).format(dateObj);
     const h = parseInt(str, 10);
-    return isNaN(h) ? new Date().getHours() : h;
+    if (isNaN(h)) return new Date().getHours();
+    return h === 24 ? 0 : h;
   } catch (e) {
     return new Date().getHours();
   }

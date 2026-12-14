@@ -33,7 +33,15 @@ import {
 import { useStore } from '../context/StoreContext';
 import { useLanguage } from '../context/LanguageContext';
 import { getLocalDateString, getOffsetDateString, isToday } from '../utils/dateUtils';
-import { buildPeriodFinancialReports, calculateProductProfitability, getSaleFinancials } from '../utils/financeUtils.js';
+import {
+  buildPeriodFinancialReports,
+  calculateProductProfitability,
+  getSaleFinancials,
+  getPaidSaleBreakdownLines,
+  calculateReportPeriodExpenses,
+  applyExpensesToReportChart
+} from '../utils/financeUtils.js';
+import { resolveProductStatus } from '../utils/stockThresholdUtils';
 
 export const Reports = () => {
   const {
@@ -99,108 +107,15 @@ export const Reports = () => {
 
   const activePeriodData = periodDataMap[timeFilter] || periodDataMap['Bugun'] || periodDataMap['Hafta'];
 
-  // Qo'shimcha xarajatlarni tanlangan davr bo'yicha filtrlash
+  // Qo'shimcha xarajatlarni tanlangan davr bo'yicha filtrlash (Asia/Tashkent vaqti)
   const periodExpenses = useMemo(() => {
-    if (!Array.isArray(expenses) || expenses.length === 0) return 0;
-    const now = new Date();
-    const todayStr = now.toISOString().split('T')[0];
-    const year = todayStr.substring(0, 4);
-    const yearMonth = todayStr.substring(0, 7);
-    return expenses.filter(e => {
-      const d = e.date || '';
-      if (!d) return false;
-      if (timeFilter === 'Bugun') return d === todayStr;
-      if (timeFilter === 'Hafta') {
-        const dayMs = 7 * 24 * 60 * 60 * 1000;
-        const eDate = new Date(d);
-        return eDate >= new Date(now.getTime() - dayMs) && d <= todayStr;
-      }
-      if (timeFilter === 'Oy') return d.startsWith(yearMonth);
-      if (timeFilter === 'Yil') return d.startsWith(year);
-      return false;
-    }).reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
+    return calculateReportPeriodExpenses(expenses, timeFilter);
   }, [expenses, timeFilter]);
 
   // Grafik uchun: qo'shimcha xarajatlar hisobga olingan chartData
   const adjustedChartData = useMemo(() => {
     const rawData = activePeriodData && activePeriodData.chartData;
-    if (!Array.isArray(rawData) || rawData.length === 0) return rawData || [];
-    if (!Array.isArray(expenses) || expenses.length === 0) return rawData;
-
-    const now = new Date();
-    const todayStr = now.toISOString().split('T')[0];
-    const currentYear = todayStr.substring(0, 4);
-    const currentYearMonth = todayStr.substring(0, 7);
-
-    return rawData.map((point) => {
-      let slotExpenses = 0;
-
-      if (timeFilter === 'Bugun') {
-        // Vaqt bo'yicha taqsimlash mumkin emas (expenses.date faqat kun),
-        // shuning uchun bugungi jami xarajatni non-future barlarga teng bo'lib qo'shamiz
-        const todayExp = expenses
-          .filter(function(e) { return (e.date || '') === todayStr; })
-          .reduce(function(s, e) { return s + (Number(e.amount) || 0); }, 0);
-        const nonFutureBars = rawData.filter(function(p) {
-          return !(p.savdo === 0 && p.xarajat === 0 && p.foyda === 0);
-        });
-        const slotCount = nonFutureBars.length || 1;
-        const isFuture = point.savdo === 0 && point.xarajat === 0 && point.foyda === 0;
-        if (!isFuture) {
-          slotExpenses = Math.round(todayExp / slotCount);
-        }
-      } else if (timeFilter === 'Hafta') {
-        // fullDate = 'Dush, 25.11' — kun va oyni ajratamiz
-        const fullDate = point.fullDate || '';
-        const datePart = fullDate.split(', ')[1] || '';
-        if (datePart) {
-          const parts = datePart.split('.');
-          const dd = parts[0];
-          const mm = parts[1];
-          const expDate = currentYear + '-' + mm + '-' + dd;
-          slotExpenses = expenses
-            .filter(function(e) { return (e.date || '') === expDate; })
-            .reduce(function(s, e) { return s + (Number(e.amount) || 0); }, 0);
-        }
-      } else if (timeFilter === 'Oy') {
-        // label = '1-7', '8-14', '15-21', '22-oxiri'
-        var label = point.label || '';
-        var startDay = 1, endDay = 31;
-        if (label === '1-7') { startDay = 1; endDay = 7; }
-        else if (label === '8-14') { startDay = 8; endDay = 14; }
-        else if (label === '15-21') { startDay = 15; endDay = 21; }
-        else if (label === '22-oxiri') { startDay = 22; endDay = 31; }
-        slotExpenses = expenses
-          .filter(function(e) {
-            var d = e.date || '';
-            if (!d.startsWith(currentYearMonth)) return false;
-            var day = parseInt(d.split('-')[2], 10);
-            return day >= startDay && day <= endDay;
-          })
-          .reduce(function(s, e) { return s + (Number(e.amount) || 0); }, 0);
-      } else if (timeFilter === 'Yil') {
-        // label = 'Yan', 'Fev', ...
-        var monthNames = ['Yan','Fev','Mar','Apr','May','Iyun','Iyul','Avg','Sen','Okt','Noy','Dek'];
-        var monthIdx = monthNames.indexOf(point.label);
-        if (monthIdx >= 0) {
-          var monthStr = String(monthIdx + 1).padStart(2, '0');
-          var prefix = currentYear + '-' + monthStr;
-          slotExpenses = expenses
-            .filter(function(e) { return (e.date || '').startsWith(prefix); })
-            .reduce(function(s, e) { return s + (Number(e.amount) || 0); }, 0);
-        }
-      }
-
-      if (slotExpenses === 0) return point;
-
-      var newXarajat = (point.xarajat || 0) + slotExpenses;
-      var newFoyda = (point.savdo || 0) - newXarajat;
-      return Object.assign({}, point, {
-        xarajat: newXarajat,
-        foyda: newFoyda,
-        isLoss: newFoyda < 0,
-      });
-    });
+    return applyExpensesToReportChart(rawData, expenses, timeFilter);
   }, [activePeriodData, expenses, timeFilter]);
 
   // Real inventory calculations (separating verified cost from unknown cost)
@@ -251,7 +166,7 @@ export const Reports = () => {
     const map = {};
     list.forEach(s => {
       const entryLines = (Array.isArray(s.items) && s.items.length > 0)
-        ? s.items.map(it => ({
+        ? getPaidSaleBreakdownLines(s).map(it => ({
             ...it,
             product: it.productName || it.product,
             date: s.date,
@@ -332,7 +247,7 @@ export const Reports = () => {
   const getDebtStatusBadge = (status) => {
     if (status === 'Qarz to‘landi') return 'bg-emerald-50 text-emerald-700 border border-emerald-200/80';
     if (status === 'Kechikkan') return 'bg-rose-50 text-rose-700 border border-rose-200/80';
-    if (status === 'Bugun to‘lanishi kerak') return 'bg-purple-50 text-purple-700 border border-purple-200/80';
+    if (status === 'Bugun to‘lanishi kerak') return 'bg-purple-50 dark:bg-purple-950/50 text-purple-700 dark:text-purple-200 border border-purple-200/80 dark:border-purple-700/50';
     return 'bg-amber-50 text-amber-700 border border-amber-200/80';
   };
 
@@ -398,7 +313,7 @@ export const Reports = () => {
               {currentStore?.name || storeConfig.name}
             </span>
           </h1>
-          <p className="text-xs font-medium text-slate-400 mt-1">
+          <p className="text-xs font-medium text-slate-600 dark:text-slate-300 mt-1">
             {t('reportsSubtitle', 'Savdo va do‘kon faoliyati bo‘yicha hisobotlarni ko‘ring.')}
           </p>
         </div>
@@ -494,24 +409,24 @@ export const Reports = () => {
             {/* Card 1: Jami tushum */}
             <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-blue-200 transition-all flex items-center justify-between group">
               <div className="space-y-1">
-                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 block">
+                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
                   {t('revenueTitle', 'Jami tushum')}
                 </span>
                 <div className="text-2xl sm:text-[26px] font-black text-slate-900 tracking-tight">
-                  {activePeriodData.currentRevenue.toLocaleString()} <span className="text-sm font-bold text-slate-400">{t('sum', 'so‘m')}</span>
+                  {activePeriodData.currentRevenue.toLocaleString()} <span className="text-sm font-bold text-slate-600 dark:text-slate-300">{t('sum', 'so‘m')}</span>
                 </div>
                 <div className={`text-[11px] font-bold flex items-center gap-1 mt-1 ${
                   activePeriodData.growthMetrics?.isNegative || activePeriodData.growthPct?.startsWith('↓')
                     ? 'text-rose-600'
                     : activePeriodData.growthMetrics?.isZero || activePeriodData.growthPct === '0%'
-                    ? 'text-slate-400'
+                    ? 'text-slate-600 dark:text-slate-300'
                     : 'text-emerald-600'
                 }`}>
                   <span>{activePeriodData.growthPct}</span>
-                  <span className="text-[10px] text-slate-400 font-medium">{activePeriodData.comparisonText}</span>
+                  <span className="text-[10px] text-slate-600 dark:text-slate-300 font-medium">{activePeriodData.comparisonText}</span>
                 </div>
                 {activePeriodData.cashReceipts !== activePeriodData.currentRevenue && (
-                  <div className="text-[10px] font-semibold text-slate-400 mt-0.5">
+                  <div className="text-[10px] font-semibold text-slate-600 dark:text-slate-300 mt-0.5">
                     Haqiqiy kassa kirimi: {activePeriodData.cashReceipts.toLocaleString()} so‘m
                   </div>
                 )}
@@ -526,7 +441,7 @@ export const Reports = () => {
               activePeriodData.isLoss ? 'hover:border-rose-200' : (activePeriodData.isProfit ?? (activePeriodData.profit > 0)) ? 'hover:border-emerald-200' : 'hover:border-slate-300'
             }`}>
               <div className="space-y-1">
-                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 block">
+                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
                   {activePeriodData.isLoss ? t('grossLossTitle', 'Yalpi zarar') : (activePeriodData.isProfit ?? (activePeriodData.profit > 0)) ? t('grossProfitTitle', 'Yalpi foyda') : 'Yalpi natija'}
                 </span>
                 <div className={`text-2xl sm:text-[26px] font-black tracking-tight ${
@@ -537,17 +452,17 @@ export const Reports = () => {
                     : (activePeriodData.isProfit ?? (activePeriodData.profit > 0))
                     ? `+${activePeriodData.profit.toLocaleString()}`
                     : '0'}{' '}
-                  <span className={`text-sm font-bold ${activePeriodData.isLoss ? 'text-rose-500' : (activePeriodData.isProfit ?? (activePeriodData.profit > 0)) ? 'text-emerald-600/70' : 'text-slate-400'}`}>{t('sum', 'so‘m')}</span>
+                  <span className={`text-sm font-bold ${activePeriodData.isLoss ? 'text-rose-700 dark:text-rose-300' : (activePeriodData.isProfit ?? (activePeriodData.profit > 0)) ? 'text-emerald-700 dark:text-emerald-300' : 'text-slate-600 dark:text-slate-300'}`}>{t('sum', 'so‘m')}</span>
                 </div>
                 <div className={`text-[11px] font-bold flex items-center gap-1 mt-1 ${
                   activePeriodData.profitGrowthMetrics?.isNegative || activePeriodData.profitGrowthPct?.startsWith('↓')
                     ? 'text-rose-600'
                     : activePeriodData.profitGrowthMetrics?.isZero || activePeriodData.profitGrowthPct === '0%'
-                    ? 'text-slate-400'
+                    ? 'text-slate-600 dark:text-slate-300'
                     : 'text-emerald-600'
                 }`}>
                   <span>{activePeriodData.profitGrowthPct}</span>
-                  <span className="text-[10px] text-slate-400 font-medium">{activePeriodData.comparisonText}</span>
+                  <span className="text-[10px] text-slate-600 dark:text-slate-300 font-medium">{activePeriodData.comparisonText}</span>
                 </div>
                 {activePeriodData.hasUnverifiedCosts && (
                   <div className="text-[10px] font-bold text-amber-600 bg-amber-50 px-2 py-0.5 rounded-lg border border-amber-200/60 inline-block mt-1">
@@ -569,13 +484,13 @@ export const Reports = () => {
             {/* Card 3: Rentabellik */}
             <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-purple-200 transition-all flex items-center justify-between group">
               <div className="space-y-1">
-                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 block">
+                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
                   {t('profitMarginTitle', 'Rentabellik')}
                 </span>
-                <div className="text-2xl sm:text-[26px] font-black text-purple-600 tracking-tight">
+                <div className="text-2xl sm:text-[26px] font-black text-purple-700 dark:text-purple-300 tracking-tight">
                   {activePeriodData.profitMargin}
                 </div>
-                <div className="text-[11px] font-bold text-slate-400 mt-1">
+                <div className="text-[11px] font-bold text-slate-600 dark:text-slate-300 mt-1">
                   {t('relativeToSalesTurnover', 'Savdo aylanmasiga nisbatan')}
                 </div>
               </div>
@@ -587,13 +502,13 @@ export const Reports = () => {
             {/* Card 4: Xarajatlar */}
             <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-amber-200 transition-all flex items-center justify-between group">
               <div className="space-y-1">
-                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 block">
+                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
                   {t('totalExpensesTitle', 'Xarajatlar')}
                 </span>
                 <div className="text-2xl sm:text-[26px] font-black text-amber-600 tracking-tight">
-                  {totalCost.toLocaleString()} <span className="text-sm font-bold text-amber-500">{t('sum', 'so‘m')}</span>
+                  {totalCost.toLocaleString()} <span className="text-sm font-bold text-amber-700 dark:text-amber-300">{t('sum', 'so‘m')}</span>
                 </div>
-                <div className="text-[11px] font-semibold text-slate-400 mt-1">
+                <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 mt-1">
                   {periodExpenses > 0
                     ? `Tannarx + ${periodExpenses.toLocaleString()} so'm qo'sh. xarajat`
                     : t('costAndOperatingExpenses', 'Tannarx va operatsion xarajatlar')}
@@ -612,7 +527,7 @@ export const Reports = () => {
                 <h3 className="font-black text-base sm:text-lg text-slate-900">
                   {t('profitExpenseChart', 'Tushum va xarajatlar taqqoslashi')}
                 </h3>
-                <p className="text-xs text-slate-400">
+                <p className="text-xs text-slate-600 dark:text-slate-300">
                   {t('selectedPeriod', 'Tanlangan davr')}: {timeFilter}
                 </p>
               </div>
@@ -638,11 +553,19 @@ export const Reports = () => {
                 <BarChart
                   data={adjustedChartData}
                   margin={{ top: 20, right: 20, left: -10, bottom: 10 }}
-                  barGap={4}
-                  barCategoryGap="20%"
+                  barGap={timeFilter === 'Bugun' ? 2 : 4}
+                  barCategoryGap={timeFilter === 'Bugun' ? '14%' : '20%'}
                 >
                   <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#F1F5F9" />
-                  <XAxis dataKey="label" stroke="#94A3B8" fontSize={11} fontWeight={700} axisLine={false} tickLine={false} />
+                  <XAxis
+                    dataKey="label"
+                    stroke="#94A3B8"
+                    fontSize={timeFilter === 'Bugun' ? 10 : 11}
+                    fontWeight={700}
+                    minTickGap={timeFilter === 'Bugun' ? 4 : 5}
+                    axisLine={false}
+                    tickLine={false}
+                  />
                   <YAxis
                     stroke="#94A3B8"
                     fontSize={10}
@@ -660,7 +583,7 @@ export const Reports = () => {
                         const isLoss = item.foyda < 0;
                         return (
                           <div className="bg-white p-3.5 rounded-2xl shadow-xl border border-slate-100 text-xs font-bold space-y-1.5 font-sans min-w-[190px]">
-                            <div className="text-slate-400 text-[10px] uppercase font-black">{item.fullDate || item.label}</div>
+                            <div className="text-slate-600 dark:text-slate-300 text-[10px] uppercase font-black">{item.fullDate || item.label}</div>
                             <div className="text-blue-600 flex items-center justify-between gap-3">
                               <span>{t('revenueTitle', 'Tushum')}:</span>
                               <span>{Number(item.savdo || 0).toLocaleString('uz-UZ')} {t('sum', 'so‘m')}</span>
@@ -706,17 +629,17 @@ export const Reports = () => {
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
             <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-emerald-200 transition-all flex items-center justify-between group">
               <div className="space-y-1">
-                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 block">
+                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
                   Jami Savdo Tushumi
                 </span>
                 <div className="text-2xl sm:text-[26px] font-black text-slate-900 tracking-tight">
-                  {baseRevenue.toLocaleString()} <span className="text-sm font-bold text-slate-400">{t('sum', 'so‘m')}</span>
+                  {baseRevenue.toLocaleString()} <span className="text-sm font-bold text-slate-600 dark:text-slate-300">{t('sum', 'so‘m')}</span>
                 </div>
                 <div className="text-[11px] font-bold text-emerald-600 flex items-center gap-1 mt-1">
                   <span>{activePeriodData.salesCount} ta savdo tranzaksiyasi</span>
                 </div>
                 {activePeriodData.cashReceipts !== baseRevenue && (
-                  <div className="text-[10px] font-semibold text-slate-400 mt-0.5">
+                  <div className="text-[10px] font-semibold text-slate-600 dark:text-slate-300 mt-0.5">
                     Haqiqiy kassa kirimi: {activePeriodData.cashReceipts.toLocaleString()} so‘m
                   </div>
                 )}
@@ -728,13 +651,13 @@ export const Reports = () => {
 
             <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-amber-200 transition-all flex items-center justify-between group">
               <div className="space-y-1">
-                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 block">
+                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
                   Jami Xarajatlar
                 </span>
                 <div className="text-2xl sm:text-[26px] font-black text-amber-600 tracking-tight">
-                  {totalCost.toLocaleString()} <span className="text-sm font-bold text-amber-500">{t('sum', 'so‘m')}</span>
+                  {totalCost.toLocaleString()} <span className="text-sm font-bold text-amber-700 dark:text-amber-300">{t('sum', 'so‘m')}</span>
                 </div>
-                <div className="text-[11px] font-semibold text-slate-400 mt-1">
+                <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 mt-1">
 {periodExpenses > 0
                     ? `Tannarx: ${realCost.toLocaleString()} + ${periodExpenses.toLocaleString()} so'm`
                     : activePeriodData.hasUnverifiedCosts
@@ -789,15 +712,15 @@ export const Reports = () => {
 
             <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-purple-200 transition-all flex items-center justify-between group">
               <div className="space-y-1">
-                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 block">
+                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
                   {t('profitabilityRate', 'Rentabellik Ko‘rsatkichi')}
                 </span>
                 <div className={`text-2xl sm:text-[26px] font-black tracking-tight ${
-                  isAdjustedLoss ? 'text-rose-600' : isAdjustedProfit ? 'text-purple-600' : 'text-slate-700'
+                  isAdjustedLoss ? 'text-rose-600' : isAdjustedProfit ? 'text-purple-700 dark:text-purple-300' : 'text-slate-700'
                 }`}>
                   {adjustedMarginPct}
                 </div>
-                <div className="text-[11px] font-bold text-slate-400 mt-1">
+                <div className="text-[11px] font-bold text-slate-600 dark:text-slate-300 mt-1">
                   {"Jami xarajatlar hisobga olingan rentabellik"}
                 </div>
               </div>
@@ -814,7 +737,7 @@ export const Reports = () => {
                 <h3 className="font-black text-slate-900 text-base">
                   {t('productProfitabilityTitle', 'Mahsulotlar Bo‘yicha Daromadlilik va Marja Tahlili')}
                 </h3>
-                <p className="text-xs text-slate-400 mt-0.5">
+                <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
                   Tanlangan davr ({timeFilter}) bo‘yicha sotilgan tovarlarning tushum, tannarx va foyda ko‘rsatkichlari
                 </p>
               </div>
@@ -826,7 +749,7 @@ export const Reports = () => {
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs sm:text-sm font-sans">
                 <thead>
-                  <tr className="bg-slate-50/90 text-slate-400 font-extrabold uppercase text-[11px] tracking-wider border-b border-slate-200/80">
+                  <tr className="bg-slate-50/90 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300 font-extrabold uppercase text-[11px] tracking-wider border-b border-slate-200/80 dark:border-slate-700/80">
                     <th className="py-4 px-6">{t('colProduct', 'Mahsulot nomi')}</th>
                     <th className="py-4 px-6">Sotilgan miqdor</th>
                     <th className="py-4 px-6">Savdo summasi</th>
@@ -838,7 +761,7 @@ export const Reports = () => {
                 <tbody className="divide-y divide-slate-100 font-medium">
                   {periodProductBreakdown.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="py-12 text-center text-slate-400 font-semibold">
+                      <td colSpan={6} className="py-12 text-center text-slate-500 dark:text-slate-300 font-semibold">
                         <Package className="w-10 h-10 mx-auto text-slate-300 mb-2 stroke-[1.5]" />
                         <span>Tanlangan davrda ({timeFilter}) tovar savdolari mavjud emas</span>
                       </td>
@@ -851,16 +774,16 @@ export const Reports = () => {
                             <span>{p.emoji || '📦'}</span>
                             <span>{tProduct(p.name)}</span>
                           </div>
-                          <div className="text-[11px] text-slate-400 font-medium mt-0.5 ml-6">
+                          <div className="text-[11px] text-slate-600 dark:text-slate-300 font-medium mt-0.5 ml-6">
                             {tCategory(p.category || 'Asosiy')}
                           </div>
                         </td>
                         <td className="py-4 px-6 font-bold text-slate-800">
-                          {p.qty} <span className="text-xs font-semibold text-slate-500">{tUnit(p.unit)}</span>
+                          {p.qty} <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">{tUnit(p.unit)}</span>
                         </td>
                         <td className="py-4 px-6 font-bold text-slate-800">
                           <div>{p.revenue.toLocaleString()} {t('sum', 'so‘m')}</div>
-                          <div className="text-[11px] text-slate-400 font-normal">
+                          <div className="text-[11px] text-slate-600 dark:text-slate-300 font-normal">
                             {p.unitPrice.toLocaleString()} {t('sum', 'so‘m')}/{p.unit}
                           </div>
                         </td>
@@ -868,7 +791,7 @@ export const Reports = () => {
                           {p.isKnownCost ? (
                             <div>
                               <div className="font-semibold text-slate-700">{p.cost.toLocaleString()} {t('sum', 'so‘m')}</div>
-                              <div className="text-[11px] text-slate-400 font-normal">
+                              <div className="text-[11px] text-slate-600 dark:text-slate-300 font-normal">
                                 {p.unitCost.toLocaleString()} {t('sum', 'so‘m')}/{p.unit}
                               </div>
                             </div>
@@ -906,7 +829,7 @@ export const Reports = () => {
                               {p.margin}%
                             </span>
                           ) : (
-                            <span className="inline-block px-2.5 py-1 rounded-xl text-xs font-bold bg-slate-100 text-slate-400 border border-slate-200">
+                            <span className="inline-block px-2.5 py-1 rounded-xl text-xs font-bold bg-slate-100 text-slate-600 dark:text-slate-300 border border-slate-200">
                               —
                             </span>
                           )}
@@ -926,17 +849,20 @@ export const Reports = () => {
       {/* ────────────────────────────────────────────────────────────────────────── */}
       {activeReportTab === 'inventory' && (
         <div className="space-y-6 sm:space-y-8">
-          {/* 4 Inventory KPI Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
+          {/* 3 Inventory KPI Cards */}
+          <div
+            data-testid="reports-inventory-kpi-grid"
+            className="grid grid-cols-1 md:grid-cols-3 gap-5"
+          >
             <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-purple-200 transition-all flex items-center justify-between group">
               <div className="space-y-1">
-                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 block">
+                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
                   {t('totalProductTypes', 'Jami Tovar Turlari')}
                 </span>
                 <div className="text-2xl sm:text-[26px] font-black text-slate-900 tracking-tight">
-                  {products.length} <span className="text-sm font-bold text-slate-400">{t('itemsUnit', 'ta')}</span>
+                  {products.length} <span className="text-sm font-bold text-slate-600 dark:text-slate-300">{t('itemsUnit', 'ta')}</span>
                 </div>
-                <div className="text-[11px] font-bold text-purple-600 mt-1">
+                <div className="text-[11px] font-bold text-purple-700 dark:text-purple-300 mt-1">
                   {t('activePositions', 'Faol pozitsiyalar')}
                 </div>
               </div>
@@ -945,30 +871,13 @@ export const Reports = () => {
               </div>
             </div>
 
-            <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-blue-200 transition-all flex items-center justify-between group">
-              <div className="space-y-1">
-                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 block">
-                  {t('totalStockQuantity', 'Umumiy Zaxira Miqdori')}
-                </span>
-                <div className="text-2xl sm:text-[26px] font-black text-blue-600 tracking-tight">
-                  {totalStockCount.toLocaleString()} <span className="text-sm font-bold text-blue-500">{t('unitPiece', 'dona')}</span>
-                </div>
-                <div className="text-[11px] font-semibold text-slate-400 mt-1">
-                  {t('totalPhysicalStock', 'Umumiy fizik zaxira')}
-                </div>
-              </div>
-              <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white flex items-center justify-center shadow-lg shadow-blue-600/25 shrink-0 group-hover:scale-105 transition-transform">
-                <Layers className="w-6 h-6 stroke-[2.2]" />
-              </div>
-            </div>
-
             <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-emerald-200 transition-all flex items-center justify-between group">
               <div className="space-y-1">
-                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 block">
+                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
                   {t('totalInventoryValue', 'Ombor Umumiy Qiymati')}
                 </span>
                 <div className="text-2xl sm:text-[26px] font-black text-slate-900 tracking-tight">
-                  {totalStockRetailValue.toLocaleString()} <span className="text-sm font-bold text-slate-400">{t('sum', 'so‘m')}</span>
+                  {totalStockRetailValue.toLocaleString()} <span className="text-sm font-bold text-slate-600 dark:text-slate-300">{t('sum', 'so‘m')}</span>
                 </div>
                 <div className="text-[11px] font-bold text-emerald-600 mt-1">
                   {t('byRetailPrice', 'Sotish narxi bo‘yicha')}
@@ -981,13 +890,13 @@ export const Reports = () => {
 
             <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-amber-200 transition-all flex items-center justify-between group">
               <div className="space-y-1">
-                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 block">
+                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
                   {t('expectedGrossProfit', 'Kutilayotgan Yalpi Foyda')}
                 </span>
                 <div className="text-2xl sm:text-[26px] font-black text-amber-600 tracking-tight">
-                  {potentialInventoryProfit.toLocaleString()} <span className="text-sm font-bold text-amber-500">{t('sum', 'so‘m')}</span>
+                  {potentialInventoryProfit.toLocaleString()} <span className="text-sm font-bold text-amber-700 dark:text-amber-300">{t('sum', 'so‘m')}</span>
                 </div>
-                <div className="text-[11px] font-semibold text-slate-400 mt-1">
+                <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 mt-1">
                   {t('ifFullyRealized', 'To‘liq realizatsiya qilinsa')}
                 </div>
               </div>
@@ -1004,7 +913,7 @@ export const Reports = () => {
                 <h3 className="font-black text-slate-900 text-base">
                   {t('inventoryStockListTitle', 'Ombor Qoldig‘i va Tovar Zaxiralari Ro‘yxati')}
                 </h3>
-                <p className="text-xs text-slate-400 mt-0.5">
+                <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
                   {t('inventoryStockListSubtitle', 'Mavjud ombor menyusi bilan to‘liq integratsiyalashgan hisobot')}
                 </p>
               </div>
@@ -1013,7 +922,7 @@ export const Reports = () => {
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs sm:text-sm font-sans">
                 <thead>
-                  <tr className="bg-slate-50/90 text-slate-400 font-extrabold uppercase text-[11px] tracking-wider border-b border-slate-200/80">
+                  <tr className="bg-slate-50/90 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300 font-extrabold uppercase text-[11px] tracking-wider border-b border-slate-200/80 dark:border-slate-700/80">
                     <th className="py-4 px-6">{t('colProduct', 'Mahsulot nomi')}</th>
                     <th className="py-4 px-6">{t('colCategory', 'Kategoriya')}</th>
                     <th className="py-4 px-6">{t('colStock', 'Qoldiq miqdor')}</th>
@@ -1027,6 +936,7 @@ export const Reports = () => {
                     const price = Number(p.price) || 0;
                     const stock = Number(p.stock) || 0;
                     const totalVal = stock * price;
+                    const resolvedStatus = resolveProductStatus(p, p.storeType || currentStore?.type || storeConfig?.id);
                     return (
                       <tr key={p.id} className="hover:bg-slate-50/80 transition-colors">
                         <td className="py-4 px-6 font-bold text-slate-900 flex items-center gap-2">
@@ -1040,8 +950,8 @@ export const Reports = () => {
                         <td className="py-4 px-6 font-medium text-slate-600">{price.toLocaleString()} {t('sum', 'so‘m')}</td>
                         <td className="py-4 px-6 font-black text-slate-900">{totalVal.toLocaleString()} {t('sum', 'so‘m')}</td>
                         <td className="py-4 px-6 text-right">
-                          <span className={`inline-block px-3 py-1 rounded-xl text-xs font-extrabold ${getInventoryStatusBadge(p.status)}`}>
-                            {p.status === 'Yetarli' ? t('statusInStock', 'Yetarli') : p.status === 'Kam' ? t('statusLow', 'Kam') : p.status || t('statusInStock', 'Yetarli')}
+                          <span className={`inline-block px-3 py-1 rounded-xl text-xs font-extrabold ${getInventoryStatusBadge(resolvedStatus)}`}>
+                            {resolvedStatus === 'Yetarli' ? t('statusInStock', 'Yetarli') : resolvedStatus === 'Kam' ? t('statusLow', 'Kam') : resolvedStatus || t('statusOut', 'Tugagan')}
                           </span>
                         </td>
                       </tr>
@@ -1063,13 +973,13 @@ export const Reports = () => {
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
             <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-amber-200 transition-all flex items-center justify-between group">
               <div className="space-y-1">
-                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 block">
+                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
                   {t('totalActiveDebts', 'Jami Faol Qarzlar')}
                 </span>
                 <div className="text-2xl sm:text-[26px] font-black text-amber-600 tracking-tight">
-                  {totalActiveDebt.toLocaleString()} <span className="text-sm font-bold text-amber-500">{t('sum', 'so‘m')}</span>
+                  {totalActiveDebt.toLocaleString()} <span className="text-sm font-bold text-amber-700 dark:text-amber-300">{t('sum', 'so‘m')}</span>
                 </div>
-                <div className="text-[11px] font-bold text-slate-400 mt-1">
+                <div className="text-[11px] font-bold text-slate-600 dark:text-slate-300 mt-1">
                   {t('customerOutstandingDebt', 'Mijozlar zimmasidagi qarz')}
                 </div>
               </div>
@@ -1080,11 +990,11 @@ export const Reports = () => {
 
             <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-emerald-200 transition-all flex items-center justify-between group">
               <div className="space-y-1">
-                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 block">
+                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
                   {t('recoveredDebts', 'Qaytarilgan Qarzlar')}
                 </span>
                 <div className="text-2xl sm:text-[26px] font-black text-emerald-600 tracking-tight">
-                  {totalPaidDebt.toLocaleString()} <span className="text-sm font-bold text-emerald-600/70">{t('sum', 'so‘m')}</span>
+                  {totalPaidDebt.toLocaleString()} <span className="text-sm font-bold text-emerald-700 dark:text-emerald-300">{t('sum', 'so‘m')}</span>
                 </div>
                 <div className="text-[11px] font-bold text-emerald-600 mt-1">
                   {t('successfullyRecovered', 'Muvaffaqiyatli undirilgan')}
@@ -1097,11 +1007,11 @@ export const Reports = () => {
 
             <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-blue-200 transition-all flex items-center justify-between group">
               <div className="space-y-1">
-                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 block">
+                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
                   {t('activeDebtorsCount', 'Faol Qarzdorlar Soni')}
                 </span>
                 <div className="text-2xl sm:text-[26px] font-black text-slate-900 tracking-tight">
-                  {activeDebtsList.length} <span className="text-sm font-bold text-slate-400">{t('clientUnit', 'mijoz')}</span>
+                  {activeDebtsList.length} <span className="text-sm font-bold text-slate-600 dark:text-slate-300">{t('clientUnit', 'mijoz')}</span>
                 </div>
                 <div className="text-[11px] font-bold text-blue-600 mt-1">
                   {t('activeAccounts', 'Faol hisoblar')}
@@ -1114,11 +1024,11 @@ export const Reports = () => {
 
             <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-rose-200 transition-all flex items-center justify-between group">
               <div className="space-y-1">
-                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 block">
+                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
                   {t('overdueDebts', 'Muddati O‘tgan Qarzlar')}
                 </span>
                 <div className="text-2xl sm:text-[26px] font-black text-rose-600 tracking-tight">
-                  {overdueDebtsCount} <span className="text-sm font-bold text-rose-500">{t('itemsUnit', 'ta')}</span>
+                  {overdueDebtsCount} <span className="text-sm font-bold text-rose-700 dark:text-rose-300">{t('itemsUnit', 'ta')}</span>
                 </div>
                 <div className="text-[11px] font-bold text-rose-600 mt-1">
                   {t('requiresUrgentAttention', 'Tezkor e\'tibor talab')}
@@ -1137,7 +1047,7 @@ export const Reports = () => {
                 <h3 className="font-black text-slate-900 text-base">
                   {t('debtorsRegistryTitle', 'Mijozlar Qarzdorlik Reestri va Holati')}
                 </h3>
-                <p className="text-xs text-slate-400 mt-0.5">
+                <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
                   {t('debtorsRegistrySubtitle', 'Mavjud Qarzlar menyusi bilan bir xil shared state asosida')}
                 </p>
               </div>
@@ -1154,7 +1064,7 @@ export const Reports = () => {
                   <col className="w-[14%]" />
                 </colgroup>
                 <thead>
-                  <tr className="bg-slate-50/90 text-slate-400 font-extrabold uppercase text-[10px] sm:text-[11px] tracking-wider border-b border-slate-200/80">
+                  <tr className="bg-slate-50/90 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300 font-extrabold uppercase text-[10px] sm:text-[11px] tracking-wider border-b border-slate-200/80 dark:border-slate-700/80">
                     <th className="py-3 px-3 truncate">{t('colDebtorName', 'Mijoz ismi')}</th>
                     <th className="py-3 px-3 truncate">{t('colDebtorPhone', 'Telefon')}</th>
                     <th className="py-3 px-3 truncate">{t('colDebtorGivenDate', 'Berilgan sana')}</th>
@@ -1171,7 +1081,7 @@ export const Reports = () => {
                         <td className="py-4 px-6 font-bold text-slate-900">
                           {d.name}
                           {d.note && (
-                            <div className="text-[11px] text-slate-400 font-normal mt-0.5">{d.note}</div>
+                            <div className="text-[11px] text-slate-600 dark:text-slate-300 font-normal mt-0.5">{d.note}</div>
                           )}
                         </td>
                         <td className="py-4 px-6 text-slate-500 font-mono text-xs">{d.phone || '—'}</td>
@@ -1211,11 +1121,11 @@ export const Reports = () => {
             {/* Card 1: Jami shartnomalar summasi */}
             <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-blue-200 transition-all flex items-center justify-between group">
               <div className="space-y-1">
-                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 block">
+                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
                   Jami muddatli savdo
                 </span>
                 <div className="text-2xl sm:text-[26px] font-black text-slate-900 tracking-tight">
-                  {installmentReportStats.totalPrincipal.toLocaleString()} <span className="text-sm font-bold text-slate-400">{t('sum', 'so‘m')}</span>
+                  {installmentReportStats.totalPrincipal.toLocaleString()} <span className="text-sm font-bold text-slate-600 dark:text-slate-300">{t('sum', 'so‘m')}</span>
                 </div>
                 <div className="text-[11px] font-bold text-blue-600 mt-1">
                   {installmentReportStats.totalContracts} ta shartnoma
@@ -1229,11 +1139,11 @@ export const Reports = () => {
             {/* Card 2: Undirilgan to'lovlar */}
             <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-emerald-200 transition-all flex items-center justify-between group">
               <div className="space-y-1">
-                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 block">
+                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
                   Undirilgan to‘lovlar
                 </span>
                 <div className="text-2xl sm:text-[26px] font-black text-emerald-600 tracking-tight">
-                  {installmentReportStats.totalCollected.toLocaleString()} <span className="text-sm font-bold text-emerald-600/70">{t('sum', 'so‘m')}</span>
+                  {installmentReportStats.totalCollected.toLocaleString()} <span className="text-sm font-bold text-emerald-700 dark:text-emerald-300">{t('sum', 'so‘m')}</span>
                 </div>
                 <div className="text-[11px] font-bold text-emerald-600 mt-1">
                   Haqiqiy pul tushumi
@@ -1247,11 +1157,11 @@ export const Reports = () => {
             {/* Card 3: Qolgan qarz summasi */}
             <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-amber-200 transition-all flex items-center justify-between group">
               <div className="space-y-1">
-                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 block">
+                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
                   Kutilayotgan qoldiq
                 </span>
                 <div className="text-2xl sm:text-[26px] font-black text-amber-600 tracking-tight">
-                  {installmentReportStats.totalRemaining.toLocaleString()} <span className="text-sm font-bold text-amber-600/70">{t('sum', 'so‘m')}</span>
+                  {installmentReportStats.totalRemaining.toLocaleString()} <span className="text-sm font-bold text-amber-700 dark:text-amber-300">{t('sum', 'so‘m')}</span>
                 </div>
                 <div className="text-[11px] font-bold text-amber-600 mt-1">
                   Muddati kelmagan majburiyat
@@ -1265,11 +1175,11 @@ export const Reports = () => {
             {/* Card 4: Kechikkan shartnomalar */}
             <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-rose-200 transition-all flex items-center justify-between group">
               <div className="space-y-1">
-                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 block">
+                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
                   Kechikkan shartnomalar
                 </span>
                 <div className="text-2xl sm:text-[26px] font-black text-rose-600 tracking-tight">
-                  {installmentReportStats.overdueContracts} <span className="text-sm font-bold text-rose-600/70">ta</span>
+                  {installmentReportStats.overdueContracts} <span className="text-sm font-bold text-rose-700 dark:text-rose-300">ta</span>
                 </div>
                 <div className="text-[11px] font-bold text-rose-600 mt-1">
                   Nazorat talab qiladi
@@ -1288,7 +1198,7 @@ export const Reports = () => {
                 <h3 className="text-base sm:text-lg font-black text-slate-900">
                   Muddatli Savdo Shartnomalari Monitoringi
                 </h3>
-                <p className="text-xs text-slate-400 font-medium mt-1">
+                <p className="text-xs text-slate-600 dark:text-slate-300 font-medium mt-1">
                   Bo‘lib to‘lash shartnomalari, to‘langan va kutilayotgan mablag‘lar
                 </p>
               </div>
@@ -1306,7 +1216,7 @@ export const Reports = () => {
                   <col className="w-[10%]" />
                 </colgroup>
                 <thead>
-                  <tr className="border-b border-slate-100 bg-slate-50/50 text-[10px] sm:text-[11px] font-black uppercase tracking-wider text-slate-400">
+                  <tr className="border-b border-slate-100 bg-slate-50/50 text-[10px] sm:text-[11px] font-black uppercase tracking-wider text-slate-600 dark:text-slate-300">
                     <th className="py-3 px-3 truncate">Shartnoma #</th>
                     <th className="py-3 px-3 truncate">Mijoz</th>
                     <th className="py-3 px-3 truncate">Mahsulotlar</th>
@@ -1319,7 +1229,7 @@ export const Reports = () => {
                 <tbody className="divide-y divide-slate-100 font-medium">
                   {installments.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="py-10 text-center text-slate-400 font-semibold">
+                      <td colSpan={7} className="py-10 text-center text-slate-500 dark:text-slate-300 font-semibold">
                         Hozircha muddatli to‘lov shartnomalari mavjud emas.
                       </td>
                     </tr>
@@ -1331,7 +1241,7 @@ export const Reports = () => {
                         </td>
                         <td className="py-4 px-6 font-bold text-slate-900">
                           <div>{c.customerName}</div>
-                          <div className="text-[10px] text-slate-400 font-normal">{c.customerPhone || '—'}</div>
+                          <div className="text-[10px] text-slate-600 dark:text-slate-300 font-normal">{c.customerPhone || '—'}</div>
                         </td>
                         <td className="py-4 px-6 text-slate-600 truncate max-w-[200px]">
                           {c.productsSummary || '—'}

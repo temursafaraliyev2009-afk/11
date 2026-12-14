@@ -32,6 +32,7 @@ import {
 } from '../services/accountService';
 import {
   sendStaffInvitation,
+  logSentInvitationActivity,
   syncInvitationToCloud,
   removeInvitationFromLocalStorage,
   deletePendingStaffInvitation,
@@ -49,6 +50,7 @@ export const Employees = () => {
     deleteEmployee,
     updateEmployeeRole,
     currentStore,
+    currentUserId,
     searchTargetItem,
     setSearchTargetItem,
     isEmployee,
@@ -326,12 +328,14 @@ export const Employees = () => {
         storeName: currentStore.name,
         storeType: currentStore.type,
         fromUser: user || { id: user?.id || 'usr-owner', name: user?.displayName || 'Do‘kon egasi', email: user?.email || '' },
-        targetAccount: account
+        targetAccount: account,
+        skipActivityLog: isSupabaseConfigured
       });
 
       if (isSupabaseConfigured) {
         try {
           await syncInvitationToCloud(createdInv, currentStore, { throwOnError: true });
+          logSentInvitationActivity(createdInv, currentStore, user);
         } catch (cloudErr) {
           removeInvitationFromLocalStorage(createdInv.id);
           throw cloudErr;
@@ -388,18 +392,21 @@ export const Employees = () => {
 
     setIsSavingRole(true);
     try {
-      // 1. StoreContext orqali yangilash
+      // 1. StoreContext orqali yangilash va bulutga yuborish
+      let syncRes = null;
       if (updateEmployeeRole) {
-        updateEmployeeRole(selectedStaffForEdit.id, trimmedRole, user?.displayName || 'Admin');
+        syncRes = await updateEmployeeRole(selectedStaffForEdit.id, trimmedRole, user?.displayName || 'Admin');
       }
 
       // 2. Storage qatlamiga qat'iy yozish
       updateEmployeeRoleInStorage(currentStore.id, selectedStaffForEdit.id, trimmedRole);
 
-      notifySuccess(
-        'Rol muvaffaqiyatli saqlandi!',
-        `${selectedStaffForEdit.name} uchun yangi rol: "${trimmedRole}" saqlandi.`
-      );
+      if (syncRes?._syncStatus !== 'queued') {
+        notifySuccess(
+          'Rol muvaffaqiyatli saqlandi!',
+          `${selectedStaffForEdit.name} uchun yangi rol: "${trimmedRole}" saqlandi.`
+        );
+      }
 
       handleCloseStaffDetails();
     } catch (err) {
@@ -1036,6 +1043,12 @@ export const Employees = () => {
                       title: 'Xodim o‘chirilmoqda...',
                       seconds: 5,
                       successMessage: 'Xodim muvaffaqiyatli o‘chirildi.',
+                      persistMeta: {
+                        userId: currentUserId,
+                        storeId: currentStore?.id,
+                        entityType: 'employees',
+                        itemId: targetStaff.id
+                      },
                       onUndo: () => {
                         setItemPendingDelete(targetStaff.id, false);
                       },

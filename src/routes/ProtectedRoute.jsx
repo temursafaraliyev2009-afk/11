@@ -12,18 +12,27 @@ const Spinner = () => (
 
 export const ProtectedRoute = ({ children, requireStore = true }) => {
   const { isAuthenticated, loading, user } = useAuth();
-  const { selectedStoreId } = useStore();
+  const { selectedStoreId, storesHydrated } = useStore();
   // Track whether we have waited at least one render cycle after auth resolved
   const [authSettled, setAuthSettled] = useState(false);
 
   useEffect(() => {
+    let cancelled = false;
+    let raf1 = null;
+    let raf2 = null;
     if (!loading) {
       // After auth resolves, wait two animation frames so StoreContext.useEffect([userId])
       // has time to run and set selectedStoreId from localStorage.
-      let raf1 = requestAnimationFrame(() => {
-        requestAnimationFrame(() => setAuthSettled(true));
+      raf1 = requestAnimationFrame(() => {
+        raf2 = requestAnimationFrame(() => {
+          if (!cancelled) setAuthSettled(true);
+        });
       });
-      return () => cancelAnimationFrame(raf1);
+      return () => {
+        cancelled = true;
+        if (raf1 !== null) cancelAnimationFrame(raf1);
+        if (raf2 !== null) cancelAnimationFrame(raf2);
+      };
     } else {
       setAuthSettled(false);
     }
@@ -41,6 +50,10 @@ export const ProtectedRoute = ({ children, requireStore = true }) => {
 
   // Logged in but has not selected a store
   if (requireStore && !selectedStoreId) {
+    // Cloud'dan do'konlar tiklanayotgan bo'lsa (yangi PWA / qurilma), shoshilib /select-store ga yubormaslik
+    if (storesHydrated === false) {
+      return <Spinner />;
+    }
     // Last-resort fallback: read directly from localStorage in case StoreContext state
     // is one render cycle behind (race condition between AuthContext resolve and StoreContext sync).
     try {

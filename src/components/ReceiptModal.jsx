@@ -8,7 +8,7 @@ import { useLanguage } from '../context/LanguageContext';
 
 export const ReceiptModal = ({ sale, isOpen, onClose }) => {
   const { user } = useAuth();
-  const { storeConfig } = useStore();
+  const { currentStore, storeConfig } = useStore();
   const { t, tUnit } = useLanguage();
 
   if (!isOpen || !sale) return null;
@@ -35,7 +35,7 @@ export const ReceiptModal = ({ sale, isOpen, onClose }) => {
         <div id="printable-receipt" className="bg-slate-50 p-5 rounded-2xl border border-dashed border-slate-300 text-center space-y-3 font-mono text-xs">
           <div className="border-b border-dashed border-slate-300 pb-2">
             <h4 className="font-black text-sm text-slate-900 uppercase">SAVATCHI POS</h4>
-            <p className="text-[10px] text-slate-500">{user?.storeName || 'Savatchi Do‘koni'}</p>
+            <p className="text-[10px] text-slate-500">{currentStore?.name || user?.storeName || 'Savatchi Do‘koni'}</p>
             <p className="text-[9px] text-slate-400">{t('fieldCategory', 'Soha')}: {storeConfig.name}</p>
           </div>
 
@@ -55,44 +55,124 @@ export const ReceiptModal = ({ sale, isOpen, onClose }) => {
             <div className="flex justify-between">
               <span>{t('paymentTypesTitle', 'To‘lov turi')}:</span>
               <span className="font-bold text-slate-800">
-                {sale.paymentType === 'Naqd' ? t('kpiCash', 'Naqd') : sale.paymentType === 'Karta' ? t('kpiCard', 'Karta') : sale.paymentType}
+                {sale.paymentType === 'Naqd'
+                  ? t('kpiCash', 'Naqd')
+                  : sale.paymentType === 'Karta'
+                  ? t('kpiCard', 'Karta')
+                  : (sale.paymentType === "Pul o'tkazmasi" || sale.paymentType === 'Pul o‘tkazmasi')
+                  ? "Pul o'tkazmasi"
+                  : (sale.paymentType || t('kpiCash', 'Naqd'))}
               </span>
             </div>
           </div>
 
           <div className="border-t border-b border-dashed border-slate-300 py-2 space-y-1.5 text-left text-xs">
-            {Array.isArray(sale.items) && sale.items.length > 1 ? (
-              sale.items.map((it, idx) => (
-                <div key={idx} className="space-y-0.5 border-b border-dashed border-slate-200/70 last:border-b-0 pb-1 last:pb-0">
-                  <div className="flex justify-between items-center">
+            {Array.isArray(sale.items) && sale.items.length >= 1 ? (
+              sale.items.map((it, idx) => {
+                const isBonusItem = it.isBonus === true;
+                const isWeightedItem = it.isWeighted === true;
+                const itemDiscPct = !isBonusItem ? Number(it.discountPercent) || 0 : 0;
+                const itemOrigPrice = !isBonusItem ? Number(it.originalPrice) || 0 : 0;
+                const itemPaidPrice = !isBonusItem ? (Number(it.discountedPrice ?? it.price) || 0) : 0;
+                const hasItemDiscount = !isBonusItem && itemDiscPct > 0 && itemOrigPrice > (isWeightedItem ? Number(it.total || 0) : itemPaidPrice);
+                const weightGrams = isWeightedItem ? (Number(it.weightGrams) || Math.round((Number(it.qty) || 0) * 1000)) : 0;
+                const kgPrice = isWeightedItem ? (Number(it.pricePerKg) || 0) : 0;
+
+                return (
+                <div
+                  key={idx}
+                  data-testid={`receipt-item-${idx}`}
+                  className={`space-y-0.5 border-b border-dashed border-slate-200/70 last:border-b-0 pb-1 last:pb-0 ${
+                    isBonusItem ? 'bg-emerald-50/70 px-1.5 py-1 rounded-lg' : ''
+                  }`}
+                >
+                  <div className="flex justify-between items-center gap-1">
                     <span className="font-bold text-slate-800 flex items-center gap-1 truncate">
-                      <span>{it.emoji || '🛒'}</span>
+                      <span>{isBonusItem ? '🎁' : (it.emoji || '🛒')}</span>
+                      {hasItemDiscount && (
+                        <span className="text-[9px] font-black px-1 py-0.5 rounded bg-rose-600 text-white shrink-0">
+                          −{itemDiscPct}%
+                        </span>
+                      )}
                       <span className="truncate">{it.productName || it.product}</span>
+                      {isBonusItem && (
+                        <span className="text-[9px] font-black px-1.5 py-0.5 rounded bg-emerald-600 text-white shrink-0">
+                          Bonus {it.promoType || ''}
+                        </span>
+                      )}
                     </span>
-                    <span className="text-slate-600 font-bold shrink-0">{it.qty} {tUnit(it.unit || 'dona')}</span>
+                    <span className="text-slate-600 font-bold shrink-0">
+                      {isWeightedItem ? `${weightGrams} gramm` : `${it.qty} ${tUnit(it.unit || 'dona')}`}
+                    </span>
                   </div>
-                  <div className="flex justify-between text-[11px] text-slate-500">
-                    <span>{Number(it.price || 0).toLocaleString()} × {it.qty}</span>
-                    <span className="font-semibold text-slate-700">{Number(it.total || 0).toLocaleString()} {t('sum', 'so‘m')}</span>
+                  <div className="flex justify-between text-[11px] text-slate-500 gap-2">
+                    <span>
+                      {isBonusItem ? (
+                        'Bepul bonus'
+                      ) : isWeightedItem ? (
+                        hasItemDiscount ? (
+                          <span className="inline-flex items-center gap-1 flex-wrap">
+                            <span>1 kg = {kgPrice.toLocaleString()}</span>
+                            <span className="line-through text-slate-400">{itemOrigPrice.toLocaleString()}</span>
+                          </span>
+                        ) : (
+                          `1 kg = ${kgPrice.toLocaleString()} × ${weightGrams} gramm`
+                        )
+                      ) : hasItemDiscount ? (
+                        <span className="inline-flex items-center gap-1 flex-wrap">
+                          <span className="line-through text-slate-400">{itemOrigPrice.toLocaleString()}</span>
+                          <span className="font-bold text-slate-700">{itemPaidPrice.toLocaleString()}</span>
+                          <span>× {it.qty}</span>
+                        </span>
+                      ) : (
+                        `${itemPaidPrice.toLocaleString()} × ${it.qty}`
+                      )}
+                    </span>
+                    <span className={`font-semibold shrink-0 ${isBonusItem ? 'text-emerald-700' : 'text-slate-700'}`}>
+                      {isBonusItem ? `0 ${t('sum', 'so‘m')}` : `${Number(it.total || 0).toLocaleString()} ${t('sum', 'so‘m')}`}
+                    </span>
                   </div>
                 </div>
-              ))
+                );
+              })
             ) : (
               <>
-                <div className="flex justify-between items-center">
+                <div className="flex justify-between items-center gap-1">
                   <span className="font-bold text-slate-800 flex items-center gap-1">
                     <span>{sale.emoji || '🛒'}</span>
+                    {Number(sale.discountPercent) > 0 && (
+                      <span className="text-[9px] font-black px-1 py-0.5 rounded bg-rose-600 text-white shrink-0">
+                        −{Number(sale.discountPercent)}%
+                      </span>
+                    )}
                     <span>{sale.product}</span>
                   </span>
                   <span className="text-slate-600 font-bold">{sale.qty} {tUnit(sale.unit || 'dona')}</span>
                 </div>
                 <div className="flex justify-between text-[11px] text-slate-500">
                   <span>{t('unitPrice', 'Dona narxi')}:</span>
-                  <span>{sale.price?.toLocaleString()} {t('sum', 'so‘m')}</span>
+                  {Number(sale.discountPercent) > 0 && Number(sale.originalPrice) > Number(sale.price || 0) ? (
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="line-through text-slate-400">{Number(sale.originalPrice).toLocaleString()}</span>
+                      <span className="font-bold text-slate-800">{Number(sale.price || 0).toLocaleString()} {t('sum', 'so‘m')}</span>
+                    </span>
+                  ) : (
+                    <span>{sale.price?.toLocaleString()} {t('sum', 'so‘m')}</span>
+                  )}
                 </div>
               </>
             )}
           </div>
+
+          {sale.agreedTotal !== undefined &&
+            sale.agreedTotal !== null &&
+            sale.autoTotal !== undefined &&
+            Number(sale.agreedTotal) !== Number(sale.autoTotal) && (
+              <div className="flex justify-between items-center text-[11px] text-slate-500 pt-0.5">
+                <span>{t('calculatedProductsTotal', 'Mahsulotlar jami')}:</span>
+                <span>{Number(sale.autoTotal).toLocaleString()} {t('sum', 'so‘m')}</span>
+              </div>
+            )}
 
           <div className="flex justify-between items-center text-sm font-black text-slate-900 pt-1">
             <span>{t('totalPaid', 'JAMI TO‘LANDI')}:</span>

@@ -34,6 +34,8 @@ export const Debts = ({ setActiveTab }) => {
     updateDebt,
     deleteDebt,
     storeConfig,
+    currentStore,
+    currentUserId,
     searchTargetItem,
     setSearchTargetItem,
     isDebtsAllowed,
@@ -42,27 +44,7 @@ export const Debts = ({ setActiveTab }) => {
   } = useStore();
 
   const { t } = useLanguage();
-  const { notifySuccess, notifyDelete, showUndoDelete } = useToast();
-
-  if (!isDebtsAllowed) {
-    return (
-      <div className="bg-white rounded-3xl p-10 sm:p-14 text-center border border-slate-200/80 shadow-xs max-w-lg mx-auto mt-12 font-sans select-none">
-        <div className="w-16 h-16 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center mx-auto mb-4 border border-amber-200 shadow-xs">
-          <AlertTriangle className="w-8 h-8" />
-        </div>
-        <h3 className="text-lg font-black text-slate-800">Qarzlar xizmati mavjud emas</h3>
-        <p className="text-xs text-slate-500 mt-2 font-medium leading-relaxed">
-          Ushbu do‘kon turida qarzlar hisobi yuritilmaydi.
-        </p>
-        <button
-          onClick={() => setActiveTab && setActiveTab('dashboard')}
-          className="mt-6 inline-flex items-center gap-2 px-5 py-2.5 rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-600 text-white font-extrabold text-xs shadow-lg shadow-blue-600/20 hover:opacity-95 cursor-pointer transition-all active:scale-[0.98]"
-        >
-          <span>Bosh sahifaga qaytish</span>
-        </button>
-      </div>
-    );
-  }
+  const { notifySuccess, notifyDelete, notifyError, showUndoDelete } = useToast();
 
   const [searchQuery, setSearchQuery] = useState('');
   const [activeDebtTab, setActiveDebtTab] = useState('active'); // 'active' | 'paid' | 'all'
@@ -91,6 +73,26 @@ export const Debts = ({ setActiveTab }) => {
       setSearchTargetItem(null);
     }
   }, [searchTargetItem, debts, setSearchTargetItem]);
+
+  if (!isDebtsAllowed) {
+    return (
+      <div className="bg-white rounded-3xl p-10 sm:p-14 text-center border border-slate-200/80 shadow-xs max-w-lg mx-auto mt-12 font-sans select-none">
+        <div className="w-16 h-16 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center mx-auto mb-4 border border-amber-200 shadow-xs">
+          <AlertTriangle className="w-8 h-8" />
+        </div>
+        <h3 className="text-lg font-black text-slate-800">Qarzlar xizmati mavjud emas</h3>
+        <p className="text-xs text-slate-500 mt-2 font-medium leading-relaxed">
+          Ushbu do‘kon turida qarzlar hisobi yuritilmaydi.
+        </p>
+        <button
+          onClick={() => setActiveTab && setActiveTab('dashboard')}
+          className="mt-6 inline-flex items-center gap-2 px-5 py-2.5 rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-600 text-white font-extrabold text-xs shadow-lg shadow-blue-600/20 hover:opacity-95 cursor-pointer transition-all active:scale-[0.98]"
+        >
+          <span>Bosh sahifaga qaytish</span>
+        </button>
+      </div>
+    );
+  }
 
   // Categorize Debts (O'chirish jarayonida bo'lmagan faol qarzlar)
   const visibleDebts = debts.filter(d => !isItemPendingDelete(d.id));
@@ -148,7 +150,7 @@ export const Debts = ({ setActiveTab }) => {
     }
   };
 
-  const handlePaySubmit = (e) => {
+  const handlePaySubmit = async (e) => {
     e.preventDefault();
     if (!payingDebt || !payAmount) return;
     const numPay = Number(payAmount);
@@ -164,13 +166,16 @@ export const Debts = ({ setActiveTab }) => {
     }
 
     try {
-      payDebt(payingDebt.id, numPay);
-      notifySuccess(t('debtPaidTitle', 'To‘lov qabul qilindi!'), `${numPay.toLocaleString()} so‘m qarz to‘lovi muvaffaqiyatli qabul qilindi.`);
+      const res = await payDebt(payingDebt.id, numPay);
+      if (res?._syncStatus !== 'queued') {
+        notifySuccess(t('debtPaidTitle', 'To‘lov qabul qilindi!'), `${numPay.toLocaleString()} so‘m qarz to‘lovi muvaffaqiyatli qabul qilindi.`);
+      }
       setPayingDebt(null);
       setPayAmount('');
       setPayError('');
     } catch (err) {
       setPayError(err.message || t('error', 'Xatolik yuz berdi'));
+      notifyError('Xatolik', err?.message || 'To‘lovni saqlashda xatolik');
     }
   };
 
@@ -187,12 +192,18 @@ export const Debts = ({ setActiveTab }) => {
       title: 'Qarz o‘chirilmoqda...',
       seconds: 5,
       successMessage: 'Qarz muvaffaqiyatli o‘chirildi.',
+      persistMeta: {
+        userId: currentUserId,
+        storeId: currentStore?.id,
+        entityType: 'debts',
+        itemId: targetDebt.id
+      },
       onUndo: () => {
         setItemPendingDelete(targetDebt.id, false);
       },
       onCommit: async () => {
         try {
-          deleteDebt(targetDebt.id);
+          await deleteDebt(targetDebt.id);
           setItemPendingDelete(targetDebt.id, false);
         } catch (err) {
           setItemPendingDelete(targetDebt.id, false);
@@ -213,19 +224,25 @@ export const Debts = ({ setActiveTab }) => {
     });
   };
 
-  const handleEditSubmit = (e) => {
+  const handleEditSubmit = async (e) => {
     e.preventDefault();
     if (!editingDebt || !editForm.name) return;
     const numAmount = Number(editForm.amount) || 0;
-    updateDebt(editingDebt.id, {
-      name: editForm.name,
-      phone: editForm.phone,
-      amount: numAmount,
-      dueDate: editForm.dueDate,
-      note: editForm.note
-    });
-    notifySuccess(t('debtEditedTitle', 'Qarz tahrirlandi!'), t('debtEditedDesc', 'Qarz ma’lumotlari muvaffaqiyatli saqlandi.'));
-    setEditingDebt(null);
+    try {
+      const res = await updateDebt(editingDebt.id, {
+        name: editForm.name,
+        phone: editForm.phone,
+        amount: numAmount,
+        dueDate: editForm.dueDate,
+        note: editForm.note
+      });
+      if (res?._syncStatus !== 'queued') {
+        notifySuccess(t('debtEditedTitle', 'Qarz tahrirlandi!'), t('debtEditedDesc', 'Qarz ma’lumotlari muvaffaqiyatli saqlandi.'));
+      }
+      setEditingDebt(null);
+    } catch (err) {
+      notifyError('Xatolik', err?.message || 'Qarzni saqlashda xatolik yuz berdi.');
+    }
   };
 
   const getStatusBadge = (debt) => {
@@ -277,7 +294,7 @@ export const Debts = ({ setActiveTab }) => {
               {activeDebtsCount} {t('activeClients', 'faol mijoz')}
             </span>
           </h1>
-          <p className="text-xs font-medium text-slate-400 mt-1">
+          <p className="text-xs font-medium text-slate-600 dark:text-slate-300 mt-1">
             Mijozlar qarzi va to‘lovlarini boshqaring.
           </p>
         </div>
@@ -299,11 +316,11 @@ export const Debts = ({ setActiveTab }) => {
 
           <div className="flex items-start justify-between relative z-10">
             <div className="space-y-1">
-              <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 block">
+              <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
                 {t('statTotalActiveDebt', 'Jami faol qarz')}
               </span>
               <div className="text-2xl sm:text-[26px] font-black text-slate-900 tracking-tight leading-tight">
-                {totalActiveDebtSum.toLocaleString()} <span className="text-sm font-bold text-slate-400">{t('sum', 'so‘m')}</span>
+                {totalActiveDebtSum.toLocaleString()} <span className="text-sm font-bold text-slate-600 dark:text-slate-300">{t('sum', 'so‘m')}</span>
               </div>
             </div>
 
@@ -317,7 +334,7 @@ export const Debts = ({ setActiveTab }) => {
               <Clock className="w-3.5 h-3.5" />
               <span>{t('statTotalActiveDebtSub', 'qaytarilishi kutilmoqda')}</span>
             </div>
-            <span className="text-[11px] font-semibold text-slate-400">
+            <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
               {activeDebtsCount} {t('itemsUnit', 'ta')}
             </span>
           </div>
@@ -329,11 +346,11 @@ export const Debts = ({ setActiveTab }) => {
 
           <div className="flex items-start justify-between relative z-10">
             <div className="space-y-1">
-              <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 block">
+              <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
                 {t('statActiveDebtors', 'Faol qarzdorlar')}
               </span>
               <div className="text-2xl sm:text-[26px] font-black text-slate-900 tracking-tight leading-tight">
-                {activeDebtsCount} <span className="text-sm font-bold text-slate-400">{t('activeClients', 'mijoz')}</span>
+                {activeDebtsCount} <span className="text-sm font-bold text-slate-600 dark:text-slate-300">{t('activeClients', 'mijoz')}</span>
               </div>
             </div>
 
@@ -347,7 +364,7 @@ export const Debts = ({ setActiveTab }) => {
               <TrendingUp className="w-3.5 h-3.5" />
               <span>{debts.length > 0 ? Math.round((activeDebtsCount / debts.length) * 100) : 0}% ulush</span>
             </div>
-            <span className="text-[11px] font-semibold text-slate-400">
+            <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
               {debts.length} {t('all', 'jami')}
             </span>
           </div>
@@ -359,11 +376,11 @@ export const Debts = ({ setActiveTab }) => {
 
           <div className="flex items-start justify-between relative z-10">
             <div className="space-y-1">
-              <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 block">
+              <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
                 {t('statPaidDebts', 'To‘langan qarzlar')}
               </span>
               <div className="text-2xl sm:text-[26px] font-black text-emerald-600 tracking-tight leading-tight">
-                {paidDebtsCount} <span className="text-sm font-bold text-emerald-600/70">{t('itemsUnit', 'ta')}</span>
+                {paidDebtsCount} <span className="text-sm font-bold text-emerald-700 dark:text-emerald-300">{t('itemsUnit', 'ta')}</span>
               </div>
             </div>
 
@@ -389,11 +406,11 @@ export const Debts = ({ setActiveTab }) => {
 
           <div className="flex items-start justify-between relative z-10">
             <div className="space-y-1">
-              <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 block">
+              <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
                 {t('statOverdueDebts', 'Kechikkan qarz')}
               </span>
               <div className="text-2xl sm:text-[26px] font-black text-rose-600 tracking-tight leading-tight">
-                {overdueDebtSum.toLocaleString()} <span className="text-sm font-bold text-rose-500">{t('sum', 'so‘m')}</span>
+                {overdueDebtSum.toLocaleString()} <span className="text-sm font-bold text-rose-700 dark:text-rose-300">{t('sum', 'so‘m')}</span>
               </div>
             </div>
 
@@ -529,7 +546,7 @@ export const Debts = ({ setActiveTab }) => {
               <col className="w-[13%]" />
             </colgroup>
             <thead>
-              <tr className="bg-slate-50/90 text-slate-400 font-extrabold uppercase text-[10px] sm:text-[11px] tracking-wider border-b border-slate-200/80">
+              <tr className="bg-slate-50/90 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300 font-extrabold uppercase text-[10px] sm:text-[11px] tracking-wider border-b border-slate-200/80 dark:border-slate-700/80">
                 <th className="py-3.5 px-2 sm:px-3 truncate">{t('tableDebtorName', 'Qarzdor shaxs')}</th>
                 <th className="py-3.5 px-2 sm:px-3 truncate">{t('phoneLabel', 'Telefon')}</th>
                 <th className="py-3.5 px-2 sm:px-3 truncate">{t('tableDebtAmount', 'Qarz miqdori')}</th>
@@ -543,7 +560,7 @@ export const Debts = ({ setActiveTab }) => {
             <tbody className="divide-y divide-slate-100 font-medium">
               {displayedDebts.length === 0 ? (
                 <tr>
-                  <td colSpan="8" className="text-center py-16 text-slate-400 font-semibold text-sm">
+                  <td colSpan="8" className="text-center py-16 text-slate-500 dark:text-slate-300 font-semibold text-sm">
                     {activeDebtTab === 'active'
                       ? 'Faol qarzlar mavjud emas'
                       : activeDebtTab === 'paid'
@@ -569,7 +586,7 @@ export const Debts = ({ setActiveTab }) => {
                     {/* 2. Telefon */}
                     <td className="py-3 px-2 sm:px-3 overflow-hidden text-slate-600 font-semibold">
                       <div className="flex items-center gap-1 min-w-0">
-                        <Phone className="w-3 h-3 text-slate-400 shrink-0" />
+                        <Phone className="w-3 h-3 text-slate-500 dark:text-slate-300 shrink-0" />
                         <span className="font-mono text-[11px] truncate" title={d.phone || '+998 90 000 00 00'}>
                           {d.phone || '—'}
                         </span>
@@ -581,10 +598,10 @@ export const Debts = ({ setActiveTab }) => {
                       <div className={`font-black text-xs sm:text-[13px] truncate ${
                         d.isPaid || Number(d.amount) === 0 ? 'text-emerald-600' : 'text-amber-600'
                       }`} title={`${Number(d.amount).toLocaleString()} so‘m`}>
-                        {Number(d.amount).toLocaleString()} <span className="text-[10px] font-bold text-slate-400">so‘m</span>
+                        {Number(d.amount).toLocaleString()} <span className="text-[10px] font-bold text-slate-600 dark:text-slate-300">so‘m</span>
                       </div>
                       {Number(d.paidAmount) > 0 && (
-                        <div className="text-[10px] text-slate-400 font-bold truncate mt-0.5" title={`To‘langan: ${Number(d.paidAmount).toLocaleString()} so‘m`}>
+                        <div className="text-[10px] text-slate-600 dark:text-slate-300 font-bold truncate mt-0.5" title={`To‘langan: ${Number(d.paidAmount).toLocaleString()} so‘m`}>
                           {t('statusPaid', 'To‘langan')}: {Number(d.paidAmount).toLocaleString()}
                         </div>
                       )}
@@ -663,13 +680,13 @@ export const Debts = ({ setActiveTab }) => {
                 <h3 className="font-black text-slate-900 text-base sm:text-lg">
                   {t('payModalTitle', 'Qarz to‘lovini qabul qilish')}
                 </h3>
-                <p className="text-xs text-slate-400 mt-0.5">
+                <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
                   {t('debtsSubtitle', 'To‘lov summasini kiriting va tasdiqlang')}
                 </p>
               </div>
               <button
                 onClick={() => setPayingDebt(null)}
-                className="p-1 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 cursor-pointer"
+                className="p-1 rounded-xl text-slate-500 dark:text-slate-300 hover:text-slate-600 hover:bg-slate-100 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -678,13 +695,13 @@ export const Debts = ({ setActiveTab }) => {
             {/* Debt Overview Info Box */}
             <div className="grid grid-cols-2 gap-3 p-4 bg-slate-50 rounded-2xl border border-slate-100">
               <div>
-                <span className="text-[10px] uppercase font-bold text-slate-400 block">
+                <span className="text-[10px] uppercase font-bold text-slate-600 dark:text-slate-300 block">
                   {t('tableDebtorName', 'Mijoz')}:
                 </span>
                 <span className="text-xs sm:text-sm font-black text-slate-900">{payingDebt.name}</span>
               </div>
               <div>
-                <span className="text-[10px] uppercase font-bold text-slate-400 block">
+                <span className="text-[10px] uppercase font-bold text-slate-600 dark:text-slate-300 block">
                   {t('statTotalActiveDebt', 'Jami qarz')}:
                 </span>
                 <span className="text-sm sm:text-base font-black text-amber-600">
@@ -793,7 +810,7 @@ export const Debts = ({ setActiveTab }) => {
               <p className="text-xs text-slate-500 font-medium">
                 {getPossessiveName(deletingDebt.name)}: <span className="font-black text-slate-900">{Number(deletingDebt.amount).toLocaleString()} {t('sum', 'so‘m')}</span>
               </p>
-              <p className="text-[11px] text-slate-400">
+              <p className="text-[11px] text-slate-600 dark:text-slate-300">
                 {t('deleteDebtConfirmDesc', 'Ushbu amal qarzdorlik yozuvini doimiy o‘chiradi.')}
               </p>
             </div>
@@ -829,7 +846,7 @@ export const Debts = ({ setActiveTab }) => {
                 <h3 className="font-black text-slate-900 text-base sm:text-lg">
                   {t('editDebtModalTitle', 'Qarz ma’lumotlarini tahrirlash')}
                 </h3>
-                <p className="text-xs text-slate-400 mt-0.5">
+                <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
                   {editingDebt.name}
                 </p>
               </div>

@@ -2,49 +2,60 @@ import React, { useState } from 'react';
 import { Navigate } from 'react-router-dom';
 import { useLanguage } from '../context/LanguageContext';
 import { useStore } from '../context/StoreContext';
-import { FileText, Plus, Search, Trash2, CheckCircle2, X } from 'lucide-react';
+import { useToast } from '../context/ToastContext';
+import { FileText, Plus, Search, CheckCircle2, X } from 'lucide-react';
 
 export const DebtorsPage = () => {
-  const { isDebtsAllowed } = useStore();
+  const { debts = [], addDebt, payDebt, isDebtsAllowed, isItemPendingDelete } = useStore();
   const { t } = useLanguage();
-
-  if (!isDebtsAllowed) {
-    return <Navigate to="/store/seller" replace />;
-  }
-  const [debtors, setDebtors] = useState([
-    { id: 1, name: 'Azizbek Rahimov', phone: '+998 90 123 45 67', debtAmount: 80000, daysCount: 10, status: 'To\'lanmagan' },
-    { id: 2, name: 'Jasur Olimov', phone: '+998 93 456 78 90', debtAmount: 150000, daysCount: 5, status: 'Kutilmoqda' },
-    { id: 3, name: 'Sardor Karimov', phone: '+998 97 789 01 23', debtAmount: 350000, daysCount: 22, status: 'To\'lanmagan' },
-    { id: 4, name: 'Otabek Yoqubov', phone: '+998 94 321 65 49', debtAmount: 45000, daysCount: 2, status: 'Kutilmoqda' },
-  ]);
+  const { notifySuccess, notifyError } = useToast();
 
   const [search, setSearch] = useState('');
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [newDebt, setNewDebt] = useState({ name: '', phone: '', amount: '' });
 
-  const handleAddDebt = (e) => {
+  if (!isDebtsAllowed) {
+    return <Navigate to="/store/seller" replace />;
+  }
+
+  const handleAddDebt = async (e) => {
     e.preventDefault();
     if (!newDebt.name || !newDebt.amount) return;
-    const item = {
-      id: Date.now(),
-      name: newDebt.name,
-      phone: newDebt.phone || '+998 90 000 00 00',
-      debtAmount: Number(newDebt.amount),
-      daysCount: 1,
-      status: 'To\'lanmagan'
-    };
-    setDebtors([item, ...debtors]);
-    setIsAddOpen(false);
-    setNewDebt({ name: '', phone: '', amount: '' });
+    try {
+      const res = await addDebt({
+        name: newDebt.name.trim(),
+        phone: newDebt.phone || '+998 90 000 00 00',
+        amount: Number(newDebt.amount)
+      });
+      if (res?._syncStatus !== 'queued') {
+        notifySuccess(t('debtSuccessTitle', 'Qarz qo‘shildi!'), `${newDebt.name} nomiga qarz kiritildi.`);
+      }
+      setIsAddOpen(false);
+      setNewDebt({ name: '', phone: '', amount: '' });
+    } catch (err) {
+      notifyError('Xatolik', err?.message || 'Qarzni saqlashda xatolik yuz berdi.');
+    }
   };
 
-  const handlePayDebt = (id) => {
-    setDebtors(debtors.filter(d => d.id !== id));
+  const handlePayDebt = async (debt) => {
+    const payAmount = Number(debt.amount) || 0;
+    if (payAmount <= 0) return;
+    try {
+      const res = await payDebt(debt.id, payAmount);
+      if (res?._syncStatus !== 'queued') {
+        notifySuccess(t('debtPaidTitle', 'To‘lov qabul qilindi!'), `${debt.name} qarzi to‘liq yopildi.`);
+      }
+    } catch (err) {
+      notifyError('Xatolik', err?.message || 'To‘lovni saqlashda xatolik yuz berdi.');
+    }
   };
 
-  const totalDebt = debtors.reduce((sum, d) => sum + d.debtAmount, 0);
+  const activeDebtors = (debts || []).filter(
+    d => d && !isItemPendingDelete(d.id) && !d.isPaid && Number(d.amount) > 0
+  );
+  const totalDebt = activeDebtors.reduce((sum, d) => sum + (Number(d.amount) || 0), 0);
 
-  const filtered = debtors.filter(d => d.name.toLowerCase().includes(search.toLowerCase()));
+  const filtered = activeDebtors.filter(d => (d.name || '').toLowerCase().includes(search.toLowerCase()));
 
   return (
     <div className="space-y-6 pb-12 font-sans select-none w-full max-w-[1600px] min-w-0 mx-auto">
@@ -54,12 +65,12 @@ export const DebtorsPage = () => {
             <FileText className="w-5 h-5 text-amber-500" />
             <span>{t('debtorsList', "Qarzdorlar Ro'yxati")}</span>
           </h2>
-          <p className="text-xs text-slate-400">{t('debtorsSubtitle', 'Mijozlar qarzi va to‘lovlarini boshqaring.')}</p>
+          <p className="text-xs text-slate-600 dark:text-slate-300">{t('debtorsSubtitle', 'Mijozlar qarzi va to‘lovlarini boshqaring.')}</p>
         </div>
 
         <div className="flex items-center space-x-3">
           <div className="relative w-64">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+            <Search className="w-4 h-4 text-slate-500 dark:text-slate-300 absolute left-3.5 top-3" />
             <input
               type="text"
               placeholder={t('searchDebtorByName', "Mijoz ismi bo'yicha...")}
@@ -90,7 +101,7 @@ export const DebtorsPage = () => {
               <col className="w-[14%]" />
             </colgroup>
             <thead>
-              <tr className="bg-slate-50 text-slate-400 font-bold border-b border-slate-100 text-[10px] sm:text-[11px] uppercase tracking-wider">
+              <tr className="bg-slate-50 text-slate-600 dark:text-slate-300 font-bold border-b border-slate-100 text-[10px] sm:text-[11px] uppercase tracking-wider">
                 <th className="py-3 px-3 truncate">{t('debtorNameCol', 'Mijoz Ismi')}</th>
                 <th className="py-3 px-3 truncate">{t('phoneLabel', 'Telefon')}</th>
                 <th className="py-3 px-3 truncate">{t('debtAmountCol', 'Qarz Summasi')}</th>
@@ -103,11 +114,11 @@ export const DebtorsPage = () => {
                 <tr key={d.id} className="hover:bg-slate-50/60 transition-colors">
                   <td className="py-3 px-3 font-bold text-slate-900 truncate" title={d.name}>{d.name}</td>
                   <td className="py-3 px-3 text-slate-500 font-medium truncate font-mono">{d.phone}</td>
-                  <td className="py-3 px-3 font-black text-amber-600 truncate">{d.debtAmount.toLocaleString()} {t('sum', "so'm")}</td>
-                  <td className="py-3 px-3 text-slate-400 font-medium truncate">{d.daysCount} {t('daysAgo', 'kundan beri')}</td>
+                  <td className="py-3 px-3 font-black text-amber-600 truncate">{(Number(d.amount) || 0).toLocaleString()} {t('sum', "so'm")}</td>
+                  <td className="py-3 px-3 text-slate-600 dark:text-slate-300 font-medium truncate">{d.dueDate || d.givenDate || '—'}</td>
                   <td className="py-3 px-3 text-right">
                     <button
-                      onClick={() => handlePayDebt(d.id)}
+                      onClick={() => handlePayDebt(d)}
                       className="bg-emerald-50 text-emerald-600 font-bold px-2 py-1 rounded-lg hover:bg-emerald-100 transition-colors inline-flex items-center space-x-1 shrink-0 cursor-pointer text-[11px]"
                     >
                       <CheckCircle2 className="w-3.5 h-3.5" />
@@ -126,7 +137,7 @@ export const DebtorsPage = () => {
           <div className="bg-white rounded-3xl p-6 w-full max-w-md shadow-2xl border border-slate-100 space-y-4">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <h3 className="font-bold text-slate-900 text-sm">{t('addNewDebt', 'Yangi Qarz Kiritish')}</h3>
-              <button onClick={() => setIsAddOpen(false)} className="text-slate-400">
+              <button onClick={() => setIsAddOpen(false)} className="text-slate-500 dark:text-slate-300">
                 <X className="w-5 h-5" />
               </button>
             </div>

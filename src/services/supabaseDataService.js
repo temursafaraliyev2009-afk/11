@@ -9,6 +9,9 @@
 // 4. Xatolar yashirilmaydi: xato bo'lsa xabar bildiriladi, lokal ma'lumot saqlanadi.
 
 import { supabase, isSupabaseConfigured } from '../lib/supabase.js';
+import { normalizeDiscountPercent } from '../utils/discountUtils.js';
+import { resolveProductStatus } from '../utils/stockThresholdUtils.js';
+import { toDBOrderStatus, fromDBOrderStatus } from '../utils/orderStatusUtils.js';
 
 // ═══════════════════════════════════════════════════════════════════
 // UUID VA XAVFSIZLIK YORDAMCHILARI
@@ -16,6 +19,56 @@ import { supabase, isSupabaseConfigured } from '../lib/supabase.js';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const isUUID = (id) => typeof id === 'string' && UUID_RE.test(id);
 export const safeUUID = (id) => isUUID(id) ? id : null;
+export function generateUUIDv4() {
+  try {
+    if (typeof globalThis !== 'undefined' && globalThis.crypto) {
+      if (typeof globalThis.crypto.randomUUID === 'function') {
+        return globalThis.crypto.randomUUID();
+      }
+      if (typeof globalThis.crypto.getRandomValues === 'function') {
+        const bytes = new Uint8Array(16);
+        globalThis.crypto.getRandomValues(bytes);
+        bytes[6] = (bytes[6] & 0x0f) | 0x40;
+        bytes[8] = (bytes[8] & 0x3f) | 0x80;
+        const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+        return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+      }
+    }
+  } catch (e) { }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = Math.random() * 16 | 0;
+    const v = c === 'x' ? r : (r & 0x3 | 0x8);
+    return v.toString(16);
+  });
+}
+
+const _missingRpcSet = new Set();
+
+export function isMissingRpcError(err) {
+  if (!err) return false;
+  const code = String(err.code || '').toUpperCase();
+  const msg = String(err.message || err.details || err || '').toLowerCase();
+  return (
+    code === 'PGRST202' ||
+    code === '42883' ||
+    msg.includes('could not find the function') ||
+    (msg.includes('function') && msg.includes('does not exist'))
+  );
+}
+
+export async function callRpcWithFallback(rpcName, rpcArgs, fallbackFn) {
+  checkReady();
+  if (!_missingRpcSet.has(rpcName)) {
+    const { data, error } = await supabase.rpc(rpcName, rpcArgs);
+    if (!error) return { mode: 'rpc', data };
+    if (!isMissingRpcError(error)) {
+      throw error;
+    }
+    _missingRpcSet.add(rpcName);
+  }
+  const fallbackData = await fallbackFn();
+  return { mode: 'fallback', data: fallbackData };
+}
 
 /** Supabase ulanishi va konfiguratsiyasini tekshirish */
 function checkReady() {
@@ -31,7 +84,7 @@ export function notifySyncEvent(type, detail) {
       window.dispatchEvent(new CustomEvent('savatchi_cloud_event', {
         detail: { type, timestamp: Date.now(), ...detail }
       }));
-    } catch (e) {}
+    } catch (e) { }
   }
 }
 
@@ -41,21 +94,8 @@ export function notifySyncEvent(type, detail) {
 
 export const StatusMappers = {
   order: {
-    toDB: (s) => {
-      if (!s) return 'pending';
-      const map = {
-        'Hali yo‘lda': 'Hali yo‘lda',
-        'Yetkazildi': 'Yetkazildi',
-        'Bekor qilindi': 'Bekor qilindi',
-        'Qabul qilindi': 'Qabul qilindi',
-        'pending': 'pending',
-        'processing': 'processing',
-        'completed': 'completed',
-        'cancelled': 'cancelled'
-      };
-      return map[s] || 'pending';
-    },
-    fromDB: (s) => s || 'Hali yo‘lda'
+    toDB: (s) => toDBOrderStatus(s),
+    fromDB: (s) => fromDBOrderStatus(s)
   },
   rental: {
     toDB: (s) => {
@@ -104,36 +144,109 @@ export const StatusMappers = {
 // ═══════════════════════════════════════════════════════════════════
 
 // 1. PRODUCTS
-function toDBProduct(p, storeId) {
+const CORE_PRODUCT_KEYS = new Set([
+  'id', 'storeId', 'store_id', 'name', 'category', 'unit', 'stock', 'price',
+  'costPrice', 'cost_price', 'minStock', 'min_stock', 'status', 'emoji',
+  'storeType', 'store_type', 'imageUrl', 'image_url', 'barcode', 'sku',
+  'metadata', 'createdAt', 'created_at', 'updatedAt', 'updated_at'
+]);
+
+function extractProductMetadata(p) {
+  const base = (p?.metadata && typeof p.metadata === 'object' && !Array.isArray(p.metadata))
+    ? { ...p.metadata }
+    : {};
+  if (!p || typeof p !== 'object') return base;
+  for (const [key, val] of Object.entries(p)) {
+    if (CORE_PRODUCT_KEYS.has(key)) continue;
+    if (key === 'discountPercent' && (!Number.isFinite(Number(val)) || Number(val) <= 0)) {
+      delete base[key];
+      continue;
+    }
+    if (val === undefined || val === null || val === '') {
+      delete base[key];
+      continue;
+    }
+    if (typeof val === 'function') continue;
+    base[key] = val;
+  }
+  return base;
+}
+
+export function toDBProduct(p, storeId) {
+  const stockNum = Number(p.stock) || 0;
+  const priceNum = Math.max(0, Number(p.price) || 0);
+  const costNum = p.costPrice !== undefined && p.costPrice !== null ? Math.max(0, Number(p.costPrice) || 0) : 0;
+  const meta = extractProductMetadata(p);
+  if (meta.lowStockThreshold !== undefined && Number.isFinite(Number(meta.lowStockThreshold))) {
+    meta.lowStockThreshold = Math.max(0, Number(meta.lowStockThreshold));
+  }
+  if (meta.sufficientStockThreshold !== undefined && Number.isFinite(Number(meta.sufficientStockThreshold))) {
+    meta.sufficientStockThreshold = Math.max(0, Number(meta.sufficientStockThreshold));
+  }
+  const effectiveMinStock = meta.lowStockThreshold !== undefined
+    ? meta.lowStockThreshold
+    : (p.minStock !== undefined && p.minStock !== null ? Math.max(0, Number(p.minStock) || 0) : 5);
+  const computedStatus = p.status || resolveProductStatus({ ...p, ...meta, stock: stockNum }, p.storeType || p.store_type || null);
   return {
     store_id: storeId,
     id: p.id,
-    name: p.name || '',
+    name: String(p.name || '').trim() || 'Mahsulot',
     category: p.category || 'Umumiy',
     unit: p.unit || 'dona',
-    stock: Number(p.stock) || 0,
-    price: Number(p.price) || 0,
-    cost_price: p.costPrice !== undefined && p.costPrice !== null ? Number(p.costPrice) : 0,
-    status: p.status || (Number(p.stock) > 10 ? 'Yetarli' : Number(p.stock) > 0 ? 'Kam' : 'Tugagan'),
+    stock: stockNum,
+    price: priceNum,
+    cost_price: costNum,
+    min_stock: effectiveMinStock,
+    status: computedStatus,
     emoji: p.emoji || '📦',
+    image_url: p.imageUrl || p.image || null,
+    barcode: p.barcode || null,
+    sku: p.sku || null,
+    metadata: meta,
     store_type: p.storeType || null,
-    updated_at: new Date().toISOString()
+    updated_at: p.updatedAt || new Date().toISOString()
   };
 }
 
-function fromDBProduct(row) {
+export function fromDBProduct(row) {
+  const meta = (row.metadata && typeof row.metadata === 'object' && !Array.isArray(row.metadata))
+    ? { ...row.metadata }
+    : {};
+  if (meta.lowStockThreshold !== undefined && Number.isFinite(Number(meta.lowStockThreshold))) {
+    meta.lowStockThreshold = Math.max(0, Number(meta.lowStockThreshold));
+  } else {
+    delete meta.lowStockThreshold;
+  }
+  if (meta.sufficientStockThreshold !== undefined && Number.isFinite(Number(meta.sufficientStockThreshold))) {
+    meta.sufficientStockThreshold = Math.max(0, Number(meta.sufficientStockThreshold));
+  } else {
+    delete meta.sufficientStockThreshold;
+  }
+  const stockNum = Number(row.stock) || 0;
+  const unitVal = row.unit || 'dona';
+  const storeTypeVal = row.store_type || null;
+  const resolvedStatus = resolveProductStatus(
+    { ...meta, stock: stockNum, unit: unitVal, storeType: storeTypeVal },
+    storeTypeVal
+  );
   return {
+    ...meta,
     id: row.id,
     storeId: row.store_id,
     name: row.name,
     category: row.category || 'Umumiy',
-    unit: row.unit || 'dona',
-    stock: Number(row.stock) || 0,
+    unit: unitVal,
+    stock: stockNum,
     price: Number(row.price) || 0,
     costPrice: row.cost_price !== null && row.cost_price !== undefined ? Number(row.cost_price) : undefined,
-    status: row.status || (Number(row.stock) > 10 ? 'Yetarli' : Number(row.stock) > 0 ? 'Kam' : 'Tugagan'),
+    ...(row.min_stock !== null && row.min_stock !== undefined ? { minStock: Number(row.min_stock) } : {}),
+    status: resolvedStatus,
     emoji: row.emoji || '📦',
-    storeType: row.store_type || null,
+    ...(row.image_url ? { imageUrl: row.image_url } : {}),
+    ...(row.barcode ? { barcode: row.barcode } : {}),
+    ...(row.sku ? { sku: row.sku } : {}),
+    storeType: storeTypeVal,
+    discountPercent: normalizeDiscountPercent(meta.discountPercent),
     updatedAt: row.updated_at
   };
 }
@@ -141,44 +254,109 @@ function fromDBProduct(row) {
 // 2. SALES
 const SALE_ITEMS_ENVELOPE_PREFIX = '__SAVATCHI_SALE_V1__:';
 
-export function encodeSaleNoteWithItems(plainNote, items) {
-  if (!Array.isArray(items) || items.length === 0) {
+export function encodeSaleNoteWithItems(plainNote, items, extraMeta = null) {
+  const hasItems = Array.isArray(items) && items.length > 0;
+  const cleanMeta = extraMeta && typeof extraMeta === 'object'
+    ? Object.fromEntries(Object.entries(extraMeta).filter(([, v]) => v !== undefined && v !== null && v !== false && v !== ''))
+    : null;
+  const hasMeta = cleanMeta && Object.keys(cleanMeta).length > 0;
+
+  if (!hasItems && !hasMeta) {
     return plainNote || null;
   }
-  const compactItems = items.map(it => ({
-    slotNumber: it.slotNumber || undefined,
-    productId: it.productId || null,
-    productName: it.productName || it.product || '',
-    emoji: it.emoji || '📦',
-    unit: it.unit || 'dona',
-    qty: Number(it.qty) || 1,
-    price: Number(it.price) || 0,
-    total: Number(it.total) || 0,
-    costPrice: it.costPrice !== undefined && it.costPrice !== null ? Number(it.costPrice) : null,
-    costStatus: it.costStatus || 'unknown'
-  }));
-  return SALE_ITEMS_ENVELOPE_PREFIX + JSON.stringify({
-    n: plainNote || null,
-    items: compactItems
-  });
+
+  const envelope = {
+    n: plainNote || null
+  };
+  if (hasItems) {
+    envelope.items = items.map(it => ({
+      slotNumber: it.slotNumber || undefined,
+      productId: it.productId || null,
+      productName: it.productName || it.product || '',
+      emoji: it.emoji || '📦',
+      unit: it.unit || 'dona',
+      qty: Number(it.qty) || 1,
+      ...(it.isWeighted ? {
+        isWeighted: true,
+        weightGrams: Number(it.weightGrams) || Math.round((Number(it.qty) || 0) * 1000),
+        pricePerKg: it.isBonus ? 0 : (Number(it.pricePerKg) || 0)
+      } : {}),
+      price: it.isBonus ? 0 : (Number(it.price) || 0),
+      total: it.isBonus ? 0 : (Number(it.total) || 0),
+      ...(!it.isBonus && Number(it.discountPercent) > 0 ? {
+        originalPrice: Number(it.originalPrice ?? it.price) || 0,
+        discountPercent: normalizeDiscountPercent(it.discountPercent),
+        discountAmount: Number(it.discountAmount) || 0,
+        discountedPrice: Number(it.discountedPrice ?? it.price) || 0
+      } : {}),
+      costPrice: it.isBonus ? 0 : (it.costPrice !== undefined && it.costPrice !== null ? Number(it.costPrice) : null),
+      costStatus: it.isBonus ? 'not_applicable' : (it.costStatus || 'unknown'),
+      ...(it.isBonus ? {
+        isBonus: true,
+        promoId: it.promoId || null,
+        promoType: it.promoType || '',
+        promoLabel: it.promoLabel || '',
+        ...(Array.isArray(it.sourceSlotNumbers) ? { sourceSlotNumbers: it.sourceSlotNumbers } : {}),
+        ...(it.isOverflow ? { isOverflow: true } : {})
+      } : {}),
+      ...(it.isPromoMain ? { isPromoMain: true, promoTypes: it.promoTypes || [] } : {})
+    }));
+  }
+  if (hasMeta) {
+    envelope.meta = cleanMeta;
+  }
+  return SALE_ITEMS_ENVELOPE_PREFIX + JSON.stringify(envelope);
 }
 
 export function decodeSaleNoteAndItems(rawNote) {
   if (typeof rawNote !== 'string' || !rawNote.startsWith(SALE_ITEMS_ENVELOPE_PREFIX)) {
-    return { note: rawNote || null, items: undefined };
+    return { note: rawNote || null, items: undefined, meta: null };
   }
   try {
     const parsed = JSON.parse(rawNote.slice(SALE_ITEMS_ENVELOPE_PREFIX.length));
     return {
       note: parsed && parsed.n !== undefined ? parsed.n : null,
-      items: Array.isArray(parsed?.items) ? parsed.items : undefined
+      items: Array.isArray(parsed?.items) ? parsed.items : undefined,
+      meta: parsed?.meta && typeof parsed.meta === 'object' ? parsed.meta : null
     };
   } catch (e) {
-    return { note: rawNote, items: undefined };
+    return { note: rawNote, items: undefined, meta: null };
   }
 }
 
 export function toDBSale(s, storeId) {
+  const hasAgreedTotal = s.agreedTotal !== undefined && s.agreedTotal !== null;
+  const hasDiscountMeta = normalizeDiscountPercent(s.discountPercent) > 0;
+  const paidOnlyItems = Array.isArray(s.items) ? s.items.filter(it => !it?.isBonus) : [];
+  const singleWeightedItem = paidOnlyItems.length === 1 && paidOnlyItems[0]?.isWeighted === true ? paidOnlyItems[0] : null;
+  const resolvedIsWeighted = s.isWeighted === true || Boolean(singleWeightedItem);
+  const needsExactQty = resolvedIsWeighted || (Number(s.qty) > 0 && Number(s.qty) % 1 !== 0);
+  const extraMeta = {
+    agreedTotal: hasAgreedTotal ? Number(s.agreedTotal) : undefined,
+    autoTotal: hasAgreedTotal && s.autoTotal !== undefined ? Number(s.autoTotal) : undefined,
+    ...(needsExactQty ? {
+      exactQty: Number(s.qty) || 0,
+      ...(resolvedIsWeighted ? {
+        isWeighted: true,
+        weightGrams: Number(s.weightGrams ?? singleWeightedItem?.weightGrams) || Math.round((Number(s.qty) || 0) * 1000),
+        pricePerKg: Number(s.pricePerKg ?? singleWeightedItem?.pricePerKg ?? s.price) || 0
+      } : {})
+    } : {}),
+    ...(hasDiscountMeta ? {
+      originalPrice: Number(s.originalPrice) || 0,
+      discountPercent: normalizeDiscountPercent(s.discountPercent),
+      discountAmount: Number(s.discountAmount) || 0,
+      discountedPrice: Number(s.discountedPrice ?? s.price) || 0
+    } : {}),
+    isReturned: s.isReturned === true ? true : undefined,
+    status: s.status || undefined,
+    cancelledAt: s.cancelledAt || undefined,
+    cancelledByName: s.cancelledByName || undefined,
+    cancelledById: s.cancelledById || undefined,
+    returnReason: s.returnReason || undefined,
+    restoredAt: s.restoredAt || undefined,
+    returnedToStock: s.returnedToStock === true ? true : undefined
+  };
   return {
     store_id: storeId,
     id: s.id,
@@ -187,7 +365,7 @@ export function toDBSale(s, storeId) {
     product_id: s.productId || null,
     product_name: s.product || s.productName || '',
     emoji: s.emoji || '📦',
-    quantity: s.qty !== undefined && s.qty !== null ? Math.round(Number(s.qty)) : 1,
+    quantity: s.qty !== undefined && s.qty !== null ? Math.max(1, Math.round(Number(s.qty))) : 1,
     unit: s.unit || 'dona',
     unit_price: Number(s.price) || 0,
     total: Number(s.total) || 0,
@@ -200,13 +378,15 @@ export function toDBSale(s, storeId) {
     contract_id: s.contractId || null,
     date: s.date || new Date().toISOString().split('T')[0],
     time: s.time || new Date().toLocaleTimeString('uz-UZ', { hour: '2-digit', minute: '2-digit' }),
-    note: encodeSaleNoteWithItems(s.note, s.items),
-    updated_at: new Date().toISOString()
+    note: encodeSaleNoteWithItems(s.note, s.items, extraMeta),
+    updated_at: s.updatedAt || new Date().toISOString()
   };
 }
 
 export function fromDBSale(row) {
-  const { note, items } = decodeSaleNoteAndItems(row.note);
+  const { note, items, meta } = decodeSaleNoteAndItems(row.note);
+  const resolvedIsReturned = row.is_returned === true || meta?.isReturned === true;
+  const resolvedStatus = row.status || meta?.status || (resolvedIsReturned ? 'Qaytarilgan' : undefined);
   return {
     id: row.id,
     storeId: row.store_id,
@@ -215,7 +395,14 @@ export function fromDBSale(row) {
     productId: row.product_id,
     product: row.product_name,
     emoji: row.emoji || '📦',
-    qty: row.quantity !== undefined && row.quantity !== null ? Number(row.quantity) : 1,
+    qty: meta?.exactQty !== undefined
+      ? Number(meta.exactQty)
+      : (row.quantity !== undefined && row.quantity !== null ? Number(row.quantity) : 1),
+    ...(meta?.isWeighted ? {
+      isWeighted: true,
+      weightGrams: Number(meta.weightGrams) || 0,
+      pricePerKg: Number(meta.pricePerKg) || 0
+    } : {}),
     unit: row.unit || 'dona',
     price: Number(row.unit_price) || 0,
     total: Number(row.total) || 0,
@@ -230,6 +417,22 @@ export function fromDBSale(row) {
     time: row.time,
     note,
     ...(items ? { items } : {}),
+    ...(meta?.agreedTotal !== undefined ? { agreedTotal: Number(meta.agreedTotal) } : {}),
+    ...(meta?.autoTotal !== undefined ? { autoTotal: Number(meta.autoTotal) } : {}),
+    ...(meta?.discountPercent !== undefined ? {
+      originalPrice: Number(meta.originalPrice) || 0,
+      discountPercent: normalizeDiscountPercent(meta.discountPercent),
+      discountAmount: Number(meta.discountAmount) || 0,
+      discountedPrice: Number(meta.discountedPrice ?? row.unit_price) || 0
+    } : {}),
+    ...(resolvedIsReturned ? { isReturned: true } : {}),
+    ...(resolvedStatus ? { status: resolvedStatus } : {}),
+    ...(meta?.cancelledAt ? { cancelledAt: meta.cancelledAt } : {}),
+    ...(meta?.cancelledByName ? { cancelledByName: meta.cancelledByName } : {}),
+    ...(meta?.cancelledById ? { cancelledById: meta.cancelledById } : {}),
+    ...(meta?.returnReason ? { returnReason: meta.returnReason } : {}),
+    ...(meta?.restoredAt ? { restoredAt: meta.restoredAt } : {}),
+    ...(meta?.returnedToStock ? { returnedToStock: true } : {}),
     updatedAt: row.updated_at
   };
 }
@@ -276,6 +479,14 @@ function fromDBDebt(row) {
 
 // 4. ORDERS
 function toDBOrder(o, storeId) {
+  const normalizedItems = Array.isArray(o.items)
+    ? o.items.map((it) => ({
+        id: it.productId || it.id || null,
+        product_id: it.productId || it.id || null,
+        name: it.name || it.productName || '',
+        quantity: Number(it.quantity ?? it.qty ?? 0)
+      }))
+    : [];
   return {
     store_id: storeId,
     id: o.id,
@@ -288,6 +499,7 @@ function toDBOrder(o, storeId) {
     total: Number(o.total) || 0,
     paid_amount: Number(o.paidAmount) || 0,
     status: StatusMappers.order.toDB(o.status),
+    items: normalizedItems,
     note: o.note || null,
     expected_arrival_date: o.expectedArrivalDate || null,
     updated_at: new Date().toISOString()
@@ -295,6 +507,10 @@ function toDBOrder(o, storeId) {
 }
 
 function fromDBOrder(row) {
+  let parsedItems = [];
+  try {
+    parsedItems = typeof row.items === 'string' ? JSON.parse(row.items) : (Array.isArray(row.items) ? row.items : []);
+  } catch (e) { parsedItems = []; }
   return {
     id: row.id,
     storeId: row.store_id,
@@ -307,6 +523,7 @@ function fromDBOrder(row) {
     total: Number(row.total) || 0,
     paidAmount: Number(row.paid_amount) || 0,
     status: StatusMappers.order.fromDB(row.status),
+    ...(parsedItems.length > 0 ? { items: parsedItems } : {}),
     note: row.note,
     expectedArrivalDate: row.expected_arrival_date || null,
     updatedAt: row.updated_at
@@ -385,7 +602,7 @@ function toDBExpense(e, storeId) {
     store_id: storeId,
     id: e.id,
     name: e.name || '',
-    amount: Number(e.amount) || 0,
+    amount: Math.round(Number(e.amount) || 0),
     date: e.date || new Date().toISOString().split('T')[0],
     payment_type: e.paymentType || 'Naqd',
     note: e.note || null,
@@ -411,7 +628,48 @@ function fromDBExpense(row) {
 }
 
 // 7. INSTALLMENTS
-function toDBInstallment(c, storeId) {
+const INST_NOTES_ENVELOPE_PREFIX = '__SAVATCHI_INST_V1__:';
+
+function encodeInstallmentNotes(plainNote, extraMeta) {
+  const cleanMeta = extraMeta && typeof extraMeta === 'object'
+    ? Object.fromEntries(Object.entries(extraMeta).filter(([, v]) => v !== undefined && v !== null && v !== ''))
+    : null;
+  if (!cleanMeta || Object.keys(cleanMeta).length === 0) {
+    return plainNote || null;
+  }
+  return INST_NOTES_ENVELOPE_PREFIX + JSON.stringify({
+    n: plainNote || null,
+    meta: cleanMeta
+  });
+}
+
+function decodeInstallmentNotes(rawNotes, rawPlainNote = null) {
+  if (typeof rawNotes !== 'string' || !rawNotes.startsWith(INST_NOTES_ENVELOPE_PREFIX)) {
+    return { note: rawNotes || rawPlainNote || '', meta: null };
+  }
+  try {
+    const parsed = JSON.parse(rawNotes.slice(INST_NOTES_ENVELOPE_PREFIX.length));
+    return {
+      note: (parsed && parsed.n !== undefined && parsed.n !== null) ? parsed.n : (rawPlainNote || ''),
+      meta: parsed?.meta && typeof parsed.meta === 'object' ? parsed.meta : null
+    };
+  } catch (e) {
+    return { note: rawPlainNote || rawNotes, meta: null };
+  }
+}
+
+export function toDBInstallment(c, storeId) {
+  const plainNote = c.notes || c.note || null;
+  const extraMeta = {
+    cancelReason: c.cancelReason || undefined,
+    returnedToStock: c.returnedToStock !== undefined ? Boolean(c.returnedToStock) : undefined,
+    cancelledAt: c.cancelledAt || undefined,
+    cancelledByName: c.cancelledByName || undefined,
+    cancelledById: c.cancelledById || undefined,
+    restoredAt: c.restoredAt || undefined,
+    restoredByName: c.restoredByName || undefined,
+    restoredById: c.restoredById || undefined
+  };
   return {
     store_id: storeId,
     id: c.id,
@@ -434,21 +692,24 @@ function toDBInstallment(c, storeId) {
     start_date: c.firstPaymentDate || new Date().toISOString().split('T')[0],
     schedule: JSON.stringify(c.schedule || []),
     payments: JSON.stringify(c.payments || []),
-    notes: c.notes || c.note || null,
-    note: c.notes || c.note || null,
+    notes: encodeInstallmentNotes(plainNote, extraMeta),
+    note: plainNote,
     status: StatusMappers.installment.toDB(c.status),
     created_by_name: c.createdByName || null,
     created_by_id: safeUUID(c.createdById),
     created_at: c.createdAt || new Date().toISOString(),
-    updated_at: new Date().toISOString()
+    updated_at: c.updatedAt || new Date().toISOString()
   };
 }
 
-function fromDBInstallment(row) {
+export function fromDBInstallment(row) {
   let items = [], schedule = [], payments = [];
   try { items = typeof row.items === 'string' ? JSON.parse(row.items) : (row.items || []); } catch (e) { items = []; }
   try { schedule = typeof row.schedule === 'string' ? JSON.parse(row.schedule) : (row.schedule || []); } catch (e) { schedule = []; }
   try { payments = typeof row.payments === 'string' ? JSON.parse(row.payments) : (row.payments || []); } catch (e) { payments = []; }
+  const { note: decodedNotes, meta } = decodeInstallmentNotes(row.notes, row.note);
+  const cancelReason = row.cancel_reason || meta?.cancelReason || undefined;
+  const returnedToStock = row.returned_to_stock !== undefined ? Boolean(row.returned_to_stock) : (meta?.returnedToStock !== undefined ? Boolean(meta.returnedToStock) : undefined);
   return {
     id: row.id,
     contractNumber: row.contract_number,
@@ -470,7 +731,16 @@ function fromDBInstallment(row) {
     firstPaymentDate: row.first_payment_date,
     schedule,
     payments,
-    notes: row.notes || row.note || '',
+    notes: decodedNotes,
+    note: decodedNotes,
+    ...(cancelReason !== undefined ? { cancelReason } : {}),
+    ...(returnedToStock !== undefined ? { returnedToStock } : {}),
+    ...(row.cancelled_at || meta?.cancelledAt ? { cancelledAt: row.cancelled_at || meta?.cancelledAt } : {}),
+    ...(meta?.cancelledByName ? { cancelledByName: meta.cancelledByName } : {}),
+    ...(meta?.cancelledById ? { cancelledById: meta.cancelledById } : {}),
+    ...(row.restored_at || meta?.restoredAt ? { restoredAt: row.restored_at || meta?.restoredAt } : {}),
+    ...(meta?.restoredByName ? { restoredByName: meta.restoredByName } : {}),
+    ...(meta?.restoredById ? { restoredById: meta.restoredById } : {}),
     status: StatusMappers.installment.fromDB(row.status),
     createdByName: row.created_by_name,
     createdById: row.created_by_id,
@@ -528,7 +798,7 @@ async function readRows(table, storeId) {
 // ═══════════════════════════════════════════════════════════════════
 
 function subscribeToTable(table, storeId, callback) {
-  if (!isSupabaseConfigured || !supabase || !storeId) return () => {};
+  if (!isSupabaseConfigured || !supabase || !storeId) return () => { };
 
   const channelName = `${table}_${storeId}_${Date.now()}_${Math.random().toString(36).substring(7)}`;
   const channel = supabase
@@ -552,7 +822,7 @@ function subscribeToTable(table, storeId, callback) {
     .subscribe();
 
   return () => {
-    try { supabase.removeChannel(channel); } catch (e) {}
+    try { supabase.removeChannel(channel); } catch (e) { }
   };
 }
 
@@ -623,18 +893,21 @@ export const stores = {
     const { data, error } = await supabase
       .from('stores')
       .select('*')
-      .eq('owner_id', ownerAuthId);
+      .eq('owner_id', ownerAuthId)
+      .order('created_at', { ascending: true });
     if (error) throw error;
     return (data || []).map(row => ({
       id: row.id,
       name: row.name,
       type: row.type,
+      emoji: row.emoji || undefined,
       ownerId: row.owner_id,
       ownerEmail: row.owner_email,
       ownerName: row.owner_name,
       location: row.location,
       phone: row.phone,
-      description: row.description
+      description: row.description,
+      createdAt: row.created_at || undefined
     }));
   },
 
@@ -658,18 +931,63 @@ export const stores = {
 };
 
 export const products = {
-  async upsert(storeId, product) {
-    await upsertRow('products', toDBProduct(product, storeId));
+  async upsert(storeId, product, options = null) {
+    const dbRow = toDBProduct(product, storeId);
+    if (options?.preserveServerStock === true) {
+      checkReady();
+      const { stock: _omitStock, status: _omitStatus, store_id: _omitStore, id: _omitId, ...metadataPatch } = dbRow;
+      if (product?.status === 'Nofaol') {
+        metadataPatch.status = 'Nofaol';
+      }
+      const { data: updatedRows, error: updErr } = await supabase
+        .from('products')
+        .update(metadataPatch)
+        .eq('store_id', storeId)
+        .eq('id', dbRow.id)
+        .select('id');
+      if (updErr) {
+        notifySyncEvent('error', { table: 'products', action: 'update', id: dbRow.id, message: updErr.message });
+        throw updErr;
+      }
+      if (Array.isArray(updatedRows) && updatedRows.length > 0) {
+        return updatedRows;
+      }
+    }
+    await upsertRow('products', dbRow);
   },
-  async updateStock(storeId, id, newStock) {
+  async updateStock(storeId, id, newStock, statusOverride = null, options = null) {
     checkReady();
-    const status = Number(newStock) > 10 ? 'Yetarli' : Number(newStock) > 0 ? 'Kam' : 'Tugagan';
+    const numericStock = Math.max(0, Number(newStock) || 0);
+    const status = statusOverride || resolveProductStatus(
+      { ...(options?.product || {}), stock: numericStock },
+      options?.storeType || options?.product?.storeType || null
+    );
     const { error } = await supabase
       .from('products')
-      .update({ stock: Number(newStock), status, updated_at: new Date().toISOString() })
+      .update({ stock: numericStock, status, updated_at: new Date().toISOString() })
       .eq('store_id', storeId)
       .eq('id', id);
     if (error) throw error;
+  },
+  async adjustStockAtomic(storeId, id, { delta = undefined, newStock = 0, status = null, storeType = null, product = null, opId = null } = {}) {
+    const hasFiniteDelta = delta !== undefined && delta !== null && Number.isFinite(Number(delta));
+    if (hasFiniteDelta) {
+      return callRpcWithFallback(
+        'pos_adjust_product_stock_rpc',
+        {
+          p_store_id: storeId,
+          p_product_id: id,
+          p_delta: Number(delta),
+          p_op_id: opId || null
+        },
+        async () => {
+          await products.updateStock(storeId, id, newStock, status, { storeType, product });
+          return { ok: true, id };
+        }
+      );
+    }
+    await products.updateStock(storeId, id, newStock, status, { storeType, product });
+    return { mode: 'direct', data: { ok: true, id } };
   },
   async delete(storeId, id) {
     await deleteRow('products', storeId, id);
@@ -712,8 +1030,15 @@ export const debts = {
   },
   async addPayment(storeId, debtId, paymentData) {
     checkReady();
-    // 1. debt_payments jadvaliga kiritish
+    // 1. FK (store_id, debt_id) -> debt_payments dan oldin asosiy qarz qatorini kafolatlash
+    if (paymentData.updatedDebt) {
+      await debts.upsert(storeId, paymentData.updatedDebt);
+    }
+
+    // 2. debt_payments jadvaliga idempotent UUID bilan kiritish (retry da takrorlanmasligi uchun)
+    const paymentUuid = isUUID(paymentData.paymentUuid) ? paymentData.paymentUuid : generateUUIDv4();
     const paymentRow = {
+      id: paymentUuid,
       store_id: storeId,
       debt_id: debtId,
       amount: Number(paymentData.amount) || 0,
@@ -723,12 +1048,11 @@ export const debts = {
       collector_id: safeUUID(paymentData.collectorId),
       collector_name: paymentData.collectorName || null
     };
-    const { error: payErr } = await supabase.from('debt_payments').insert(paymentRow);
-    if (payErr) console.warn('[debts.addPayment] debt_payments xatosi:', payErr.message);
-
-    // 2. debts jadvalidagi qoldiqni yangilash
-    if (paymentData.updatedDebt) {
-      await debts.upsert(storeId, paymentData.updatedDebt);
+    const { error: payErr } = await supabase
+      .from('debt_payments')
+      .upsert(paymentRow, { onConflict: 'id', ignoreDuplicates: true });
+    if (payErr && String(payErr.code || '') !== '23505') {
+      throw payErr;
     }
   },
   async read(storeId) {
@@ -807,8 +1131,15 @@ export const installmentContracts = {
   },
   async addPayment(storeId, contractId, paymentData) {
     checkReady();
-    // 1. installment_payments jadvaliga yozish
+    // 1. FK (store_id, contract_id) -> asosiy shartnomani birinchi yangilash/kafolatlash
+    if (paymentData.updatedContract) {
+      await installmentContracts.upsert(storeId, paymentData.updatedContract);
+    }
+
+    // 2. installment_payments jadvaliga idempotent UUID bilan yozish
+    const paymentUuid = isUUID(paymentData.paymentUuid) ? paymentData.paymentUuid : generateUUIDv4();
     const payRow = {
+      id: paymentUuid,
       store_id: storeId,
       contract_id: contractId,
       amount: Number(paymentData.amount) || 0,
@@ -818,12 +1149,11 @@ export const installmentContracts = {
       collector_id: safeUUID(paymentData.collectedById),
       collector_name: paymentData.collectedBy || null
     };
-    const { error: payErr } = await supabase.from('installment_payments').insert(payRow);
-    if (payErr) console.warn('[installmentContracts.addPayment] error:', payErr.message);
-
-    // 2. Shartnomani yangilash
-    if (paymentData.updatedContract) {
-      await installmentContracts.upsert(storeId, paymentData.updatedContract);
+    const { error: payErr } = await supabase
+      .from('installment_payments')
+      .upsert(payRow, { onConflict: 'id', ignoreDuplicates: true });
+    if (payErr && String(payErr.code || '') !== '23505') {
+      throw payErr;
     }
   },
   async updateStatus(storeId, id, status) {
@@ -849,9 +1179,81 @@ export const installmentContracts = {
   }
 };
 
+function mapCategoryToActivityType(category) {
+  switch (category) {
+    case 'Savdo': return 'sale';
+    case 'Qarz': return 'debt';
+    case 'Buyurtma': return 'order';
+    case 'Ijara': return 'rental';
+    case 'Muddatli to‘lov':
+    case "Muddatli to'lov": return 'installment';
+    case 'Ombor':
+    case 'Chegirma':
+    case 'Aksiya': return 'product';
+    case 'Xodimlar': return 'employee';
+    case 'Xarajat':
+    case 'Sinxron':
+    default: return 'general';
+  }
+}
+
+export function fromDBActivity(row) {
+  const rawMeta = (row.meta && typeof row.meta === 'object' && !Array.isArray(row.meta)) ? row.meta : {};
+  const fallbackTs = Number(row.timestamp_ms) || (row.created_at ? new Date(row.created_at).getTime() : Date.now());
+  return {
+    id: row.id,
+    storeId: row.store_id,
+    storeName: rawMeta.storeName || '',
+    userId: row.user_id || null,
+    user: row.user_name || 'Foydalanuvchi',
+    actorRole: rawMeta.actorRole || null,
+    actorRoleType: rawMeta.actorRoleType || null,
+    actionType: rawMeta.actionType || null,
+    action: row.action || row.title || '',
+    detail: row.detail || row.description || '',
+    category: row.category || 'Umumiy',
+    entityType: row.entity_type || null,
+    entityId: row.entity_id || null,
+    entityName: rawMeta.entityName || '',
+    status: rawMeta.status || null,
+    bg: row.bg || 'bg-blue-500',
+    time: row.time,
+    exactTime: rawMeta.exactTime || row.time || '',
+    date: row.date,
+    isoDate: rawMeta.isoDate || '',
+    timestamp: fallbackTs,
+    ...(rawMeta.paymentType ? { paymentType: rawMeta.paymentType } : {}),
+    ...(rawMeta.reason ? { reason: rawMeta.reason } : {}),
+    ...(rawMeta.before ? { before: rawMeta.before } : {}),
+    ...(rawMeta.after ? { after: rawMeta.after } : {}),
+    ...(Array.isArray(rawMeta.changes) ? { changes: rawMeta.changes } : {}),
+    ...(Array.isArray(rawMeta.items) ? { items: rawMeta.items } : {}),
+    ...(rawMeta.totals ? { totals: rawMeta.totals } : {}),
+    meta: rawMeta
+  };
+}
+
 export const activities = {
   async insert(storeId, activity) {
     checkReady();
+    const metaPayload = {
+      ...((activity.meta && typeof activity.meta === 'object') ? activity.meta : {}),
+      ...(activity.storeName ? { storeName: activity.storeName } : {}),
+      ...(activity.actorRole ? { actorRole: activity.actorRole } : {}),
+      ...(activity.actorRoleType ? { actorRoleType: activity.actorRoleType } : {}),
+      ...(activity.actionType ? { actionType: activity.actionType } : {}),
+      ...(activity.entityName ? { entityName: activity.entityName } : {}),
+      ...(activity.status ? { status: activity.status } : {}),
+      ...(activity.isoDate ? { isoDate: activity.isoDate } : {}),
+      ...(activity.exactTime ? { exactTime: activity.exactTime } : {}),
+      ...(activity.paymentType ? { paymentType: activity.paymentType } : {}),
+      ...(activity.reason ? { reason: activity.reason } : {}),
+      ...(activity.before ? { before: activity.before } : {}),
+      ...(activity.after ? { after: activity.after } : {}),
+      ...(Array.isArray(activity.changes) && activity.changes.length > 0 ? { changes: activity.changes } : {}),
+      ...(Array.isArray(activity.items) && activity.items.length > 0 ? { items: activity.items } : {}),
+      ...(activity.totals ? { totals: activity.totals } : {})
+    };
     const row = {
       store_id: storeId,
       id: activity.id || ('act-' + Date.now()),
@@ -862,17 +1264,21 @@ export const activities = {
       action: activity.action || '',
       detail: activity.detail || null,
       category: activity.category || null,
-      type: 'general',
+      type: mapCategoryToActivityType(activity.category),
+      entity_id: activity.entityId ? String(activity.entityId) : null,
+      entity_type: activity.entityType || null,
+      meta: metaPayload,
       bg: activity.bg || null,
       time: activity.time || null,
       date: activity.date || null,
       timestamp_ms: Number(activity.timestamp) || Date.now(),
       created_at: new Date().toISOString()
     };
+    // ignoreDuplicates: true -> retries DO NOT trigger ON CONFLICT DO UPDATE (activities has no UPDATE RLS policy)
     const { error } = await supabase
       .from('activities')
-      .upsert(row, { onConflict: 'store_id,id' });
-    if (error) throw error;
+      .upsert(row, { onConflict: 'store_id,id', ignoreDuplicates: true });
+    if (error && String(error.code || '') !== '23505') throw error;
   },
   async read(storeId) {
     checkReady();
@@ -883,20 +1289,194 @@ export const activities = {
       .order('timestamp_ms', { ascending: false })
       .limit(200);
     if (error) throw error;
-    return (data || []).map(row => ({
-      id: row.id,
-      storeId: row.store_id,
-      user: row.user_name,
-      action: row.action || row.title,
-      detail: row.detail || row.description,
-      category: row.category,
-      bg: row.bg || 'bg-blue-500',
-      time: row.time,
-      date: row.date,
-      timestamp: Number(row.timestamp_ms) || Date.now()
-    }));
+    return (data || []).map(fromDBActivity);
+  },
+  subscribe(storeId, callback) {
+    return subscribeToTable('activities', storeId, (event, row) => {
+      callback(event, row ? fromDBActivity(row) : null);
+    });
   }
 };
+
+export const storeEmployees = {
+  async read(storeId) {
+    checkReady();
+    const { data, error } = await supabase
+      .from('store_employees')
+      .select('*')
+      .eq('store_id', storeId)
+      .order('joined_at', { ascending: true });
+    if (error) throw error;
+    return data || [];
+  },
+  async updateRole(storeId, emp, newRole) {
+    checkReady();
+    let query = supabase
+      .from('store_employees')
+      .update({ role: newRole })
+      .eq('store_id', storeId);
+    const empUserUuid = safeUUID(emp?.userId || emp?.accountId || emp?.id);
+    if (empUserUuid) {
+      query = query.eq('user_id', empUserUuid);
+    } else if (emp?.email) {
+      query = query.ilike('email', String(emp.email).trim().toLowerCase());
+    } else if (isUUID(emp?.id)) {
+      query = query.eq('id', emp.id);
+    } else {
+      return { updated: 0 };
+    }
+    const { data, error } = await query.select();
+    if (error) throw error;
+    return { updated: (data || []).length };
+  }
+};
+
+// ═══════════════════════════════════════════════════════════════════
+// KO'P JADVALLI ATOMIK OPERATSIYALAR (RPC + FALLBACK)
+// ═══════════════════════════════════════════════════════════════════
+
+function formatRpcStockUpdates(stockUpdates = []) {
+  return (stockUpdates || []).map((u) => {
+    const numStock = Math.max(0, Number(u.newStock) || 0);
+    const hasFiniteDelta = u.delta !== undefined && u.delta !== null && Number.isFinite(Number(u.delta));
+    return {
+      id: u.id,
+      ...(hasFiniteDelta ? { delta: Number(u.delta) } : {}),
+      ...(u.opId ? { op_id: String(u.opId) } : {}),
+      new_stock: numStock,
+      status: u.status || resolveProductStatus({ ...(u.product || {}), stock: numStock }, u.storeType || u.product?.storeType || null)
+    };
+  });
+}
+
+export async function upsertSaleWithStock(storeId, sale, stockUpdates = []) {
+  return callRpcWithFallback(
+    'pos_upsert_sale_with_stock_rpc',
+    {
+      p_store_id: storeId,
+      p_sale: toDBSale(sale, storeId),
+      p_stock_updates: formatRpcStockUpdates(stockUpdates)
+    },
+    async () => {
+      await sales.upsert(storeId, sale);
+      if (Array.isArray(stockUpdates) && stockUpdates.length > 0) {
+        await Promise.all(
+          stockUpdates.map(u => products.updateStock(storeId, u.id, u.newStock, u.status || null, { storeType: u.storeType, product: u.product }))
+        );
+      }
+      return true;
+    }
+  );
+}
+
+export async function cancelSaleWithStock(storeId, saleId, stockUpdates = [], opId = null, clientOverride = null) {
+  const client = clientOverride || supabase;
+  if (!clientOverride) {
+    checkReady();
+  }
+  const { data, error } = await client.rpc('pos_cancel_sale_with_stock_rpc', {
+    p_store_id: storeId,
+    p_sale_id: saleId,
+    p_stock_updates: formatRpcStockUpdates(stockUpdates),
+    p_op_id: opId || null
+  });
+  if (error) {
+    if (isMissingRpcError(error)) {
+      const migErr = new Error(
+        "Savdoni atomik bekor qilish uchun server migratsiyasi (pos_cancel_sale_with_stock_rpc) o'rnatilmagan. Hech qanday server ma'lumoti o'zgartirilmadi."
+      );
+      migErr.code = 'MIGRATION_REQUIRED';
+      migErr.migrationRequired = true;
+      notifySyncEvent('error', { table: 'sales', action: 'cancel', id: saleId, message: migErr.message });
+      throw migErr;
+    }
+    notifySyncEvent('error', { table: 'sales', action: 'cancel', id: saleId, message: error.message });
+    throw error;
+  }
+  return { mode: 'rpc', data };
+}
+
+export async function upsertRentalWithStock(storeId, rental, stockUpdates = []) {
+  return callRpcWithFallback(
+    'pos_upsert_rental_with_stock_rpc',
+    {
+      p_store_id: storeId,
+      p_rental: toDBRental(rental, storeId),
+      p_stock_updates: formatRpcStockUpdates(stockUpdates)
+    },
+    async () => {
+      await rentals.upsert(storeId, rental);
+      if (Array.isArray(stockUpdates) && stockUpdates.length > 0) {
+        await Promise.all(stockUpdates.map(u => products.updateStock(storeId, u.id, u.newStock, u.status || null, { storeType: u.storeType, product: u.product })));
+      }
+      return true;
+    }
+  );
+}
+
+export async function deleteRentalWithStock(storeId, rentalId, stockUpdates = []) {
+  return callRpcWithFallback(
+    'pos_delete_rental_with_stock_rpc',
+    {
+      p_store_id: storeId,
+      p_rental_id: rentalId,
+      p_stock_updates: formatRpcStockUpdates(stockUpdates)
+    },
+    async () => {
+      await rentals.delete(storeId, rentalId);
+      if (Array.isArray(stockUpdates) && stockUpdates.length > 0) {
+        await Promise.all(stockUpdates.map(u => products.updateStock(storeId, u.id, u.newStock, u.status || null, { storeType: u.storeType, product: u.product })));
+      }
+      return true;
+    }
+  );
+}
+
+export async function upsertInstallmentWithRelated(storeId, contract, { initialSale = null, relatedSales = [], stockUpdates = [] } = {}) {
+  return callRpcWithFallback(
+    'pos_installment_contract_op_rpc',
+    {
+      p_store_id: storeId,
+      p_contract: toDBInstallment(contract, storeId),
+      p_sales: [
+        ...(initialSale ? [toDBSale(initialSale, storeId)] : []),
+        ...(relatedSales || []).map(s => toDBSale(s, storeId))
+      ],
+      p_stock_updates: formatRpcStockUpdates(stockUpdates)
+    },
+    async () => {
+      await installmentContracts.upsert(storeId, contract);
+      if (initialSale) {
+        await sales.upsert(storeId, initialSale);
+      }
+      if (Array.isArray(relatedSales) && relatedSales.length > 0) {
+        await Promise.all(relatedSales.map(s => sales.upsert(storeId, s)));
+      }
+      if (Array.isArray(stockUpdates) && stockUpdates.length > 0) {
+        await Promise.all(stockUpdates.map(u => products.updateStock(storeId, u.id, u.newStock, u.status || null, { storeType: u.storeType, product: u.product })));
+      }
+      return true;
+    }
+  );
+}
+
+export async function createPublicStorefrontOrder(storeId, order) {
+  const res = await callRpcWithFallback(
+    'create_public_storefront_order_rpc',
+    {
+      p_store_id: storeId,
+      p_order: toDBOrder(order, storeId)
+    },
+    async () => {
+      await orders.upsert(storeId, order);
+      return { ok: true, id: order?.id };
+    }
+  );
+  if (res?.mode === 'rpc' && !res?.data?.ok) {
+    throw new Error('Buyurtma serverda tasdiqlanmadi.');
+  }
+  return res;
+}
 
 export const expenses = {
   async upsert(storeId, expense) {
@@ -916,6 +1496,65 @@ export const expenses = {
   }
 };
 
+export function toDBPromotion(p, storeId) {
+  const m = Math.max(1, Math.floor(Number(p.mainQty) || 1));
+  const b = Math.max(1, Math.floor(Number(p.bonusQty) || 1));
+  return {
+    store_id: storeId,
+    id: p.id,
+    main_product_id: p.mainProductId,
+    main_product_name: p.mainProductName || '',
+    bonus_product_id: p.bonusProductId,
+    bonus_product_name: p.bonusProductName || '',
+    main_qty: m,
+    bonus_qty: b,
+    promo_type: p.promoType || `${m}+${b}`,
+    is_active: p.isActive !== false,
+    created_by_id: safeUUID(p.createdById),
+    created_by_name: p.createdByName || null,
+    updated_at: p.updatedAt || new Date().toISOString()
+  };
+}
+
+export function fromDBPromotion(row) {
+  const m = Number(row.main_qty) || 1;
+  const b = Number(row.bonus_qty) || 1;
+  return {
+    id: row.id,
+    storeId: row.store_id,
+    mainProductId: row.main_product_id,
+    mainProductName: row.main_product_name || '',
+    bonusProductId: row.bonus_product_id,
+    bonusProductName: row.bonus_product_name || '',
+    mainQty: m,
+    bonusQty: b,
+    promoType: row.promo_type || `${m}+${b}`,
+    isActive: row.is_active !== false,
+    createdById: row.created_by_id,
+    createdByName: row.created_by_name,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at
+  };
+}
+
+export const productPromotions = {
+  async upsert(storeId, promo) {
+    await upsertRow('product_promotions', toDBPromotion(promo, storeId));
+  },
+  async delete(storeId, id) {
+    await deleteRow('product_promotions', storeId, id);
+  },
+  async read(storeId) {
+    const rows = await readRows('product_promotions', storeId);
+    return rows.map(fromDBPromotion);
+  },
+  subscribe(storeId, callback) {
+    return subscribeToTable('product_promotions', storeId, (event, row) => {
+      callback(event, row ? fromDBPromotion(row) : null);
+    });
+  }
+};
+
 // ═══════════════════════════════════════════════════════════════════
 // BULK LOAD (Owner va Employee uchun yagona kirish nuqtasi)
 // ═══════════════════════════════════════════════════════════════════
@@ -929,7 +1568,8 @@ export async function loadStoreData(storeId) {
     cloudRentals,
     cloudInstallments,
     cloudActivities,
-    cloudExpenses
+    cloudExpenses,
+    cloudPromotions
   ] = await Promise.allSettled([
     products.read(storeId),
     sales.read(storeId),
@@ -938,7 +1578,8 @@ export async function loadStoreData(storeId) {
     rentals.read(storeId),
     installmentContracts.read(storeId),
     activities.read(storeId),
-    expenses.read(storeId)
+    expenses.read(storeId),
+    productPromotions.read(storeId)
   ]);
 
   return {
@@ -950,6 +1591,7 @@ export async function loadStoreData(storeId) {
     installments: cloudInstallments.status === 'fulfilled' ? cloudInstallments.value : null,
     activities: cloudActivities.status === 'fulfilled' ? cloudActivities.value : null,
     expenses: cloudExpenses.status === 'fulfilled' ? cloudExpenses.value : null,
+    promotions: cloudPromotions.status === 'fulfilled' ? cloudPromotions.value : null,
     errors: {
       products: cloudProducts.status === 'rejected' ? cloudProducts.reason?.message : null,
       sales: cloudSales.status === 'rejected' ? cloudSales.reason?.message : null,
@@ -958,7 +1600,8 @@ export async function loadStoreData(storeId) {
       rentals: cloudRentals.status === 'rejected' ? cloudRentals.reason?.message : null,
       installments: cloudInstallments.status === 'rejected' ? cloudInstallments.reason?.message : null,
       activities: cloudActivities.status === 'rejected' ? cloudActivities.reason?.message : null,
-      expenses: cloudExpenses.status === 'rejected' ? cloudExpenses.reason?.message : null
+      expenses: cloudExpenses.status === 'rejected' ? cloudExpenses.reason?.message : null,
+      promotions: cloudPromotions.status === 'rejected' ? cloudPromotions.reason?.message : null
     }
   };
 }
@@ -967,7 +1610,7 @@ export async function loadStoreData(storeId) {
 // REALTIME: Barcha asosiy va child jadvallarga bir vaqtda obuna
 // ═══════════════════════════════════════════════════════════════════
 export function subscribeToStoreData(storeId, onUpdate) {
-  if (!isSupabaseConfigured || !supabase || !storeId) return () => {};
+  if (!isSupabaseConfigured || !supabase || !storeId) return () => { };
 
   const cleanups = [
     products.subscribe(storeId, (ev, row) => onUpdate('products', ev, row)),
@@ -976,15 +1619,18 @@ export function subscribeToStoreData(storeId, onUpdate) {
     orders.subscribe(storeId, (ev, row) => onUpdate('orders', ev, row)),
     rentals.subscribe(storeId, (ev, row) => onUpdate('rentals', ev, row)),
     installmentContracts.subscribe(storeId, (ev, row) => onUpdate('installments', ev, row)),
-    expenses.subscribe(storeId, (ev, row) => onUpdate('expenses', ev, row))
+    expenses.subscribe(storeId, (ev, row) => onUpdate('expenses', ev, row)),
+    productPromotions.subscribe(storeId, (ev, row) => onUpdate('promotions', ev, row)),
+    activities.subscribe(storeId, (ev, row) => onUpdate('activities', ev, row))
   ];
 
-  return () => cleanups.forEach(fn => { try { fn(); } catch (e) {} });
+  return () => cleanups.forEach(fn => { try { fn(); } catch (e) { } });
 }
 
 export default {
   isUUID,
   safeUUID,
+  generateUUIDv4,
   StatusMappers,
   notifySyncEvent,
   stores,
@@ -995,7 +1641,15 @@ export default {
   rentals,
   installmentContracts,
   expenses,
+  productPromotions,
   activities,
+  storeEmployees,
+  upsertSaleWithStock,
+  cancelSaleWithStock,
+  upsertRentalWithStock,
+  deleteRentalWithStock,
+  upsertInstallmentWithRelated,
+  createPublicStorefrontOrder,
   loadStoreData,
   subscribeToStoreData
 };

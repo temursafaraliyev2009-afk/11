@@ -10,6 +10,11 @@ import {
   AlertTriangle,
   X
 } from 'lucide-react';
+import {
+  savePendingUndoDelete,
+  updatePendingUndoDelete,
+  removePendingUndoDelete
+} from '../services/syncOutbox';
 
 const ToastContext = createContext();
 
@@ -35,6 +40,7 @@ export const ToastProvider = ({ children }) => {
   const undoTimerRef = useRef(null);
   const undoIntervalRef = useRef(null);
   const activeUndoRef = useRef(null);
+  const lastQueuedToastAtRef = useRef(0);
 
   const clearTimers = useCallback(() => {
     if (exitTimerRef.current) {
@@ -208,6 +214,101 @@ export const ToastProvider = ({ children }) => {
   }, [showToast]);
 
   // ─── 5 SONIYALIK O'CHIRISHNI BEKOR QILISH (UNDO DELETION) ────────────────
+  const dispatchUndoCancel = useCallback((session) => {
+    if (!session) return;
+    if (session.userId) {
+      removePendingUndoDelete(session.userId, session.undoId || session.id);
+    }
+    if (typeof session.onUndo === 'function') {
+      try { session.onUndo(); } catch (err) { console.error('onUndo execution failed:', err); }
+    } else if (session.itemId && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('savatchi_undo_cancel_item', {
+        detail: { entityType: session.entityType, itemId: session.itemId, storeId: session.storeId }
+      }));
+    }
+  }, []);
+
+  const executeUndoCommit = useCallback(async (session) => {
+    if (!session) return;
+    if (session.userId) {
+      removePendingUndoDelete(session.userId, session.undoId || session.id);
+    }
+    if (typeof session.onCommit === 'function') {
+      await session.onCommit();
+      return;
+    }
+    if (session.entityType && session.itemId && typeof window !== 'undefined') {
+      await new Promise((resolve, reject) => {
+        window.dispatchEvent(new CustomEvent('savatchi_undo_commit_item', {
+          detail: {
+            entityType: session.entityType,
+            itemId: session.itemId,
+            storeId: session.storeId,
+            resolve,
+            reject
+          }
+        }));
+      });
+    }
+  }, []);
+
+  const startUndoSessionTimers = useCallback((session) => {
+    if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+    if (undoIntervalRef.current) clearInterval(undoIntervalRef.current);
+
+    clearTimers();
+    closeToast();
+
+    const durationMs = Math.max(1000, Number(session.durationMs) || 5000);
+    const expiresAt = Date.now() + durationMs;
+    const fullSession = { ...session, durationMs, expiresAt };
+    activeUndoRef.current = fullSession;
+
+    setUndoToast({
+      id: fullSession.id,
+      title: fullSession.title,
+      seconds: Math.max(1, Math.ceil(durationMs / 1000))
+    });
+
+    undoIntervalRef.current = setInterval(() => {
+      const remMs = Math.max(0, expiresAt - Date.now());
+      const remSec = Math.max(0, Math.ceil(remMs / 1000));
+      if (fullSession.userId && remMs > 0) {
+        updatePendingUndoDelete(fullSession.userId, fullSession.undoId || fullSession.id, { remainingMs: remMs });
+      }
+      if (remSec > 0) {
+        setUndoToast(prev => (prev && prev.id === fullSession.id ? { ...prev, seconds: remSec } : prev));
+      } else {
+        if (undoIntervalRef.current) {
+          clearInterval(undoIntervalRef.current);
+          undoIntervalRef.current = null;
+        }
+      }
+    }, 500);
+
+    undoTimerRef.current = setTimeout(async () => {
+      if (undoIntervalRef.current) {
+        clearInterval(undoIntervalRef.current);
+        undoIntervalRef.current = null;
+      }
+      undoTimerRef.current = null;
+
+      const currentSession = activeUndoRef.current;
+      activeUndoRef.current = null;
+      setUndoToast(null);
+
+      if (currentSession) {
+        try {
+          await executeUndoCommit(currentSession);
+          notifyDelete(currentSession.successMessage || 'Muvaffaqiyatli o‘chirildi.', '');
+        } catch (err) {
+          dispatchUndoCancel(currentSession);
+          notifyError('Xatolik', err?.message || 'O‘chirishda xatolik yuz berdi.');
+        }
+      }
+    }, durationMs);
+  }, [clearTimers, closeToast, dispatchUndoCancel, executeUndoCommit, notifyDelete, notifyError]);
+
   const handleUndo = useCallback(() => {
     if (undoTimerRef.current) {
       clearTimeout(undoTimerRef.current);
@@ -222,24 +323,19 @@ export const ToastProvider = ({ children }) => {
     activeUndoRef.current = null;
     setUndoToast(null);
 
-    if (session && session.onUndo) {
-      try {
-        session.onUndo();
-      } catch (err) {
-        console.error('onUndo execution failed:', err);
-      }
-    }
+    dispatchUndoCancel(session);
 
     // Talab 2: Bildirishnoma chiqsin: "O‘chirish bekor qilindi."
     notifySuccess('O‘chirish bekor qilindi.', '');
-  }, [notifySuccess]);
+  }, [dispatchUndoCancel, notifySuccess]);
 
   const showUndoDelete = useCallback(({
     title = 'O‘chirilmoqda...',
     seconds = 5,
     onUndo,
     onCommit,
-    successMessage = 'Muvaffaqiyatli o‘chirildi.'
+    successMessage = 'Muvaffaqiyatli o‘chirildi.',
+    persistMeta = null
   }) => {
     // Agar oldingi kutilayotgan o'chirish bo'lsa, uni darhol bazaga commit qilamiz
     if (activeUndoRef.current) {
@@ -247,69 +343,110 @@ export const ToastProvider = ({ children }) => {
       if (undoIntervalRef.current) clearInterval(undoIntervalRef.current);
       const prev = activeUndoRef.current;
       activeUndoRef.current = null;
-      if (prev.onCommit) {
-        try {
-          const res = prev.onCommit();
-          if (res && typeof res.catch === 'function') res.catch(() => {});
-        } catch (e) {}
-      }
+      executeUndoCommit(prev).catch(() => {});
     }
 
-    // Oddiy toastlarni yopamiz
-    clearTimers();
-    closeToast();
-
     const id = `${Date.now()}_undo_${Math.random()}`;
+    const durationMs = Math.max(1000, Number(seconds) * 1000);
+    const meta = persistMeta && typeof persistMeta === 'object' ? persistMeta : {};
+
     const session = {
       id,
+      undoId: id,
       title,
       seconds,
+      durationMs,
       onUndo,
       onCommit,
-      successMessage
+      successMessage,
+      userId: meta.userId || null,
+      storeId: meta.storeId || null,
+      entityType: meta.entityType || null,
+      itemId: meta.itemId || null
     };
-    activeUndoRef.current = session;
-    setUndoToast({ id, title, seconds });
 
-    let remaining = seconds;
-    undoIntervalRef.current = setInterval(() => {
-      remaining -= 1;
-      if (remaining > 0) {
-        setUndoToast(prev => (prev && prev.id === id ? { ...prev, seconds: remaining } : prev));
-      } else {
-        if (undoIntervalRef.current) {
-          clearInterval(undoIntervalRef.current);
-          undoIntervalRef.current = null;
+    if (session.userId && session.entityType && session.itemId) {
+      savePendingUndoDelete(session.userId, {
+        undoId: id,
+        userId: session.userId,
+        storeId: session.storeId,
+        entityType: session.entityType,
+        itemId: session.itemId,
+        title,
+        successMessage,
+        durationMs,
+        remainingMs: durationMs,
+        savedAt: Date.now()
+      });
+    }
+
+    startUndoSessionTimers(session);
+  }, [executeUndoCommit, startUndoSessionTimers]);
+
+  // F5 / PWA qayta ochilganda qolgan Undo holatini tiklash va pagehide da majburiy o'chirib yubormaslik
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    const freezeUndoRemaining = () => {
+      const s = activeUndoRef.current;
+      if (!s || !s.userId) return;
+      const remMs = Math.max(1500, Number(s.expiresAt || Date.now()) - Date.now());
+      updatePendingUndoDelete(s.userId, s.undoId || s.id, {
+        remainingMs: remMs,
+        savedAt: Date.now()
+      });
+    };
+
+    const handlePendingUndoReady = (e) => {
+      const entries = e.detail?.entries;
+      if (!Array.isArray(entries) || entries.length === 0) return;
+      if (activeUndoRef.current) return;
+      const entry = entries[entries.length - 1];
+      if (!entry || !entry.itemId || !entry.entityType) return;
+      const resumeMs = Math.min(5000, Math.max(1500, Number(entry.remainingMs) || 3000));
+      startUndoSessionTimers({
+        id: entry.undoId,
+        undoId: entry.undoId,
+        title: entry.title || 'O‘chirilmoqda...',
+        seconds: Math.max(1, Math.ceil(resumeMs / 1000)),
+        durationMs: resumeMs,
+        successMessage: entry.successMessage || 'Muvaffaqiyatli o‘chirildi.',
+        userId: entry.userId,
+        storeId: entry.storeId,
+        entityType: entry.entityType,
+        itemId: entry.itemId,
+        onUndo: null,
+        onCommit: null
+      });
+    };
+
+    const handleCloudEvent = (e) => {
+      const detail = e.detail || {};
+      if (detail.type === 'error') {
+        notifyError('Bulut bilan sinxronlash xatosi', detail.message || 'Serverga yozib bo‘lmadi.');
+      } else if (detail.type === 'queued') {
+        const now = Date.now();
+        if (now - lastQueuedToastAtRef.current > 8000) {
+          lastQueuedToastAtRef.current = now;
+          notifyWarning(
+            'Navbatga saqlandi (Oflayn)',
+            'O‘zgarish lokal xotiraga saqlandi va tarmoq tiklanganda serverga yuboriladi.'
+          );
         }
       }
-    }, 1000);
+    };
 
-    undoTimerRef.current = setTimeout(async () => {
-      if (undoIntervalRef.current) {
-        clearInterval(undoIntervalRef.current);
-        undoIntervalRef.current = null;
-      }
-      undoTimerRef.current = null;
-
-      const currentSession = activeUndoRef.current;
-      activeUndoRef.current = null;
-      setUndoToast(null);
-
-      if (currentSession && currentSession.onCommit) {
-        try {
-          await currentSession.onCommit();
-          // Talab 3: Muvaffaqiyatli bo‘lsa, bildirishnoma chiqsin: "{Mahsulot/Qarz/Xodim} muvaffaqiyatli o‘chirildi."
-          notifyDelete(currentSession.successMessage || 'Muvaffaqiyatli o‘chirildi.', '');
-        } catch (err) {
-          // Talab 6: Serverdagi o‘chirish muvaffaqiyatsiz bo‘lsa, element tiklansin va xatolik bildirishnomasi ko‘rsatilsin
-          if (currentSession.onUndo) {
-            try { currentSession.onUndo(); } catch (e) {}
-          }
-          notifyError('Xatolik', err?.message || 'O‘chirishda xatolik yuz berdi.');
-        }
-      }
-    }, seconds * 1000);
-  }, [clearTimers, closeToast, notifyDelete, notifyError]);
+    window.addEventListener('pagehide', freezeUndoRemaining);
+    window.addEventListener('beforeunload', freezeUndoRemaining);
+    window.addEventListener('savatchi_pending_undo_ready', handlePendingUndoReady);
+    window.addEventListener('savatchi_cloud_event', handleCloudEvent);
+    return () => {
+      window.removeEventListener('pagehide', freezeUndoRemaining);
+      window.removeEventListener('beforeunload', freezeUndoRemaining);
+      window.removeEventListener('savatchi_pending_undo_ready', handlePendingUndoReady);
+      window.removeEventListener('savatchi_cloud_event', handleCloudEvent);
+    };
+  }, [notifyError, notifyWarning, startUndoSessionTimers]);
 
   // Unmount bo'lganda taymerlarni xavfsiz tozalash
   useEffect(() => {

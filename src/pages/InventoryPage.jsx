@@ -1,69 +1,159 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { useLanguage } from '../context/LanguageContext';
 import { useToast } from '../context/ToastContext';
-import { PRODUCTS as initialProducts } from '../data/products';
-import { Package, Search, Plus, Trash2, Edit3, X } from 'lucide-react';
+import { useStore } from '../context/StoreContext';
+import { Package, Search, Plus, Trash2, X } from 'lucide-react';
+import { PromotionLinkModal } from '../components/PromotionLinkModal';
+import { ProductDiscountModal, PriceTagPercentIcon } from '../components/ProductDiscountModal';
+import { CategoryCombobox } from '../components/CategoryCombobox';
+import { computeInventoryPairedLayout } from '../utils/promotionUtils';
+import { calculateProductDiscountPricing } from '../utils/discountUtils';
+import {
+  getDefaultStockThresholds,
+  validateStockThresholds,
+  resolveProductStatus
+} from '../utils/stockThresholdUtils';
 
 export const InventoryPage = () => {
   const { t, tProduct, tCategory, tUnit } = useLanguage();
-  const { showUndoDelete } = useToast();
-  const [products, setProducts] = useState(initialProducts);
-  const [pendingDeleteIds, setPendingDeleteIds] = useState(() => new Set());
+  const { showUndoDelete, notifySuccess, notifyError } = useToast();
+  const {
+    products = [],
+    promotions = [],
+    addProduct,
+    deleteProduct,
+    storeCategories = [],
+    addStoreCategory,
+    deleteStoreCategory,
+    storeConfig,
+    currentStore,
+    currentUserId,
+    pendingDeleteIds,
+    isItemPendingDelete,
+    setItemPendingDelete
+  } = useStore();
   const [search, setSearch] = useState('');
   const [isAddOpen, setIsAddOpen] = useState(false);
+  const [isPromoModalOpen, setIsPromoModalOpen] = useState(false);
+  const [isDiscountModalOpen, setIsDiscountModalOpen] = useState(false);
 
-  const [newP, setNewP] = useState({ name: '', price: '', stock: '', category: 'fresh' });
+  const effectiveStoreType = currentStore?.type || 'food';
+  const defaultThresholds = getDefaultStockThresholds(effectiveStoreType);
+  const [newP, setNewP] = useState(() => ({
+    name: '',
+    price: '',
+    stock: '',
+    category: (storeCategories[0] || storeConfig?.categories?.[0]) || 'Umumiy',
+    lowStockThreshold: String(defaultThresholds.low),
+    sufficientStockThreshold: String(defaultThresholds.sufficient)
+  }));
 
-  const handleAdd = (e) => {
+  const handleOpenAdd = () => {
+    const defs = getDefaultStockThresholds(effectiveStoreType);
+    setNewP({
+      name: '',
+      price: '',
+      stock: '',
+      category: (storeCategories[0] || storeConfig?.categories?.[0]) || 'Umumiy',
+      lowStockThreshold: String(defs.low),
+      sufficientStockThreshold: String(defs.sufficient)
+    });
+    setIsAddOpen(true);
+  };
+
+  const handleAdd = async (e) => {
     e.preventDefault();
     if (!newP.name || !newP.price) return;
-    const added = {
-      id: `inv-${Date.now()}`,
-      name: newP.name,
-      price: Number(newP.price),
-      stock: Number(newP.stock) || 10,
-      category: newP.category,
-      rating: 5.0,
-      image: 'https://images.unsplash.com/photo-1542838132-92c53300491e?auto=format&fit=crop&w=400&q=80'
-    };
-    setProducts([added, ...products]);
-    setIsAddOpen(false);
-    setNewP({ name: '', price: '', stock: '', category: 'fresh' });
+    const threshCheck = validateStockThresholds(newP.lowStockThreshold, newP.sufficientStockThreshold, {
+      allowDecimal: false
+    });
+    if (!threshCheck.ok) {
+      notifyError('Miqdor hisobi xatosi', threshCheck.error);
+      return;
+    }
+    try {
+      const parsedStock = newP.stock === '' || newP.stock === undefined ? 10 : Number(newP.stock);
+      const resolvedCat = addStoreCategory ? addStoreCategory(newP.category) : newP.category;
+      const res = await addProduct({
+        name: newP.name.trim(),
+        price: Number(newP.price),
+        stock: parsedStock,
+        category: resolvedCat || newP.category || 'Umumiy',
+        lowStockThreshold: threshCheck.low,
+        sufficientStockThreshold: threshCheck.sufficient
+      });
+      if (res?._syncStatus !== 'queued') {
+        notifySuccess(t('prodSuccessTitle', 'Mahsulot qo‘shildi!'), `"${newP.name.trim()}" omborga saqlandi.`);
+      }
+      setIsAddOpen(false);
+      const defs = getDefaultStockThresholds(effectiveStoreType);
+      setNewP({
+        name: '',
+        price: '',
+        stock: '',
+        category: (storeCategories[0] || storeConfig?.categories?.[0]) || 'Umumiy',
+        lowStockThreshold: String(defs.low),
+        sufficientStockThreshold: String(defs.sufficient)
+      });
+    } catch (err) {
+      notifyError('Xatolik', err?.message || 'Mahsulotni saqlashda xatolik yuz berdi.');
+    }
   };
 
   const handleDelete = (id) => {
     const target = products.find(p => p.id === id);
-    if (!target) return;
+    if (!target || isItemPendingDelete(id)) return;
 
     // 1. Vaqtincha interfeysdan yashirish
-    setPendingDeleteIds(prev => new Set(prev).add(id));
+    setItemPendingDelete(id, true);
 
     // 2. 5 soniyalik bekor qilish bildirishnomasini ko'rsatish
     showUndoDelete({
       title: 'Mahsulot o‘chirilmoqda...',
       seconds: 5,
       successMessage: 'Mahsulot muvaffaqiyatli o‘chirildi.',
+      persistMeta: {
+        userId: currentUserId,
+        storeId: currentStore?.id,
+        entityType: 'products',
+        itemId: id
+      },
       onUndo: () => {
-        setPendingDeleteIds(prev => {
-          const next = new Set(prev);
-          next.delete(id);
-          return next;
-        });
+        setItemPendingDelete(id, false);
       },
       onCommit: async () => {
-        setProducts(prev => prev.filter(p => p.id !== id));
-        setPendingDeleteIds(prev => {
-          const next = new Set(prev);
-          next.delete(id);
-          return next;
-        });
+        try {
+          await deleteProduct(id);
+          setItemPendingDelete(id, false);
+        } catch (err) {
+          setItemPendingDelete(id, false);
+          throw err;
+        }
       }
     });
   };
 
-  const filtered = products
-    .filter(p => !pendingDeleteIds.has(p.id))
-    .filter(p => p.name.toLowerCase().includes(search.toLowerCase()));
+  const activeProducts = products.filter(p => !isItemPendingDelete(p.id) && !pendingDeleteIds.has(p.id));
+  const filtered = activeProducts.filter(p => (p.name || '').toLowerCase().includes(search.toLowerCase()));
+
+  const { visiblePairedGroups, visibleNormalItems } = useMemo(() => {
+    const sId = currentStore?.id;
+    const activePromos = (promotions || []).filter(
+      (pr) =>
+        pr &&
+        pr.isActive !== false &&
+        !isItemPendingDelete(pr.id) &&
+        (!sId || !pr.storeId || pr.storeId === sId)
+    );
+    const layout = computeInventoryPairedLayout(activeProducts, activePromos);
+    const filteredIds = new Set(filtered.map(p => p.id));
+    return {
+      visiblePairedGroups: layout.pairedGroups.filter(
+        (g) => filteredIds.has(g.mainProduct.id) || filteredIds.has(g.bonusProduct.id)
+      ),
+      visibleNormalItems: layout.normalItems.filter((it) => filteredIds.has(it.product.id))
+    };
+  }, [activeProducts, promotions, currentStore?.id, isItemPendingDelete, filtered]);
 
   return (
     <div className="space-y-6 pb-12 font-sans select-none">
@@ -73,7 +163,7 @@ export const InventoryPage = () => {
             <Package className="w-5 h-5 text-blue-600" />
             <span>{t('inventoryManagementTitle', 'Ombor & Zaxiralar Boshqaruvi')}</span>
           </h2>
-          <p className="text-xs text-slate-400">{t('inventoryManagementSubtitle', 'Mahsulot qoldig‘i va ombor qiymatini nazorat qiling.')}</p>
+          <p className="text-xs text-slate-600 dark:text-slate-300">{t('inventoryManagementSubtitle', 'Mahsulot qoldig‘i va ombor qiymatini nazorat qiling.')}</p>
         </div>
 
         <div className="flex items-center space-x-3">
@@ -88,20 +178,179 @@ export const InventoryPage = () => {
             />
           </div>
 
-          <button
-            onClick={() => setIsAddOpen(true)}
-            className="bg-gradient-to-r from-blue-600 to-indigo-600 text-white font-bold text-xs py-2.5 px-4 rounded-xl shadow-lg shadow-blue-600/20 flex items-center space-x-1.5 hover:opacity-95"
-          >
-            <Plus className="w-4 h-4" />
-            <span>{t('addProductBtn', "Mahsulot Qo'shish")}</span>
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setIsDiscountModalOpen(true)}
+              data-testid="ombor-discount-btn"
+              title="Mahsulotlarga foizli chegirma biriktirish"
+              aria-label="Mahsulotlarga chegirma biriktirish"
+              className="bg-gradient-to-r from-blue-600 to-indigo-600 text-white font-bold text-xs py-2.5 px-3.5 rounded-xl shadow-lg shadow-blue-600/20 flex items-center justify-center hover:opacity-95 cursor-pointer"
+            >
+              <PriceTagPercentIcon className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsPromoModalOpen(true)}
+              data-testid="ombor-promo-link-btn"
+              title="Mahsulotlarni bog‘lash va bonus aksiya yaratish"
+              aria-label="Mahsulotlarni bog‘lash"
+              className="bg-gradient-to-r from-blue-600 to-indigo-600 text-white font-bold text-xs py-2.5 px-3.5 rounded-xl shadow-lg shadow-blue-600/20 flex items-center justify-center hover:opacity-95 cursor-pointer"
+            >
+              <span>🔗</span>
+            </button>
+            <button
+              onClick={handleOpenAdd}
+              className="bg-gradient-to-r from-blue-600 to-indigo-600 text-white font-bold text-xs py-2.5 px-4 rounded-xl shadow-lg shadow-blue-600/20 flex items-center space-x-1.5 hover:opacity-95"
+            >
+              <Plus className="w-4 h-4" />
+              <span>{t('addProductBtn', "Mahsulot Qo'shish")}</span>
+            </button>
+          </div>
         </div>
       </div>
 
       <div className="bg-white rounded-3xl border border-slate-100 shadow-sm overflow-hidden">
+        {visiblePairedGroups.length > 0 && (
+          <div
+            data-testid="ombor-paired-slots-section"
+            className="p-4 bg-slate-50/50 border-b border-slate-100 space-y-3"
+          >
+            <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 px-1">
+              Bog‘langan aksiya slotlari ({visiblePairedGroups.length})
+            </div>
+            {visiblePairedGroups.map((group) => {
+              const mainP = group.mainProduct;
+              const bonusP = group.bonusProduct;
+              const mainUnit = tUnit(mainP.unit || 'dona');
+              const bonusUnit = tUnit(bonusP.unit || 'dona');
+              const mainPricing = calculateProductDiscountPricing(mainP);
+              return (
+                <div
+                  key={group.pairKey}
+                  data-testid={`ombor-paired-group-${group.pairKey}`}
+                  className="rounded-2xl border border-slate-200 bg-white p-3"
+                >
+                  {/* Top Slot: Aksiya */}
+                  <div
+                    data-testid={`ombor-pair-main-slot-${mainP.id}`}
+                    className={`relative overflow-hidden rounded-xl border border-rose-200 dark:border-rose-700/50 bg-rose-50/45 dark:bg-rose-950/35 px-3 ${
+                      mainPricing.hasDiscount ? 'pt-6 pb-3' : 'py-3'
+                    } flex flex-wrap items-center justify-between gap-3 text-xs`}
+                  >
+                    {mainPricing.hasDiscount && (
+                      <span
+                        data-testid={`inventory-discount-ribbon-${mainP.id}`}
+                        className="absolute top-0 left-0 px-2 py-0.5 bg-rose-600 text-white text-[10px] font-black rounded-br-lg shadow-xs pointer-events-none leading-tight"
+                      >
+                        −{mainPricing.discountPercent}%
+                      </span>
+                    )}
+                    <div className="flex items-center space-x-3 flex-1 min-w-[180px]">
+                      <div className="w-9 h-9 rounded-xl bg-white dark:bg-slate-900/70 border border-rose-200 dark:border-rose-700/50 flex items-center justify-center text-base">
+                        {mainP.emoji || '📦'}
+                      </div>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="font-bold text-slate-900">{tProduct(mainP.name)}</span>
+                        <span
+                          data-testid={`inventory-badge-aksiya-${mainP.id}`}
+                          className="px-2 py-0.5 rounded-md bg-rose-600 text-white text-[10px] font-extrabold"
+                        >
+                          Aksiya
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded-md bg-white dark:bg-slate-800 text-rose-700 dark:text-rose-200 border border-rose-200 dark:border-rose-700/50 text-[10px] font-bold">
+                          {group.promoType}
+                        </span>
+                      </div>
+                    </div>
+                    <span className="uppercase font-bold text-blue-600">{tCategory(mainP.category)}</span>
+                    {mainPricing.hasDiscount ? (
+                      <div className="flex flex-col">
+                        <span
+                          data-testid={`inventory-discounted-price-${mainP.id}`}
+                          className="font-black text-slate-900"
+                        >
+                          {mainPricing.discountedPrice.toLocaleString()} {t('sum', "so'm")}
+                        </span>
+                        <span
+                          data-testid={`inventory-original-price-${mainP.id}`}
+                          className="text-[10px] text-slate-500 dark:text-slate-300 line-through font-medium"
+                        >
+                          {mainPricing.originalPrice.toLocaleString()} {t('sum', "so'm")}
+                        </span>
+                      </div>
+                    ) : (
+                      <span className="font-black">{mainPricing.originalPrice.toLocaleString()} {t('sum', "so'm")}</span>
+                    )}
+                    <span className="bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-200 px-3 py-1 rounded-full font-bold">
+                      {group.mainQty} {mainUnit}
+                    </span>
+                    <button
+                      onClick={() => handleDelete(mainP.id)}
+                      className="p-2 text-rose-500 hover:bg-rose-100 rounded-xl"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  {/* Vertical Connector */}
+                  <div
+                    data-testid={`ombor-pair-connector-${group.pairKey}`}
+                    className="flex items-center pl-6 my-0.5 select-none"
+                  >
+                    <div className="flex flex-col items-center">
+                      <div className="w-0.5 h-2 bg-slate-300 dark:bg-slate-600" />
+                      <span className="px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-[10px] font-black text-slate-700 dark:text-slate-200 leading-none">
+                        ↓ {group.promoType}
+                      </span>
+                      <div className="w-0.5 h-2 bg-slate-300 dark:bg-slate-600" />
+                    </div>
+                  </div>
+
+                  {/* Bottom Slot: Bonus */}
+                  <div
+                    data-testid={`ombor-pair-bonus-slot-${bonusP.id}`}
+                    className="rounded-xl border border-emerald-200 dark:border-emerald-700/50 bg-emerald-50/45 dark:bg-emerald-950/35 p-3 flex flex-wrap items-center justify-between gap-3 text-xs"
+                  >
+                    <div className="flex items-center space-x-3 flex-1 min-w-[180px]">
+                      <div className="w-9 h-9 rounded-xl bg-white dark:bg-slate-900/70 border border-emerald-200 dark:border-emerald-700/50 flex items-center justify-center text-base">
+                        {bonusP.emoji || '📦'}
+                      </div>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="font-bold text-slate-900">{tProduct(bonusP.name)}</span>
+                        <span
+                          data-testid={`inventory-badge-bonus-${bonusP.id}`}
+                          className="px-2 py-0.5 rounded-md bg-emerald-600 text-white text-[10px] font-extrabold"
+                        >
+                          Bonus
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded-md bg-white dark:bg-slate-800 text-emerald-700 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-700/50 text-[10px] font-bold">
+                          {group.promoType}
+                        </span>
+                      </div>
+                    </div>
+                    <span className="uppercase font-bold text-blue-600">{tCategory(bonusP.category)}</span>
+                    <span className="font-black">{(Number(bonusP.price) || 0).toLocaleString()} {t('sum', "so'm")}</span>
+                    <span className="bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200 px-3 py-1 rounded-full font-bold">
+                      {group.bonusQty} {bonusUnit}
+                    </span>
+                    <button
+                      onClick={() => handleDelete(bonusP.id)}
+                      className="p-2 text-rose-500 hover:bg-rose-50 rounded-xl"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {(visibleNormalItems.length > 0 || visiblePairedGroups.length === 0) && (
         <table className="w-full text-left text-xs">
           <thead>
-            <tr className="bg-slate-50 text-slate-400 font-bold border-b border-slate-100">
+            <tr className="bg-slate-50 text-slate-600 dark:text-slate-300 font-bold border-b border-slate-100">
               <th className="p-4">{t('productCol', 'Mahsulot')}</th>
               <th className="p-4">{t('categoryCol', 'Kategoriya')}</th>
               <th className="p-4">{t('priceCol', 'Narxi')}</th>
@@ -110,18 +359,71 @@ export const InventoryPage = () => {
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {filtered.map(p => (
-              <tr key={p.id} className="hover:bg-slate-50/60 transition-colors">
-                <td className="p-4 flex items-center space-x-3">
-                  <img src={p.image} alt={p.name} className="w-10 h-10 object-cover rounded-xl" />
-                  <span className="font-bold text-slate-900">{tProduct(p.name)}</span>
+            {visibleNormalItems.map(entry => {
+              const p = entry.product;
+              const unitLabel = tUnit(p.unit || 'dona');
+              const pricing = calculateProductDiscountPricing(p);
+              return (
+              <tr
+                key={entry.isSplitRemainder ? `${p.id}-remainder` : p.id}
+                data-testid={`inventory-row-${p.id}`}
+                className="hover:bg-slate-50/60 transition-colors"
+              >
+                <td className={`px-4 relative ${pricing.hasDiscount ? 'pt-6 pb-4' : 'py-4'}`}>
+                  {pricing.hasDiscount && (
+                    <span
+                      data-testid={`inventory-discount-ribbon-${p.id}`}
+                      className="absolute top-0 left-0 px-2 py-0.5 bg-rose-600 text-white text-[10px] font-black rounded-br-lg shadow-xs pointer-events-none leading-tight"
+                    >
+                      −{pricing.discountPercent}%
+                    </span>
+                  )}
+                  <div className="flex items-center space-x-3">
+                    {(p.imageUrl || p.image) ? (
+                      <img src={p.imageUrl || p.image} alt={p.name} className="w-10 h-10 object-cover rounded-xl" />
+                    ) : (
+                      <div className="w-10 h-10 rounded-xl bg-slate-100 flex items-center justify-center text-lg">
+                        {p.emoji || '📦'}
+                      </div>
+                    )}
+                    <span className="font-bold text-slate-900">{tProduct(p.name)}</span>
+                  </div>
                 </td>
                 <td className="p-4 uppercase font-bold text-blue-600">{tCategory(p.category)}</td>
-                <td className="p-4 font-black">{p.price.toLocaleString()} {t('sum', "so'm")}</td>
                 <td className="p-4">
-                  <span className="bg-emerald-50 text-emerald-600 px-3 py-1 rounded-full font-bold">
-                    {p.stock || 45} {tUnit('dona')}
-                  </span>
+                  {pricing.hasDiscount ? (
+                    <div className="flex flex-col">
+                      <span
+                        data-testid={`inventory-discounted-price-${p.id}`}
+                        className="font-black text-slate-900 text-xs"
+                      >
+                        {pricing.discountedPrice.toLocaleString()} {t('sum', "so'm")}
+                      </span>
+                      <span
+                        data-testid={`inventory-original-price-${p.id}`}
+                        className="text-[10px] text-slate-500 dark:text-slate-300 line-through font-medium"
+                      >
+                        {pricing.originalPrice.toLocaleString()} {t('sum', "so'm")}
+                      </span>
+                    </div>
+                  ) : (
+                    <span className="font-black">{pricing.originalPrice.toLocaleString()} {t('sum', "so'm")}</span>
+                  )}
+                </td>
+                <td className="p-4">
+                  {(() => {
+                    const rowStatus = resolveProductStatus(p, p.storeType || effectiveStoreType);
+                    const badgeCls = rowStatus === 'Yetarli'
+                      ? 'bg-emerald-50 text-emerald-600'
+                      : rowStatus === 'Kam'
+                        ? 'bg-amber-50 text-amber-700'
+                        : 'bg-rose-50 text-rose-600';
+                    return (
+                      <span className={`${badgeCls} px-3 py-1 rounded-full font-bold`}>
+                        {entry.displayStock} {unitLabel}
+                      </span>
+                    );
+                  })()}
                 </td>
                 <td className="p-4 text-right">
                   <button
@@ -132,9 +434,11 @@ export const InventoryPage = () => {
                   </button>
                 </td>
               </tr>
-            ))}
+              );
+            })}
           </tbody>
         </table>
+        )}
       </div>
 
       {isAddOpen && (
@@ -174,11 +478,68 @@ export const InventoryPage = () => {
                   <label className="block font-bold text-slate-700 mb-1">{t('stockField', 'Zaxira Soni')}</label>
                   <input
                     type="number"
+                    step="any"
+                    min="0"
                     placeholder="50"
                     value={newP.stock}
                     onChange={(e) => setNewP({ ...newP, stock: e.target.value })}
                     className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl"
                   />
+                </div>
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">{t('colCategory', 'Kategoriya')}</label>
+                <CategoryCombobox
+                  value={newP.category}
+                  onChange={(nextCat) => setNewP({ ...newP, category: nextCat })}
+                  categories={storeCategories.length > 0 ? storeCategories : (storeConfig?.categories || ['Umumiy'])}
+                  standardCategories={storeConfig?.categories || []}
+                  onAddCategory={addStoreCategory}
+                  onDeleteCategory={deleteStoreCategory}
+                  inputClassName="w-full p-2.5 pr-9 bg-slate-50 border border-slate-200 rounded-xl font-semibold text-slate-900 focus:outline-none"
+                  testId="seller-add-product-category"
+                />
+              </div>
+              <div
+                data-testid="seller-add-product-thresholds-section"
+                className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2"
+              >
+                <div className="text-[11px] font-black uppercase tracking-wider text-slate-600">
+                  Miqdor hisobi
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">Kam</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="1"
+                      required
+                      data-testid="seller-add-product-threshold-low"
+                      value={newP.lowStockThreshold}
+                      onKeyDown={(e) => {
+                        if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                      }}
+                      onChange={(e) => setNewP({ ...newP, lowStockThreshold: e.target.value })}
+                      className="w-full p-2.5 bg-white border border-slate-200 rounded-xl font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">Yetarli</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="1"
+                      required
+                      data-testid="seller-add-product-threshold-sufficient"
+                      value={newP.sufficientStockThreshold}
+                      onKeyDown={(e) => {
+                        if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                      }}
+                      onChange={(e) => setNewP({ ...newP, sufficientStockThreshold: e.target.value })}
+                      className="w-full p-2.5 bg-white border border-slate-200 rounded-xl font-bold"
+                    />
+                  </div>
                 </div>
               </div>
               <button
@@ -191,6 +552,14 @@ export const InventoryPage = () => {
           </div>
         </div>
       )}
+      <PromotionLinkModal
+        isOpen={isPromoModalOpen}
+        onClose={() => setIsPromoModalOpen(false)}
+      />
+      <ProductDiscountModal
+        isOpen={isDiscountModalOpen}
+        onClose={() => setIsDiscountModalOpen(false)}
+      />
     </div>
   );
 };

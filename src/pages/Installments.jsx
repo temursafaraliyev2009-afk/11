@@ -82,6 +82,7 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
     debts = [],
     rentals = [],
     currentStore,
+    currentUserId,
     storeConfig,
     isItemPendingDelete,
     setItemPendingDelete
@@ -473,7 +474,7 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
 
     setIsSubmitting(true);
     try {
-      await addInstallmentContract({
+      const res = await addInstallmentContract({
         customerId: isNewCustomer ? null : selectedCustomerId,
         customerName: name,
         customerPhone: customerPhone.trim() || '+998 90 000 00 00',
@@ -487,7 +488,9 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
         notes: contractNotes.trim()
       });
 
-      notifySuccess("Yangi muddatli savdo muvaffaqiyatli rasmiylashtirildi!");
+      if (res?._syncStatus !== 'queued') {
+        notifySuccess("Yangi muddatli savdo muvaffaqiyatli rasmiylashtirildi!");
+      }
       setIsAddModalOpen(false);
     } catch (err) {
       setFormError(err.message || "Shartnomani saqlashda xatolik yuz berdi.");
@@ -534,7 +537,9 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
         note: paymentInputNote.trim()
       });
 
-      notifySuccess(`${amountNum.toLocaleString()} so'm to'lov muvaffaqiyatli qabul qilindi!`);
+      if (updated?._syncStatus !== 'queued') {
+        notifySuccess(`${amountNum.toLocaleString()} so'm to'lov muvaffaqiyatli qabul qilindi!`);
+      }
       setSelectedContract(updated);
       setPaymentInputAmount('');
       setPaymentInputNote('');
@@ -551,7 +556,9 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
     if (!cancelModal) return;
     try {
       const updated = await cancelInstallmentContract(cancelModal.id, cancelReason.trim(), returnToStock);
-      notifySuccess("Shartnoma muvaffaqiyatli bekor qilindi.");
+      if (updated?._syncStatus !== 'queued') {
+        notifySuccess("Shartnoma muvaffaqiyatli bekor qilindi.");
+      }
       if (selectedContract?.id === cancelModal.id) {
         setSelectedContract(updated);
       }
@@ -594,7 +601,9 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
     setIsRestoring(true);
     try {
       const updated = await restoreInstallmentContract(restoreModal.id);
-      notifySuccess("Shartnoma muvaffaqiyatli qayta tiklandi!");
+      if (updated?._syncStatus !== 'queued') {
+        notifySuccess("Shartnoma muvaffaqiyatli qayta tiklandi!");
+      }
       if (selectedContract?.id === restoreModal.id) {
         setSelectedContract(updated);
       }
@@ -640,7 +649,7 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
               {currentStore?.name || storeConfig.name}
             </span>
           </h1>
-          <p className="text-xs font-medium text-slate-400 mt-1">
+          <p className="text-xs font-medium text-slate-600 dark:text-slate-300 mt-1">
             Mahsulotlarni bo'lib to'lash asosida sotish, to'lov jadvallarini nazorat qilish va pul tushumini hisoblash.
           </p>
         </div>
@@ -661,11 +670,11 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
           <div className="absolute -right-6 -top-6 w-24 h-24 bg-blue-50 rounded-full blur-2xl group-hover:bg-blue-100/70 transition-colors pointer-events-none" />
           <div className="flex items-start justify-between relative z-10">
             <div className="space-y-1">
-              <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 block">
+              <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
                 Jami shartnomalar
               </span>
               <div className="text-2xl sm:text-[26px] font-black text-slate-900 tracking-tight leading-tight">
-                {stats.totalContracts} <span className="text-sm font-bold text-slate-400">ta</span>
+                {stats.totalContracts} <span className="text-sm font-bold text-slate-600 dark:text-slate-300">ta</span>
               </div>
               <span className="text-[10px] text-blue-600 font-bold block">Barcha vaqtlar bo‘yicha</span>
             </div>
@@ -680,11 +689,11 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
           <div className="absolute -right-6 -top-6 w-24 h-24 bg-emerald-50 rounded-full blur-2xl group-hover:bg-emerald-100/70 transition-colors pointer-events-none" />
           <div className="flex items-start justify-between relative z-10">
             <div className="space-y-1">
-              <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 block">
+              <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
                 Faol shartnomalar
               </span>
               <div className="text-2xl sm:text-[26px] font-black text-emerald-600 tracking-tight leading-tight">
-                {stats.activeContracts} <span className="text-sm font-bold text-emerald-600/70">ta</span>
+                {stats.activeContracts} <span className="text-sm font-bold text-emerald-700 dark:text-emerald-300">ta</span>
               </div>
               <span className="text-[10px] text-emerald-600 font-bold block">Amaldagi shartnomalar</span>
             </div>
@@ -699,11 +708,11 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
           <div className="absolute -right-6 -top-6 w-24 h-24 bg-rose-50 rounded-full blur-2xl group-hover:bg-rose-100/70 transition-colors pointer-events-none" />
           <div className="flex items-start justify-between relative z-10">
             <div className="space-y-1">
-              <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 block">
+              <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
                 Muddati o'tgan to'lovlar
               </span>
               <div className="text-2xl sm:text-[26px] font-black text-rose-600 tracking-tight leading-tight">
-                {stats.overduePaymentsCount} <span className="text-sm font-bold text-rose-600/70">ta to‘lov</span>
+                {stats.overduePaymentsCount} <span className="text-sm font-bold text-rose-700 dark:text-rose-300">ta to‘lov</span>
               </div>
               <span className="text-[10px] text-rose-600 font-bold block">Kechikkan to‘lov bosqichlari</span>
             </div>
@@ -718,13 +727,13 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
           <div className="absolute -right-6 -top-6 w-24 h-24 bg-amber-50 rounded-full blur-2xl group-hover:bg-amber-100/70 transition-colors pointer-events-none" />
           <div className="flex items-start justify-between relative z-10">
             <div className="space-y-1">
-              <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 block">
+              <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
                 Jami qolgan summa
               </span>
               <div className="text-2xl sm:text-[26px] font-black text-amber-600 tracking-tight leading-tight">
                 {stats.remainingTotalSum.toLocaleString()}
               </div>
-              <span className="text-[10px] text-slate-400 font-bold">so'm (Kutilayotgan tushum)</span>
+              <span className="text-[10px] text-slate-600 dark:text-slate-300 font-bold">so'm (Kutilayotgan tushum)</span>
             </div>
             <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-amber-500 to-orange-600 text-white flex items-center justify-center shadow-lg shadow-amber-500/25 shrink-0 group-hover:scale-105 transition-transform duration-200">
               <Wallet className="w-6 h-6 stroke-[2.2]" />
@@ -829,7 +838,7 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
                 <col className="w-[10.5%]" />
               </colgroup>
               <thead>
-                <tr className="border-b border-slate-100 bg-slate-50/50 text-[10px] sm:text-[11px] font-black uppercase tracking-wider text-slate-400">
+                <tr className="border-b border-slate-100 bg-slate-50/50 text-[10px] sm:text-[11px] font-black uppercase tracking-wider text-slate-600 dark:text-slate-300">
                   <th className="py-3 px-2 sm:px-2.5 truncate">Shartnoma & Sana</th>
                   <th className="py-3 px-2 sm:px-2.5 truncate">Mijoz & Telefon</th>
                   <th className="py-3 px-2 sm:px-2.5 truncate">Mahsulotlar</th>
@@ -863,7 +872,7 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
                             <div className="font-extrabold text-slate-900 group-hover:text-blue-600 transition-colors truncate text-xs" title={c.contractNumber || c.id}>
                               {c.contractNumber || c.id}
                             </div>
-                            <div className="text-[10px] text-slate-400 font-medium truncate">
+                            <div className="text-[10px] text-slate-600 dark:text-slate-300 font-medium truncate">
                               {c.createdAt || '—'}
                             </div>
                           </div>
@@ -880,7 +889,7 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
                             <div className="font-extrabold text-slate-900 truncate text-xs" title={c.customerName}>
                               {c.customerName}
                             </div>
-                            <div className="text-[10px] text-slate-400 font-medium truncate flex items-center gap-0.5 font-mono">
+                            <div className="text-[10px] text-slate-600 dark:text-slate-300 font-medium truncate flex items-center gap-0.5 font-mono">
                               <Phone className="w-2.5 h-2.5 shrink-0" />
                               <span className="truncate">{c.customerPhone || 'Telefon yo\'q'}</span>
                             </div>
@@ -893,7 +902,7 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
                         <span className="font-bold text-slate-800 block truncate text-xs" title={c.productsSummary || '—'}>
                           {c.productsSummary || '—'}
                         </span>
-                        <span className="text-[10px] text-slate-400 font-medium truncate block">
+                        <span className="text-[10px] text-slate-600 dark:text-slate-300 font-medium truncate block">
                           {c.paymentCount || 0} bo'lib • {c.frequency === 'yearly' ? 'yillik' : 'oylik'}
                         </span>
                       </td>
@@ -901,14 +910,14 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
                       {/* 4. Umumiy summa */}
                       <td className="py-3 px-2 sm:px-2.5 overflow-hidden font-extrabold text-slate-900 text-xs">
                         <span className="truncate block" title={`${Number(c.totalAmount || 0).toLocaleString()} so'm`}>
-                          {Number(c.totalAmount || 0).toLocaleString()} <span className="text-[10px] font-bold text-slate-400">so'm</span>
+                          {Number(c.totalAmount || 0).toLocaleString()} <span className="text-[10px] font-bold text-slate-600 dark:text-slate-300">so'm</span>
                         </span>
                       </td>
 
                       {/* 5. Boshlang'ich to'lov */}
                       <td className="py-3 px-2 sm:px-2.5 overflow-hidden font-bold text-emerald-600 text-xs">
                         <span className="truncate block" title={`${Number(c.downPayment || 0).toLocaleString()} so'm`}>
-                          {Number(c.downPayment || 0).toLocaleString()} <span className="text-[10px] font-bold text-slate-400">so'm</span>
+                          {Number(c.downPayment || 0).toLocaleString()} <span className="text-[10px] font-bold text-slate-600 dark:text-slate-300">so'm</span>
                         </span>
                       </td>
 
@@ -961,7 +970,7 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
         {/* Pagination */}
         {totalPages > 1 && (
           <div className="flex items-center justify-between px-6 py-4 border-t border-slate-100 bg-slate-50/30">
-            <span className="text-xs font-bold text-slate-400">
+            <span className="text-xs font-bold text-slate-600 dark:text-slate-300">
               {filteredContracts.length} ta shartnomadan {((currentPage - 1) * pageSize) + 1}–{Math.min(currentPage * pageSize, filteredContracts.length)} ko'rsatilmoqda
             </span>
             <div className="flex items-center gap-1.5">
@@ -999,7 +1008,7 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
               <div className="sticky top-0 bg-white/95 backdrop-blur-md px-7 py-5 border-b border-slate-100 flex items-center justify-between z-20 rounded-t-3xl">
                 <div>
                   <h2 className="text-lg font-black text-slate-900">Yangi muddatli savdo</h2>
-                  <p className="text-xs text-slate-400 font-medium mt-0.5">Mahsulotni bo'lib to'lash shartnomasi asosida sotish</p>
+                  <p className="text-xs text-slate-600 dark:text-slate-300 font-medium mt-0.5">Mahsulotni bo'lib to'lash shartnomasi asosida sotish</p>
                 </div>
                 <button
                   onClick={() => setIsAddModalOpen(false)}
@@ -1133,11 +1142,11 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
                                 </span>
                               )}
                               {prod.color && (
-                                <span className="px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 text-[10px] font-bold shrink-0">
+                                <span className="px-1.5 py-0.5 rounded bg-purple-50 dark:bg-purple-950/50 text-purple-700 dark:text-purple-200 text-[10px] font-bold shrink-0">
                                   {prod.color}
                                 </span>
                               )}
-                              <span className="text-[10px] font-medium text-slate-400 shrink-0">
+                              <span className="text-[10px] font-medium text-slate-600 dark:text-slate-300 shrink-0">
                                 (Omborda: {prod.stock} {prod.unit || 'dona'})
                               </span>
                             </div>
@@ -1167,11 +1176,11 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
                               </span>
                             )}
                             {it.color && (
-                              <span className="px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 text-[10px] font-bold shrink-0">
+                              <span className="px-1.5 py-0.5 rounded bg-purple-50 dark:bg-purple-950/50 text-purple-700 dark:text-purple-200 text-[10px] font-bold shrink-0">
                                 {it.color}
                               </span>
                             )}
-                            <span className="text-[10px] text-slate-400 font-medium shrink-0">
+                            <span className="text-[10px] text-slate-600 dark:text-slate-300 font-medium shrink-0">
                               ({Number(it.price).toLocaleString()} so'm)
                             </span>
                           </div>
@@ -1400,13 +1409,13 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
                     <span>Shartnoma: {selectedContract.contractNumber || selectedContract.id}</span>
                     <StatusBadge status={getStatus(selectedContract)} />
                   </h2>
-                  <p className="text-xs text-slate-400 font-medium mt-0.5">
+                  <p className="text-xs text-slate-600 dark:text-slate-300 font-medium mt-0.5">
                     {selectedContract.customerName} • {selectedContract.customerPhone}
                   </p>
                 </div>
                 <button
                   onClick={() => setSelectedContract(null)}
-                  className="p-2 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 cursor-pointer transition-colors"
+                  className="p-2 rounded-xl text-slate-500 dark:text-slate-300 hover:text-slate-600 hover:bg-slate-100 cursor-pointer transition-colors"
                 >
                   <X className="w-5 h-5" />
                 </button>
@@ -1414,37 +1423,37 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
 
               <div className="px-7 py-5 space-y-6">
                 {/* ── Contract Info Cards ──────────────────────────────────── */}
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3.5 text-xs bg-slate-50/70 p-4 rounded-2xl border border-slate-100">
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3.5 text-xs bg-slate-50/70 dark:bg-slate-800/70 p-4 rounded-2xl border border-slate-100">
                   <div className="space-y-0.5">
-                    <span className="text-slate-400 font-medium block">Mijoz</span>
+                    <span className="text-slate-600 dark:text-slate-300 font-medium block">Mijoz</span>
                     <span className="font-black text-slate-900">{selectedContract.customerName}</span>
-                    <span className="text-[10px] text-slate-400 block">{selectedContract.customerPhone}</span>
+                    <span className="text-[10px] text-slate-600 dark:text-slate-300 block">{selectedContract.customerPhone}</span>
                   </div>
                   <div className="space-y-0.5">
-                    <span className="text-slate-400 font-medium block">Umumiy summa</span>
+                    <span className="text-slate-600 dark:text-slate-300 font-medium block">Umumiy summa</span>
                     <span className="font-black text-blue-700">{Number(selectedContract.totalAmount || 0).toLocaleString()} so'm</span>
                   </div>
                   <div className="space-y-0.5">
-                    <span className="text-slate-400 font-medium block">Boshlang'ich to'lov</span>
+                    <span className="text-slate-600 dark:text-slate-300 font-medium block">Boshlang'ich to'lov</span>
                     <span className="font-black text-emerald-600">{Number(selectedContract.downPayment || 0).toLocaleString()} so'm</span>
                   </div>
                   <div className="space-y-0.5">
-                    <span className="text-slate-400 font-medium block">Jami to'langan</span>
+                    <span className="text-slate-600 dark:text-slate-300 font-medium block">Jami to'langan</span>
                     <span className="font-black text-emerald-600">{Number(selectedContract.totalPaid || 0).toLocaleString()} so'm</span>
                   </div>
                   <div className="space-y-0.5">
-                    <span className="text-slate-400 font-medium block">Qolgan qarz</span>
+                    <span className="text-slate-600 dark:text-slate-300 font-medium block">Qolgan qarz</span>
                     <span className="font-black text-rose-600">{Number(selectedContract.remainingAmount || 0).toLocaleString()} so'm</span>
                   </div>
                   <div className="space-y-0.5">
-                    <span className="text-slate-400 font-medium block">Keyingi to'lov sanasi</span>
+                    <span className="text-slate-600 dark:text-slate-300 font-medium block">Keyingi to'lov sanasi</span>
                     <span className="font-black text-slate-800">{getNextPaymentDate(selectedContract)}</span>
                   </div>
                 </div>
 
                 {/* ── Mahsulotlar ro'yxati ─────────────────────────────────── */}
                 <div>
-                  <span className="text-[11px] font-black uppercase tracking-wider text-slate-400 block mb-2">
+                  <span className="text-[11px] font-black uppercase tracking-wider text-slate-600 dark:text-slate-300 block mb-2">
                     Sotilgan mahsulotlar ({selectedContract.items?.length || 0} xil)
                   </span>
                   <div className="space-y-1.5">
@@ -1458,7 +1467,7 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
                             </span>
                           )}
                           {item.color && (
-                            <span className="px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 text-[10px] font-bold shrink-0">
+                            <span className="px-1.5 py-0.5 rounded bg-purple-50 dark:bg-purple-950/50 text-purple-700 dark:text-purple-200 text-[10px] font-bold shrink-0">
                               Rang: {item.color}
                             </span>
                           )}
@@ -1471,13 +1480,13 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
 
                 {/* ── To'lov jadvali ───────────────────────────────────────── */}
                 <div>
-                  <span className="text-[11px] font-black uppercase tracking-wider text-slate-400 block mb-2">
+                  <span className="text-[11px] font-black uppercase tracking-wider text-slate-600 dark:text-slate-300 block mb-2">
                     To'lovlar jadvali
                   </span>
                   <div className="overflow-x-auto border border-slate-100 rounded-2xl bg-white">
                     <table className="w-full text-left border-collapse text-xs">
                       <thead>
-                        <tr className="text-[10px] font-black uppercase tracking-wider text-slate-400 border-b border-slate-100 bg-slate-50/50">
+                        <tr className="text-[10px] font-black uppercase tracking-wider text-slate-600 dark:text-slate-300 border-b border-slate-100 bg-slate-50/50">
                           <th className="py-2.5 px-3">#</th>
                           <th className="py-2.5 px-3">Sana</th>
                           <th className="py-2.5 px-3">Summa</th>
@@ -1529,11 +1538,11 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
 
                 {/* ── To'lov tarixi ────────────────────────────────────────── */}
                 <div>
-                  <span className="text-[11px] font-black uppercase tracking-wider text-slate-400 block mb-2">
+                  <span className="text-[11px] font-black uppercase tracking-wider text-slate-600 dark:text-slate-300 block mb-2">
                     To'lovlar tarixi
                   </span>
                   {(selectedContract.payments || []).length === 0 ? (
-                    <p className="text-xs text-slate-400 font-medium py-3 text-center bg-slate-50 rounded-xl">
+                    <p className="text-xs text-slate-500 dark:text-slate-300 font-medium py-3 text-center bg-slate-50 rounded-xl">
                       Hali to'lov amalga oshirilmagan.
                     </p>
                   ) : (
@@ -1546,13 +1555,13 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
                             </div>
                             <div>
                               <span className="font-bold text-slate-800 block">{Number(pay.amount || 0).toLocaleString()} so'm</span>
-                              <span className="text-[10px] text-slate-400 font-medium">
+                              <span className="text-[10px] text-slate-600 dark:text-slate-300 font-medium">
                                 {pay.paymentMethod || pay.type || 'Naqd'} • Qabul qildi: {pay.collectedBy || pay.recordedBy || '—'}
                                 {pay.note ? ` • ${pay.note}` : ''}
                               </span>
                             </div>
                           </div>
-                          <span className="text-[10px] text-slate-400 font-bold shrink-0">{pay.date || '—'}</span>
+                          <span className="text-[10px] text-slate-600 dark:text-slate-300 font-bold shrink-0">{pay.date || '—'}</span>
                         </div>
                       ))}
                     </div>
@@ -1738,7 +1747,7 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
                 {/* ── Izoh ─────────────────────────────────────────────────── */}
                 {selectedContract.notes && (
                   <div className="p-3 bg-slate-50 rounded-xl border border-slate-100">
-                    <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider block mb-1">Izoh</span>
+                    <span className="text-[10px] font-black text-slate-600 dark:text-slate-300 uppercase tracking-wider block mb-1">Izoh</span>
                     <p className="text-xs font-medium text-slate-600">{selectedContract.notes}</p>
                   </div>
                 )}
@@ -1804,12 +1813,18 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
                       title: 'Shartnoma o‘chirilmoqda...',
                       seconds: 5,
                       successMessage: 'Shartnoma muvaffaqiyatli o‘chirildi.',
+                      persistMeta: {
+                        userId: currentUserId,
+                        storeId: currentStore?.id,
+                        entityType: 'installments',
+                        itemId: targetContract.id
+                      },
                       onUndo: () => {
                         setItemPendingDelete(targetContract.id, false);
                       },
                       onCommit: async () => {
                         try {
-                          deleteInstallmentContract(targetContract.id);
+                          await deleteInstallmentContract(targetContract.id);
                           setItemPendingDelete(targetContract.id, false);
                         } catch (err) {
                           setItemPendingDelete(targetContract.id, false);
@@ -1916,12 +1931,12 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
               {/* Ombor holati haqida aniq ma'lumot */}
               {restoreStockCheck.wasReturned ? (
                 <div className="space-y-2.5">
-                  <div className="p-3 bg-amber-50/80 rounded-2xl border border-amber-200/80 text-xs">
-                    <div className="flex items-center gap-1.5 font-black text-amber-800 mb-1">
+                  <div className="p-3 bg-amber-50/80 dark:bg-amber-950/40 rounded-2xl border border-amber-200/80 dark:border-amber-700/40 text-xs">
+                    <div className="flex items-center gap-1.5 font-black text-amber-800 dark:text-amber-200 mb-1">
                       <AlertTriangle className="w-4 h-4 shrink-0" />
                       <span>Ombor harakati haqida ogohlantirish</span>
                     </div>
-                    <p className="text-[11px] text-amber-700 leading-relaxed font-medium">
+                    <p className="text-[11px] text-amber-700 dark:text-amber-300 leading-relaxed font-medium">
                       Bekor qilishda mahsulotlar omborga qaytarilgan edi. Shartnoma qayta tiklanganda quyidagi mahsulotlar ombordan <strong>aynan shu miqdorda</strong> ayriladi:
                     </p>
                   </div>
@@ -1938,7 +1953,7 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
                       >
                         <div className="min-w-0 pr-2">
                           <span className="font-bold text-slate-900 block truncate">{item.name}</span>
-                          <span className="text-[10px] text-slate-400">
+                          <span className="text-[10px] text-slate-600 dark:text-slate-300">
                             Zarur: {item.qty} {item.unit || 'dona'} • Omborda: {item.availableStock} {item.unit || 'dona'}
                           </span>
                         </div>
@@ -1957,18 +1972,18 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
                   )}
                 </div>
               ) : (
-                <div className="p-3.5 bg-emerald-50 rounded-2xl border border-emerald-200 text-xs">
-                  <div className="flex items-center gap-2 font-black text-emerald-800 mb-0.5">
+                <div className="p-3.5 bg-emerald-50 dark:bg-emerald-950/40 rounded-2xl border border-emerald-200 dark:border-emerald-700/40 text-xs">
+                  <div className="flex items-center gap-2 font-black text-emerald-800 dark:text-emerald-200 mb-0.5">
                     <CheckCircle2 className="w-4 h-4 shrink-0" />
                     <span>Omborga ta’sir qilmaydi</span>
                   </div>
-                  <p className="text-[11px] text-emerald-700 leading-relaxed font-medium">
+                  <p className="text-[11px] text-emerald-700 dark:text-emerald-300 leading-relaxed font-medium">
                     Ushbu shartnoma bekor qilinganida mahsulotlar omborga qaytarilmagan. Qayta tiklashda ombor qoldig‘i o‘zgarmaydi.
                   </p>
                 </div>
               )}
 
-              <p className="text-[11px] text-slate-400 text-center leading-relaxed font-medium">
+              <p className="text-[11px] text-slate-600 dark:text-slate-300 text-center leading-relaxed font-medium">
                 Shartnomaning barcha to‘lovlar tarixi, qoldiq summasi va to‘lov jadvali to‘liq saqlanadi.
               </p>
 

@@ -1,5 +1,5 @@
 // src/pages/Dashboard.jsx
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { StatCard } from '../components/StatCard';
 import {
   ShoppingCart,
@@ -29,14 +29,17 @@ import { useStore } from '../context/StoreContext';
 import { useLanguage } from '../context/LanguageContext';
 import { QuickActionModal } from '../components/QuickActionModal';
 import { StoreIcon } from '../components/StoreIcon';
-import { getLocalDateString, getOffsetDateString, isToday } from '../utils/dateUtils';
+import { getLocalDateString, getOffsetDateString, getTashkentHour } from '../utils/dateUtils';
+import { resolveProductStatus } from '../utils/stockThresholdUtils';
 import {
   isReturnedSale,
   isDebtCollectionSale,
   getSaleFinancials,
   aggregateSalesFinancials,
   formatChartAxisNumber,
-  calculateGrowthMetrics
+  calculateGrowthMetrics,
+  getPaidSaleBreakdownLines,
+  calculateReportPeriodExpenses
 } from '../utils/financeUtils.js';
 
 export const Dashboard = ({ setActiveTab }) => {
@@ -50,6 +53,7 @@ export const Dashboard = ({ setActiveTab }) => {
     stats,
     currentStore,
     sales = [],
+    expenses = [],
     isOwner,
     isEmployee,
     isDebtsAllowed,
@@ -61,8 +65,33 @@ export const Dashboard = ({ setActiveTab }) => {
 
   const { t } = useLanguage();
 
-  const [selectedTimeRange, setSelectedTimeRange] = useState('Bugun');
-  const [isTodaySalesExpanded, setIsTodaySalesExpanded] = useState(false);
+  const expandedStorageKey = `savatchi_${currentUserId || 'guest'}_${currentStore?.id || 'default'}_today_sales_expanded`;
+  const [isTodaySalesExpanded, setIsTodaySalesExpanded] = useState(() => {
+    try {
+      return sessionStorage.getItem(expandedStorageKey) === 'true';
+    } catch (e) {
+      return false;
+    }
+  });
+  useEffect(() => {
+    try {
+      setIsTodaySalesExpanded(sessionStorage.getItem(expandedStorageKey) === 'true');
+    } catch (e) {
+      setIsTodaySalesExpanded(false);
+    }
+  }, [expandedStorageKey]);
+
+  const setExpandedState = (next) => {
+    const resolved = Boolean(next);
+    setIsTodaySalesExpanded(resolved);
+    try {
+      if (resolved) {
+        sessionStorage.setItem(expandedStorageKey, 'true');
+      } else {
+        sessionStorage.removeItem(expandedStorageKey);
+      }
+    } catch (e) {}
+  };
   const [quickModalType, setQuickModalType] = useState(null); // 'sale' | 'debt' | 'product' | 'order'
 
   // Store-type revenue scale (kept for fallback when no real data)
@@ -75,11 +104,35 @@ export const Dashboard = ({ setActiveTab }) => {
     return Math.min(15, Math.max(0.8, ratio));
   }, [storeConfig]);
 
-  // Real today's sales from shared state (filtering returns and debt collections)
+  // Real today's sales from shared state (00:00 inclusive - ertangi 00:00 exclusive, Asia/Tashkent)
   const today = useMemo(() => getLocalDateString(), []);
+  const isEntryOnTashkentDay = (entry, dayStr) => {
+    if (!entry) return false;
+    if (entry.date) return getLocalDateString(entry.date) === dayStr;
+    if (entry.createdAt) return getLocalDateString(entry.createdAt) === dayStr;
+    return dayStr === today;
+  };
+  const getEntryTashkentHour = (entry) => {
+    if (entry?.time !== undefined && entry?.time !== null && String(entry.time).trim() !== '') {
+      const h = parseInt(String(entry.time).trim().split(':')[0], 10);
+      if (!isNaN(h) && h >= 0 && h <= 23) return h;
+    }
+    if (entry?.date && typeof entry.date === 'string' && entry.date.includes('T')) {
+      return getTashkentHour(entry.date);
+    }
+    if (entry?.createdAt) {
+      return getTashkentHour(entry.createdAt);
+    }
+    if (entry?.updatedAt) {
+      return getTashkentHour(entry.updatedAt);
+    }
+    return 12;
+  };
+  const formatHourOnlyLabel = (entry) => `${String(getEntryTashkentHour(entry)).padStart(2, '0')}:00`;
+
   const todaySalesList = useMemo(() => {
     return sales.filter(s => {
-      if (!s || !isToday(s.date) || isReturnedSale(s) || isDebtCollectionSale(s)) return false;
+      if (!s || !isEntryOnTashkentDay(s, today) || isReturnedSale(s) || isDebtCollectionSale(s)) return false;
       return true;
     });
   }, [sales, today]);
@@ -87,38 +140,49 @@ export const Dashboard = ({ setActiveTab }) => {
   // Bugungi tovar savdolari soni
   const todaySalesCount = todaySalesList.length;
 
-  // Bugungi to'lov turlari (Kassa kirimi: Haqiqatda qabul qilingan Naqd va Karta to'lovlari)
+  // Bugungi to'lov turlari va yalpi foyda (financeUtils / aggregateSalesFinancials bilan bir xil formula)
+  const todayAllSalesList = useMemo(() => {
+    return sales.filter(s => s && isEntryOnTashkentDay(s, today) && !isReturnedSale(s));
+  }, [sales, today]);
+
   const todayFinSummary = useMemo(() => {
-    const todayAllSales = sales.filter(s => {
-      if (!s || !isToday(s.date) || isReturnedSale(s)) return false;
-      return true;
-    });
-    return aggregateSalesFinancials(todayAllSales, products, today);
-  }, [sales, products, today]);
+    return aggregateSalesFinancials(todayAllSalesList, products, today);
+  }, [todayAllSalesList, products, today]);
 
   const todayCashSales = todayFinSummary.cashSales;
   const todayCardSales = todayFinSummary.cardSales;
+  const todayTransferSales = todayFinSummary.transferSales || 0;
+  const todayGrossProfit = todayFinSummary.grossProfit;
 
   // MUHIM: Bugungi haqiqiy pul tushumi (kassa kirimi)
   // Muddatli shartnomaning to'liq narxi (6M) emas, faqat haqiqatda qabul qilingan summalar
   const todaySalesAmount = todayFinSummary.cashReceipts;
 
+  // Bugungi xarajatlar (faqat bugungi Asia/Tashkent sanasi)
+  const todayExpensesList = useMemo(() => {
+    return (Array.isArray(expenses) ? expenses : []).filter(e => e && isEntryOnTashkentDay(e, today));
+  }, [expenses, today]);
+  const todayExpensesTotal = useMemo(() => {
+    return calculateReportPeriodExpenses(todayExpensesList, 'Bugun');
+  }, [todayExpensesList]);
+  // Bugungi foyda = bugungi yalpi foyda - bugungi qo'shimcha xarajatlar (faqat bir marta ayriladi)
+  const todayProfitAfterExpenses = todayGrossProfit - todayExpensesTotal;
+
   // Bugungi pul tushumi yozuvlari (grafik uchun — faqat haqiqiy kassa kirimi > 0 bo'lgan tranzaksiyalar)
   const todayCashFlowEntries = useMemo(() => {
-    return sales.filter(s => {
-      if (!s || !isToday(s.date) || isReturnedSale(s)) return false;
-      return true;
-    }).map(s => {
+    return todayAllSalesList.map(s => {
       const fin = getSaleFinancials(s, products);
       return { ...s, cashAmount: fin.cashReceipt };
     }).filter(s => s.cashAmount > 0);
-  }, [sales, today, products]);
+  }, [todayAllSalesList, products]);
 
   // Bugun sotilgan mahsulotlar bo'yicha ma'lumotlar
   const todayProductsBreakdown = useMemo(() => {
     const map = {};
     todaySalesList.forEach(s => {
-      const entryLines = (Array.isArray(s.items) && s.items.length > 0) ? s.items : [s];
+      const entryLines = (Array.isArray(s.items) && s.items.length > 0)
+        ? getPaidSaleBreakdownLines(s)
+        : [s];
       entryLines.forEach(it => {
         const name = it.productName || it.product || 'Noma\'lum mahsulot';
         if (!map[name]) {
@@ -164,78 +228,23 @@ export const Dashboard = ({ setActiveTab }) => {
   const allCashTotal = useMemo(() => allCashFlowEntries.reduce((sum, s) => sum + s.cashAmount, 0), [allCashFlowEntries]);
   const allCashCount = allCashFlowEntries.length;
 
-  // Display stats based on selected time range
-  const displaySalesAmount = selectedTimeRange === 'Barchasi' ? allCashTotal : todaySalesAmount;
-  const displaySalesCount = selectedTimeRange === 'Barchasi' ? allSalesCount : todaySalesCount;
-
-  // Kechagi kassa kirimi bilan solishtirish (haqiqiy pul tushumi asosida)
-  const salesGrowthMetrics = useMemo(() => {
+  // Kechagi kassa kirimi va sof foyda bilan solishtirish
+  const { salesGrowthMetrics, profitGrowthMetrics } = useMemo(() => {
     const yesterdayStr = getOffsetDateString(-1);
-    const yesterdayAllSales = sales.filter(s => s && s.date === yesterdayStr && !isReturnedSale(s));
+    const yesterdayAllSales = sales.filter(s => s && isEntryOnTashkentDay(s, yesterdayStr) && !isReturnedSale(s));
     const yesterdayFin = aggregateSalesFinancials(yesterdayAllSales, products, yesterdayStr);
-    const yesterdayCash = yesterdayFin.cashReceipts;
-    return calculateGrowthMetrics(todaySalesAmount, yesterdayCash);
-  }, [todaySalesAmount, sales, products]);
+    const yesterdayExpensesTotal = (Array.isArray(expenses) ? expenses : [])
+      .filter(e => e && isEntryOnTashkentDay(e, yesterdayStr))
+      .reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
+    const yesterdayProfitAfterExpenses = yesterdayFin.grossProfit - yesterdayExpensesTotal;
+    return {
+      salesGrowthMetrics: calculateGrowthMetrics(todaySalesAmount, yesterdayFin.cashReceipts),
+      profitGrowthMetrics: calculateGrowthMetrics(todayProfitAfterExpenses, yesterdayProfitAfterExpenses)
+    };
+  }, [todaySalesAmount, todayProfitAfterExpenses, sales, products, expenses]);
 
-  // Dynamic Sales timeline chart data — real data from sales shared state
-  const salesChartData = useMemo(() => {
-    if (selectedTimeRange === 'Barchasi') {
-      const allSales = [...allCashFlowEntries].sort((a, b) => {
-        const dComp = (a.date || '').localeCompare(b.date || '');
-        if (dComp !== 0) return dComp;
-        return (a.time || '').localeCompare(b.time || '');
-      });
-
-      if (allSales.length === 0) {
-        return [
-          { time: '08:00', fullDate: today, clockTime: '08:00', product: '', amount: 0 },
-          { time: '12:00', fullDate: today, clockTime: '12:00', product: '', amount: 0 },
-        ];
-      }
-
-      if (allSales.length === 1) {
-        const s = allSales[0];
-        return [
-          { time: 'Boshlanish', fullDate: s.date || today, clockTime: '00:00', product: '', amount: 0 },
-          {
-            time: s.time || '12:00',
-            fullDate: s.date || today,
-            clockTime: s.time || '',
-            product: s.product || '',
-            qty: s.qty,
-            seller: s.seller,
-            paymentType: s.paymentType,
-            amount: s.cashAmount
-          }
-        ];
-      }
-
-      return allSales.map((s, idx) => {
-        const dateStr = s.date || 'Bugun';
-        const timeStr = s.time || '';
-        let label = timeStr;
-        if (s.date) {
-          const parts = s.date.split('-');
-          if (parts.length === 3) {
-            label = `${parts[2]}.${parts[1]} ${timeStr}`.trim();
-          } else {
-            label = `${s.date} ${timeStr}`.trim();
-          }
-        }
-        return {
-          time: label || `S-${idx + 1}`,
-          fullDate: dateStr,
-          clockTime: timeStr,
-          product: s.product || '',
-          qty: s.qty,
-          seller: s.seller,
-          paymentType: s.paymentType,
-          amount: s.cashAmount
-        };
-      });
-    }
-
-    // Default 'Bugun' view:
+  // Compact 'Bugungi savdo grafikasi' data
+  const compactSalesChartData = useMemo(() => {
     const sortedToday = [...todayCashFlowEntries].sort((a, b) => (a.time || '').localeCompare(b.time || ''));
 
     if (sortedToday.length === 0) {
@@ -274,7 +283,7 @@ export const Dashboard = ({ setActiveTab }) => {
       paymentType: s.paymentType,
       amount: s.cashAmount
     }));
-  }, [selectedTimeRange, allCashFlowEntries, todayCashFlowEntries, today]);
+  }, [todayCashFlowEntries, today]);
 
   // Top products pie/donut data — from real sales aggregation
   const pieData = useMemo(() => {
@@ -288,7 +297,9 @@ export const Dashboard = ({ setActiveTab }) => {
     // Aggregate sales by product name
     const productMap = {};
     activeValidSales.forEach(s => {
-      const entryLines = (Array.isArray(s.items) && s.items.length > 0) ? s.items : [s];
+      const entryLines = (Array.isArray(s.items) && s.items.length > 0)
+        ? getPaidSaleBreakdownLines(s)
+        : [s];
       entryLines.forEach(it => {
         const name = it.productName || it.product || 'Noma\'lum';
         if (!productMap[name]) productMap[name] = 0;
@@ -322,7 +333,7 @@ export const Dashboard = ({ setActiveTab }) => {
       const data = payload[0].payload;
       return (
         <div className="bg-white px-3.5 py-2.5 rounded-2xl shadow-xl border border-slate-100 text-center font-sans space-y-0.5">
-          <div className="text-[10px] text-slate-400 font-extrabold uppercase">
+          <div className="text-[10px] text-slate-600 dark:text-slate-300 font-extrabold uppercase">
             {data.fullDate ? `${data.fullDate} ${data.clockTime || ''}`.trim() : data.time}
           </div>
           {data.product && data.product !== 'Boshlanish' && (
@@ -372,19 +383,21 @@ export const Dashboard = ({ setActiveTab }) => {
   }, [activities, isOwner, currentUserName, currentUserId]);
 
   // Real alerts calculated dynamically from actual products, debts, and orders
+  const effectiveStoreType = currentStore?.type || storeConfig?.id;
   const realAlerts = useMemo(() => {
     const list = [];
     (products || []).forEach(p => {
-      if (p.stock === 0 || p.status === 'Tugagan') {
+      const resolvedStatus = resolveProductStatus(p, p.storeType || effectiveStoreType);
+      if (resolvedStatus === 'Tugagan') {
         list.push({
           id: `alert-stock-out-${p.id}`,
           dotColor: 'bg-rose-500',
           dotText: '!',
           title: `${p.name} — omborda tugagan`,
-          subtitle: 'Zaxira 0 dona',
+          subtitle: `Zaxira 0 ${p.unit || 'dona'}`,
           subtitleColor: 'text-rose-500'
         });
-      } else if (p.stock <= 5 || p.status === 'Kam') {
+      } else if (resolvedStatus === 'Kam') {
         list.push({
           id: `alert-stock-low-${p.id}`,
           dotColor: 'bg-amber-500',
@@ -461,10 +474,10 @@ export const Dashboard = ({ setActiveTab }) => {
             <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight flex items-center gap-2">
               <span>{t('greetingMorning', 'Xayrli kun')}, {userName}!</span>
             </h1>
-            <p className="text-xs font-medium text-slate-400 mt-1">
+            <p className="text-xs font-medium text-slate-600 dark:text-slate-300 mt-1">
               Do‘koningizning asosiy ko‘rsatkichlarini bir joyda kuzating.
             </p>
-            <div className="flex flex-wrap items-center gap-2 mt-1.5 text-xs font-semibold text-slate-500">
+            <div className="flex flex-wrap items-center gap-2 mt-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300">
               <span className="text-slate-800 font-bold">{currentStore?.name || storeConfig.name}</span>
               <span className="w-1 h-1 rounded-full bg-slate-300"></span>
               <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/60 text-[11px] font-bold">
@@ -472,7 +485,7 @@ export const Dashboard = ({ setActiveTab }) => {
                 {t('activeStatus', 'Faol')}
               </span>
               <span className="w-1 h-1 rounded-full bg-slate-300"></span>
-              <span className="text-slate-400 font-medium">
+              <span className="text-slate-600 dark:text-slate-300 font-medium">
                 {new Date().toLocaleDateString('uz-UZ', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
               </span>
             </div>
@@ -489,27 +502,28 @@ export const Dashboard = ({ setActiveTab }) => {
       {/* Row 1: 4 Top Stat Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
         <StatCard
-          title={selectedTimeRange === 'Barchasi' ? t('allSales', 'BARCHA SAVDO') : t('todaySales', 'BUGUNGI SAVDO')}
-          value={`${displaySalesAmount.toLocaleString()} ${t('sum', 'so\u2018m')}`}
+          title={isTodaySalesExpanded ? t('todayGrossProfitCard', 'BUGUNGI FOYDA') : t('todaySales', 'BUGUNGI SAVDO')}
+          value={`${(isTodaySalesExpanded ? todayProfitAfterExpenses : todaySalesAmount).toLocaleString()} ${t('sum', 'so\u2018m')}`}
           badgeText={
-            selectedTimeRange === 'Barchasi'
-              ? `${allCashCount} ta savdo`
-              : salesGrowthMetrics.isNew
+            (isTodaySalesExpanded ? profitGrowthMetrics : salesGrowthMetrics).isNew
               ? 'Yangi'
-              : salesGrowthMetrics.formattedPercent
+              : (isTodaySalesExpanded ? profitGrowthMetrics : salesGrowthMetrics).formattedPercent
           }
           trend={
-            selectedTimeRange === 'Barchasi'
-              ? 'neutral'
-              : salesGrowthMetrics.isPositive
+            (isTodaySalesExpanded ? profitGrowthMetrics : salesGrowthMetrics).isPositive
               ? 'up'
-              : salesGrowthMetrics.isNegative
+              : (isTodaySalesExpanded ? profitGrowthMetrics : salesGrowthMetrics).isNegative
               ? 'down'
               : 'neutral'
           }
           type="sales"
+          showChart={!isTodaySalesExpanded}
           sparklineColor="#10B981"
-          sparklineData={salesChartData.length > 0 && displaySalesAmount > 0 ? salesChartData.map(d => ({ v: d.amount })) : [{ v: 0 }, { v: 0 }]}
+          sparklineData={
+            !isTodaySalesExpanded && compactSalesChartData.some(d => d.amount > 0)
+              ? compactSalesChartData.map(d => ({ v: d.amount }))
+              : [{ v: 0 }, { v: 0 }]
+          }
         />
         <StatCard
           title={t('inventoryStatus', 'OMBOR HOLATI')}
@@ -581,11 +595,13 @@ export const Dashboard = ({ setActiveTab }) => {
 
             <div className="mt-3.5 space-y-2.5">
               {products.length === 0 ? (
-                <div className="text-xs text-slate-400 text-center py-6">
+                <div className="text-xs text-slate-500 dark:text-slate-300 text-center py-6">
                   {t('noProductsYet', 'Hozircha mahsulotlar mavjud emas')}
                 </div>
               ) : (
-                products.slice(0, 5).map((p) => (
+                products.slice(0, 5).map((p) => {
+                  const prodStatus = resolveProductStatus(p, p.storeType || effectiveStoreType);
+                  return (
                   <div
                     key={p.id}
                     className="flex items-center justify-between p-2.5 rounded-2xl hover:bg-slate-50 transition-colors"
@@ -596,16 +612,17 @@ export const Dashboard = ({ setActiveTab }) => {
                       </div>
                       <div className="truncate">
                         <div className="text-xs font-extrabold text-slate-900 truncate max-w-[140px]">{p.name}</div>
-                        <div className="text-[11px] text-slate-400 font-semibold">
+                        <div className="text-[11px] text-slate-600 dark:text-slate-300 font-semibold">
                           {p.stock} {p.unit || t('unitPiece', 'dona')}
                         </div>
                       </div>
                     </div>
-                    <span className={`text-[11px] font-extrabold px-3 py-1 rounded-xl shrink-0 ${getStatusBadge(p.status)}`}>
-                      {getStatusLabel(p.status)}
+                    <span className={`text-[11px] font-extrabold px-3 py-1 rounded-xl shrink-0 ${getStatusBadge(prodStatus)}`}>
+                      {getStatusLabel(prodStatus)}
                     </span>
                   </div>
-                ))
+                  );
+                })
               )}
             </div>
           </div>
@@ -623,7 +640,7 @@ export const Dashboard = ({ setActiveTab }) => {
 
             <div className="mt-3.5 space-y-3.5">
               {realAlerts.length === 0 ? (
-                <div className="text-xs text-slate-400 text-center py-6">
+                <div className="text-xs text-slate-500 dark:text-slate-300 text-center py-6">
                   {t('noAlerts', 'Hozircha e’tibor talab qiladigan holatlar yo‘q')}
                 </div>
               ) : (
@@ -646,20 +663,20 @@ export const Dashboard = ({ setActiveTab }) => {
         </div>
 
         {/* Column 3: BUGUNGI SAVDO GRAFIKASI */}
-        <div className="bg-white rounded-3xl p-6 border border-slate-200/80 shadow-xs flex flex-col justify-between">
+        <div
+          data-testid="today-sales-chart-card"
+          className="bg-white rounded-3xl p-6 border border-slate-200/80 shadow-xs flex flex-col justify-between"
+        >
           <div>
             <div className="flex items-center justify-between pb-2">
               <h3 className="text-xs font-black uppercase tracking-wider text-slate-800 flex items-center gap-2">
                 <TrendingUp className="w-4 h-4 text-emerald-600" />
-                <span>{selectedTimeRange === 'Barchasi' ? 'BARCHA SAVDOLAR GRAFIKASI' : t('todaySalesChart', 'BUGUNGI SAVDO GRAFIKASI')}</span>
+                <span>{t('todaySalesChart', 'BUGUNGI SAVDO GRAFIKASI')}</span>
               </h3>
               <button
                 type="button"
-                onClick={() => {
-                  const next = !isTodaySalesExpanded;
-                  setIsTodaySalesExpanded(next);
-                  setSelectedTimeRange(next ? 'Barchasi' : 'Bugun');
-                }}
+                data-testid="dashboard-today-sales-toggle"
+                onClick={() => setExpandedState(!isTodaySalesExpanded)}
                 className={`btn-pill-base text-xs font-bold px-3 py-1 rounded-xl ${
                   isTodaySalesExpanded
                     ? 'btn-pill-emerald font-black'
@@ -673,7 +690,7 @@ export const Dashboard = ({ setActiveTab }) => {
 
             <div className="h-48 w-full mt-3">
               <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={salesChartData} margin={{ top: 15, right: 10, left: -20, bottom: 0 }}>
+                <AreaChart data={compactSalesChartData} margin={{ top: 15, right: 10, left: -20, bottom: 0 }}>
                   <defs>
                     <linearGradient id="salesGrad" x1="0" y1="0" x2="0" y2="1">
                       <stop offset="0%" stopColor="#10B981" stopOpacity={0.35} />
@@ -714,7 +731,10 @@ export const Dashboard = ({ setActiveTab }) => {
 
       {/* Kengaytirilgan Bugungi Savdo Bo'limi (Barchasi bosilganda) */}
       {isTodaySalesExpanded && (
-        <div className="bg-white rounded-3xl p-6 sm:p-7 border border-emerald-200/90 shadow-md space-y-6">
+        <div
+          data-testid="today-sales-expanded-panel"
+          className="bg-white rounded-3xl p-6 sm:p-7 border border-emerald-200/90 shadow-md space-y-6"
+        >
           {/* Header */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-slate-100 gap-3">
             <div className="flex items-center space-x-3">
@@ -724,18 +744,18 @@ export const Dashboard = ({ setActiveTab }) => {
               <div>
                 <h2 className="text-base sm:text-lg font-black text-slate-900 tracking-tight flex items-center gap-2">
                   <span>BUGUNGI SAVDONING TO‘LIQ MA’LUMOTLARI</span>
-                  <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                  <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-700/50">
                     Bugun
                   </span>
                 </h2>
-                <p className="text-xs text-slate-400 font-medium">
-                  Bugungi kunda amalga oshirilgan barcha savdolar, to‘lov turlari va mahsulotlar tafsiloti
+                <p className="text-xs text-slate-600 dark:text-slate-300 font-medium">
+                  Bugungi kunda amalga oshirilgan savdolar, xarajatlar va mahsulotlar tafsiloti
                 </p>
               </div>
             </div>
             <button
               type="button"
-              onClick={() => { setIsTodaySalesExpanded(false); setSelectedTimeRange('Bugun'); }}
+              onClick={() => setExpandedState(false)}
               className="btn-pill-base btn-pill-inactive self-end sm:self-center px-3.5 py-1.5 rounded-xl text-xs font-bold"
             >
               <span>Yopish</span>
@@ -743,112 +763,93 @@ export const Dashboard = ({ setActiveTab }) => {
             </button>
           </div>
 
-          {/* 4 Summary Mini Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {/* 6 Summary Mini Cards */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
             {/* 1. Jami summa */}
-            <div className="bg-emerald-50/60 p-4 rounded-2xl border border-emerald-100/80">
-              <span className="text-[11px] font-bold text-emerald-800 uppercase tracking-wider block">Bugungi Pul Tushumi</span>
-              <div className="text-xl sm:text-2xl font-black text-emerald-700 mt-1">
-                {todaySalesAmount.toLocaleString()} <span className="text-xs font-bold">so‘m</span>
+            <div className="bg-emerald-50/80 dark:bg-emerald-950/35 p-4 rounded-2xl border border-emerald-200/80 dark:border-emerald-700/40">
+              <span className="text-[11px] font-bold text-emerald-900 dark:text-emerald-200 uppercase tracking-wider block">Bugungi Pul Tushumi</span>
+              <div className="text-xl sm:text-2xl font-black text-emerald-700 dark:text-emerald-300 mt-1">
+                {todaySalesAmount.toLocaleString()} <span className="text-xs font-bold text-emerald-700 dark:text-emerald-300">so‘m</span>
               </div>
-              <div className="text-[11px] font-semibold text-emerald-600 mt-0.5">
+              <div className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 mt-0.5">
                 {salesGrowthMetrics.formattedPercent} kechagiga nisbatan
               </div>
             </div>
 
             {/* 2. Savdolar soni */}
-            <div className="bg-blue-50/60 p-4 rounded-2xl border border-blue-100/80">
-              <span className="text-[11px] font-bold text-blue-800 uppercase tracking-wider block">Savdolar Soni</span>
-              <div className="text-xl sm:text-2xl font-black text-blue-700 mt-1">
-                {todaySalesCount} <span className="text-xs font-bold">ta chek</span>
+            <div className="bg-blue-50/80 dark:bg-blue-950/35 p-4 rounded-2xl border border-blue-200/80 dark:border-blue-700/40">
+              <span className="text-[11px] font-bold text-blue-900 dark:text-blue-200 uppercase tracking-wider block">Savdolar Soni</span>
+              <div className="text-xl sm:text-2xl font-black text-blue-700 dark:text-blue-300 mt-1">
+                {todaySalesCount} <span className="text-xs font-bold text-blue-700 dark:text-blue-300">ta chek</span>
               </div>
-              <div className="text-[11px] font-semibold text-blue-600 mt-0.5">
+              <div className="text-[11px] font-semibold text-blue-700 dark:text-blue-300 mt-0.5">
                 O‘rtacha: {todaySalesCount > 0 ? Math.round(todaySalesAmount / todaySalesCount).toLocaleString() : 0} so‘m
               </div>
             </div>
 
             {/* 3. Naqd savdo */}
-            <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200/80">
-              <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wider block">Naqd Savdo</span>
-              <div className="text-xl sm:text-2xl font-black text-slate-900 mt-1">
-                {todayCashSales.toLocaleString()} <span className="text-xs font-bold text-slate-500">so‘m</span>
-              </div>
-              <div className="text-[11px] font-semibold text-slate-500 mt-0.5">
-                {todaySalesAmount > 0 ? Math.round((todayCashSales / todaySalesAmount) * 100) : 0}% ulush
+            <div
+              data-testid="today-modal-cash-card"
+              className="bg-slate-50 dark:bg-slate-800/70 p-4 rounded-2xl border border-slate-200/80 dark:border-slate-700"
+            >
+              <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider block">Naqd Savdo</span>
+              <div className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white mt-1">
+                {todayCashSales.toLocaleString()} <span className="text-xs font-bold text-slate-600 dark:text-slate-300">so‘m</span>
               </div>
             </div>
 
             {/* 4. Karta orqali */}
-            <div className="bg-purple-50/60 p-4 rounded-2xl border border-purple-100/80">
-              <span className="text-[11px] font-bold text-purple-800 uppercase tracking-wider block">Karta Savdosi</span>
-              <div className="text-xl sm:text-2xl font-black text-purple-700 mt-1">
-                {todayCardSales.toLocaleString()} <span className="text-xs font-bold text-purple-600">so‘m</span>
+            <div
+              data-testid="today-modal-card-card"
+              className="bg-purple-50/80 dark:bg-purple-950/35 p-4 rounded-2xl border border-purple-200/80 dark:border-purple-700/40"
+            >
+              <span className="text-[11px] font-bold text-purple-900 dark:text-purple-200 uppercase tracking-wider block">Karta Savdosi</span>
+              <div className="text-xl sm:text-2xl font-black text-purple-700 dark:text-purple-300 mt-1">
+                {todayCardSales.toLocaleString()} <span className="text-xs font-bold text-purple-700 dark:text-purple-300">so‘m</span>
               </div>
-              <div className="text-[11px] font-semibold text-purple-600 mt-0.5">
-                {todaySalesAmount > 0 ? Math.round((todayCardSales / todaySalesAmount) * 100) : 0}% ulush
+            </div>
+
+            {/* 5. O'tkazma savdosi (Pul o'tkazmasi) */}
+            <div
+              data-testid="today-modal-transfer-card"
+              className="bg-indigo-50/80 dark:bg-indigo-950/35 p-4 rounded-2xl border border-indigo-200/80 dark:border-indigo-700/40"
+            >
+              <span className="text-[11px] font-bold text-indigo-900 dark:text-indigo-200 uppercase tracking-wider block">O‘tkazma Savdosi</span>
+              <div className="text-xl sm:text-2xl font-black text-indigo-700 dark:text-indigo-300 mt-1">
+                {todayTransferSales.toLocaleString()} <span className="text-xs font-bold text-indigo-700 dark:text-indigo-300">so‘m</span>
+              </div>
+            </div>
+
+            {/* 6. Bugungi xarajatlar */}
+            <div
+              data-testid="today-modal-expenses-card"
+              className="bg-rose-50/80 dark:bg-rose-950/35 p-4 rounded-2xl border border-rose-200/80 dark:border-rose-700/40"
+            >
+              <span className="text-[11px] font-bold text-rose-900 dark:text-rose-200 uppercase tracking-wider block">Bugungi Xarajatlar</span>
+              <div className="text-xl sm:text-2xl font-black text-rose-700 dark:text-rose-300 mt-1">
+                {todayExpensesTotal.toLocaleString()} <span className="text-xs font-bold text-rose-700 dark:text-rose-300">so‘m</span>
+              </div>
+              <div className="text-[11px] font-semibold text-rose-700 dark:text-rose-300 mt-0.5">
+                {todayExpensesList.length} ta xarajat
               </div>
             </div>
           </div>
 
-          {/* Kengaytirilgan Grafik */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <h4 className="text-xs font-black uppercase tracking-wider text-slate-700">
-                Bugungi Savdo Dinamikasi Grafigi
-              </h4>
-              <span className="text-[11px] font-semibold text-slate-400">
-                Savdo vaqti va summasi
-              </span>
-            </div>
-            <div className="h-64 w-full bg-slate-50/50 rounded-2xl p-3 border border-slate-100">
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={salesChartData} margin={{ top: 15, right: 15, left: -10, bottom: 0 }}>
-                  <defs>
-                    <linearGradient id="expandedSalesGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#10B981" stopOpacity={0.4} />
-                      <stop offset="100%" stopColor="#10B981" stopOpacity={0.0} />
-                    </linearGradient>
-                  </defs>
-                  <XAxis dataKey="time" stroke="#94A3B8" fontSize={11} fontWeight={600} tickLine={false} axisLine={false} />
-                  <YAxis
-                    stroke="#94A3B8"
-                    fontSize={10}
-                    fontWeight={600}
-                    tickLine={false}
-                    axisLine={false}
-                    tickFormatter={formatChartAxisNumber}
-                  />
-                  <Tooltip content={<CustomChartTooltip />} />
-                  <Area
-                    type="monotone"
-                    dataKey="amount"
-                    stroke="#10B981"
-                    strokeWidth={3}
-                    fillOpacity={1}
-                    fill="url(#expandedSalesGrad)"
-                    dot={{ r: 4, fill: '#10B981', stroke: '#fff', strokeWidth: 2 }}
-                    activeDot={{ r: 7, fill: '#10B981', stroke: '#fff', strokeWidth: 3 }}
-                  />
-                </AreaChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-
-          {/* Bugun Sotilgan Mahsulotlar & Savdo Tafsilotlari */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 pt-2">
+          {/* Bugun Sotilgan Mahsulotlar, Savdo Tafsilotlari & Bugungi Xarajatlar */}
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 pt-2">
             {/* 1. Bugun Sotilgan Mahsulotlar */}
             <div className="border border-slate-200/80 rounded-2xl p-4 bg-white">
               <div className="flex items-center justify-between pb-3 border-b border-slate-100">
                 <h4 className="text-xs font-black uppercase tracking-wider text-slate-800">
                   Bugun Sotilgan Mahsulotlar ({todayProductsBreakdown.length})
                 </h4>
-                <span className="text-[11px] font-bold text-emerald-600">
+                <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
                   {todayProductsBreakdown.reduce((s, p) => s + p.qty, 0)} dona sotildi
                 </span>
               </div>
               <div className="mt-3 space-y-2 max-h-56 overflow-y-auto pr-1">
                 {todayProductsBreakdown.length === 0 ? (
-                  <div className="text-xs text-slate-400 text-center py-6">
+                  <div className="text-xs text-slate-500 dark:text-slate-300 text-center py-6">
                     Bugun hali mahsulot sotilmagan
                   </div>
                 ) : (
@@ -858,10 +859,10 @@ export const Dashboard = ({ setActiveTab }) => {
                         <span className="text-base">{item.emoji}</span>
                         <div className="truncate">
                           <span className="font-bold text-slate-900 truncate block">{item.name}</span>
-                          <span className="text-[11px] text-slate-400">{item.qty} {item.unit}</span>
+                          <span className="text-[11px] text-slate-600 dark:text-slate-300">{item.qty} {item.unit}</span>
                         </div>
                       </div>
-                      <div className="font-extrabold text-emerald-600 shrink-0">
+                      <div className="font-extrabold text-emerald-700 dark:text-emerald-300 shrink-0">
                         {item.total.toLocaleString()} so‘m
                       </div>
                     </div>
@@ -871,30 +872,33 @@ export const Dashboard = ({ setActiveTab }) => {
             </div>
 
             {/* 2. Bugungi Barcha Savdolar Tafsiloti */}
-            <div className="border border-slate-200/80 rounded-2xl p-4 bg-white">
+            <div data-testid="today-modal-sales-list" className="border border-slate-200/80 rounded-2xl p-4 bg-white">
               <div className="flex items-center justify-between pb-3 border-b border-slate-100">
                 <h4 className="text-xs font-black uppercase tracking-wider text-slate-800">
                   Savdolar Ro‘yxati ({todaySalesList.length})
                 </h4>
-                <span className="text-[11px] font-bold text-slate-400">
-                  {today}
+                <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                  Bugun
                 </span>
               </div>
               <div className="mt-3 space-y-2 max-h-56 overflow-y-auto pr-1">
                 {todaySalesList.length === 0 ? (
-                  <div className="text-xs text-slate-400 text-center py-6">
+                  <div className="text-xs text-slate-500 dark:text-slate-300 text-center py-6">
                     Bugungi savdolar mavjud emas
                   </div>
                 ) : (
                   todaySalesList.map((sale, idx) => (
                     <div key={sale.id || idx} className="flex items-center justify-between p-2 rounded-xl hover:bg-slate-50 text-xs border border-slate-100">
                       <div className="flex items-center space-x-2.5 truncate">
-                        <span className="px-2 py-1 bg-slate-100 text-slate-700 font-extrabold text-[10px] rounded-lg shrink-0">
-                          {sale.time || 'Bugun'}
+                        <span
+                          data-testid="today-sale-hour-badge"
+                          className="px-2 py-1 bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 font-extrabold text-[10px] rounded-lg shrink-0"
+                        >
+                          {formatHourOnlyLabel(sale)}
                         </span>
                         <div className="truncate">
                           <span className="font-bold text-slate-900 block truncate">{sale.product}</span>
-                          <span className="text-[10px] text-slate-400 block truncate">
+                          <span className="text-[10px] text-slate-600 dark:text-slate-300 block truncate">
                             {sale.qty} {sale.unit || 'dona'} • {sale.seller || 'Sotuvchi'}
                           </span>
                         </div>
@@ -904,10 +908,57 @@ export const Dashboard = ({ setActiveTab }) => {
                           {Number(sale.total).toLocaleString()} so‘m
                         </span>
                         <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md ${
-                          sale.paymentType === 'Karta' ? 'bg-blue-50 text-blue-600' : 'bg-emerald-50 text-emerald-600'
+                          sale.paymentType === 'Karta'
+                            ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300'
+                            : (sale.paymentType === "Pul o'tkazmasi" || sale.paymentType === 'Pul o‘tkazmasi')
+                            ? 'bg-violet-50 dark:bg-violet-950/50 text-violet-700 dark:text-violet-300'
+                            : 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300'
                         }`}>
-                          {sale.paymentType || 'Naqd'}
+                          {sale.paymentType === 'Pul o‘tkazmasi' ? "Pul o'tkazmasi" : (sale.paymentType || 'Naqd')}
                         </span>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+
+            {/* 3. Bugungi Xarajatlar Ro'yxati */}
+            <div data-testid="today-modal-expenses-list" className="border border-slate-200/80 rounded-2xl p-4 bg-white">
+              <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+                <h4 className="text-xs font-black uppercase tracking-wider text-slate-800">
+                  Bugungi Xarajatlar ({todayExpensesList.length})
+                </h4>
+                <span className="text-[11px] font-bold text-rose-700 dark:text-rose-300">
+                  {todayExpensesTotal.toLocaleString()} so‘m
+                </span>
+              </div>
+              <div className="mt-3 space-y-2 max-h-56 overflow-y-auto pr-1">
+                {todayExpensesList.length === 0 ? (
+                  <div className="text-xs text-slate-500 dark:text-slate-300 text-center py-6">
+                    Bugun xarajat kiritilmagan
+                  </div>
+                ) : (
+                  todayExpensesList.map((exp, idx) => (
+                    <div key={exp.id || idx} className="flex items-center justify-between p-2 rounded-xl hover:bg-slate-50 text-xs border border-slate-100">
+                      <div className="flex items-center space-x-2.5 truncate">
+                        <span
+                          data-testid="today-expense-hour-badge"
+                          className="px-2 py-1 bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200 font-extrabold text-[10px] rounded-lg shrink-0"
+                        >
+                          {formatHourOnlyLabel(exp)}
+                        </span>
+                        <div className="truncate">
+                          <span className="font-bold text-slate-900 block truncate">
+                            {exp.name || exp.description || exp.title || exp.category || 'Xarajat'}
+                          </span>
+                          <span className="text-[10px] text-slate-600 dark:text-slate-300 block truncate">
+                            {exp.paymentType || exp.category || 'Naqd'}{exp.note ? ` • ${exp.note}` : ''}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="font-extrabold text-rose-700 dark:text-rose-300 shrink-0">
+                        -{Number(exp.amount || 0).toLocaleString()} so‘m
                       </div>
                     </div>
                   ))
@@ -989,14 +1040,14 @@ export const Dashboard = ({ setActiveTab }) => {
               {/* Tile 4: Buyurtma qo'shish */}
               <button
                 onClick={() => setQuickModalType('order')}
-                className="bg-purple-50/80 hover:bg-purple-100 p-4 rounded-2xl text-center border border-purple-100 transition-all group flex flex-col items-center justify-center space-y-2 cursor-pointer"
+                className="bg-purple-50/80 dark:bg-purple-950/35 hover:bg-purple-100 dark:hover:bg-purple-950/55 p-4 rounded-2xl text-center border border-purple-100 dark:border-purple-700/40 transition-all group flex flex-col items-center justify-center space-y-2 cursor-pointer"
               >
                 <div className="w-11 h-11 rounded-2xl bg-purple-500 text-white flex items-center justify-center shadow-md shadow-purple-500/20 group-hover:scale-105 transition-transform">
                   <ShoppingBag className="w-5 h-5 stroke-[2.2]" />
                 </div>
                 <div>
                   <div className="text-xs font-black text-slate-900">{t('addOrderAction', 'Buyurtma qo‘shish')}</div>
-                  <div className="text-[10px] font-semibold text-purple-600">{t('addOrderSubtitle', 'Yangi buyurtma')}</div>
+                  <div className="text-[10px] font-semibold text-purple-700 dark:text-purple-300">{t('addOrderSubtitle', 'Yangi buyurtma')}</div>
                 </div>
               </button>
             </div>
@@ -1024,7 +1075,7 @@ export const Dashboard = ({ setActiveTab }) => {
 
               <div className="mt-3.5 space-y-3">
                 {visibleActivities.length === 0 ? (
-                  <div className="text-xs text-slate-400 text-center py-6">
+                  <div className="text-xs text-slate-500 dark:text-slate-300 text-center py-6">
                     {t('noRecentActivities', 'Harakatlar tarixi bo‘sh')}
                   </div>
                 ) : (
@@ -1038,10 +1089,10 @@ export const Dashboard = ({ setActiveTab }) => {
                         </div>
                         <div>
                           <span className="font-bold text-slate-900 mr-2">{act.user}</span>
-                          <span className="text-[11px] font-medium text-slate-500">{act.detail}</span>
+                          <span className="text-[11px] font-medium text-slate-600 dark:text-slate-300">{act.detail}</span>
                         </div>
                       </div>
-                      <div className="text-[11px] font-semibold text-slate-400 shrink-0">{act.time}</div>
+                      <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 shrink-0">{act.time}</div>
                     </div>
                   ))
                 )}
@@ -1091,8 +1142,8 @@ export const Dashboard = ({ setActiveTab }) => {
                       ></span>
                       <span className="text-slate-700 font-semibold truncate max-w-[100px]">{item.name}</span>
                     </div>
-                    <span className="text-[11px] font-bold text-slate-500">
-                      {item.value} <span className="text-slate-400 font-normal">({item.percentage})</span>
+                    <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                      {item.value} <span className="text-slate-600 dark:text-slate-300 font-normal">({item.percentage})</span>
                     </span>
                   </div>
                 ))}

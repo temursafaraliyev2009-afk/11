@@ -20,6 +20,7 @@ import { useLanguage } from '../context/LanguageContext';
 import { useToast } from '../context/ToastContext';
 import { QuickActionModal } from '../components/QuickActionModal';
 import { StoreIcon } from '../components/StoreIcon';
+import { ORDER_STATUS, normalizeOrderStatus, isOrderDelivered, isOrderCancelled } from '../utils/orderStatusUtils';
 
 export const Orders = () => {
   const {
@@ -27,6 +28,7 @@ export const Orders = () => {
     updateOrderStatus,
     deleteOrder,
     currentStore,
+    currentUserId,
     storeConfig,
     searchTargetItem,
     setSearchTargetItem,
@@ -34,7 +36,7 @@ export const Orders = () => {
     setItemPendingDelete
   } = useStore();
   const { t } = useLanguage();
-  const { notifyInfo, notifyDelete, notifySuccess, showUndoDelete } = useToast();
+  const { notifyInfo, notifyDelete, notifySuccess, notifyError, showUndoDelete } = useToast();
 
   const [searchQuery, setSearchQuery] = useState('');
   const [filterStatus, setFilterStatus] = useState('all'); // 'all' | 'Hali yo‘lda' | 'Yetkazildi'
@@ -55,8 +57,8 @@ export const Orders = () => {
 
   // Statistics
   const totalOrdersCount = activeOrders.length;
-  const onTheWayCount = activeOrders.filter(o => o.status !== 'Yetkazildi' && o.status !== 'Bekor qilindi').length;
-  const deliveredCount = activeOrders.filter(o => o.status === 'Yetkazildi').length;
+  const onTheWayCount = activeOrders.filter(o => !isOrderDelivered(o.status) && !isOrderCancelled(o.status)).length;
+  const deliveredCount = activeOrders.filter(o => isOrderDelivered(o.status)).length;
   const totalOrderSum = activeOrders.reduce((sum, o) => sum + (Number(o.total) || 0), 0);
 
   const filteredOrders = activeOrders.filter(o => {
@@ -71,29 +73,31 @@ export const Orders = () => {
                           idStr.toLowerCase().includes(q);
 
     let matchesFilter = true;
-    if (filterStatus === 'Hali yo‘lda') {
-      matchesFilter = o.status !== 'Yetkazildi' && o.status !== 'Bekor qilindi';
-    } else if (filterStatus === 'Yetkazildi') {
-      matchesFilter = o.status === 'Yetkazildi';
+    if (filterStatus === ORDER_STATUS.ON_THE_WAY) {
+      matchesFilter = !isOrderDelivered(o.status) && !isOrderCancelled(o.status);
+    } else if (filterStatus === ORDER_STATUS.DELIVERED) {
+      matchesFilter = isOrderDelivered(o.status);
     }
 
     return matchesSearch && matchesFilter;
   });
 
   const getStatusBadge = (status) => {
-    if (status === 'Yetkazildi') {
+    const norm = normalizeOrderStatus(status);
+    if (norm === ORDER_STATUS.DELIVERED) {
       return 'bg-emerald-50 text-emerald-700 border border-emerald-200';
     }
-    if (status === 'Bekor qilindi') {
+    if (norm === ORDER_STATUS.CANCELLED) {
       return 'bg-rose-50 text-rose-700 border border-rose-200';
     }
     return 'bg-amber-50 text-amber-700 border border-amber-200';
   };
 
   const getStatusLabel = (status) => {
-    if (status === 'Yetkazildi') return t('orderStatusDelivered', 'Yetkazildi');
-    if (status === 'Bekor qilindi') return t('orderStatusCancelled', 'Bekor qilindi');
-    return t('orderStatusOnTheWay', 'Hali yo‘lda');
+    const norm = normalizeOrderStatus(status);
+    if (norm === ORDER_STATUS.DELIVERED) return t('orderStatusDelivered', ORDER_STATUS.DELIVERED);
+    if (norm === ORDER_STATUS.CANCELLED) return t('orderStatusCancelled', ORDER_STATUS.CANCELLED);
+    return t('orderStatusOnTheWay', ORDER_STATUS.ON_THE_WAY);
   };
 
   const storeType = currentStore?.type || storeConfig?.id || 'food';
@@ -105,11 +109,11 @@ export const Orders = () => {
         <div>
           <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight flex items-center gap-3">
             <span>{t('ordersPageTitle', 'BUYURTMALAR')}</span>
-            <span className="text-xs font-black px-3 py-1 bg-purple-50 text-purple-700 rounded-xl border border-purple-200 shadow-xs">
+            <span className="text-xs font-black px-3 py-1 bg-purple-50 dark:bg-purple-950/50 text-purple-700 dark:text-purple-200 rounded-xl border border-purple-200 dark:border-purple-700/50 shadow-xs">
               {currentStore?.name || storeConfig?.name || ''}
             </span>
           </h1>
-          <p className="text-xs font-medium text-slate-400 mt-1">
+          <p className="text-xs font-medium text-slate-600 dark:text-slate-300 mt-1">
             Buyurtmalar holati va yetkazib berilishini kuzating.
           </p>
         </div>
@@ -128,11 +132,11 @@ export const Orders = () => {
         {/* Card 1: Jami buyurtmalar */}
         <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-purple-200 transition-all flex items-center justify-between group">
           <div className="space-y-1">
-            <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 block">
+            <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
               {t('statTotalOrders', 'Jami buyurtmalar')}
             </span>
             <div className="text-2xl sm:text-[26px] font-black text-slate-900 tracking-tight">
-              {totalOrdersCount} <span className="text-sm font-bold text-slate-400">{t('itemsUnit', 'ta')}</span>
+              {totalOrdersCount} <span className="text-sm font-bold text-slate-600 dark:text-slate-300">{t('itemsUnit', 'ta')}</span>
             </div>
           </div>
           <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-purple-600 to-indigo-600 text-white flex items-center justify-center shadow-lg shadow-purple-600/25 shrink-0 group-hover:scale-105 transition-transform">
@@ -143,11 +147,11 @@ export const Orders = () => {
         {/* Card 2: Hali yo'lda */}
         <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-amber-200 transition-all flex items-center justify-between group">
           <div className="space-y-1">
-            <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 block">
+            <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
               {t('statOnTheWay', 'Hali yo‘lda')}
             </span>
             <div className="text-2xl sm:text-[26px] font-black text-amber-600 tracking-tight">
-              {onTheWayCount} <span className="text-sm font-bold text-amber-500">{t('itemsUnit', 'ta')}</span>
+              {onTheWayCount} <span className="text-sm font-bold text-amber-700 dark:text-amber-300">{t('itemsUnit', 'ta')}</span>
             </div>
           </div>
           <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-amber-500 to-amber-600 text-white flex items-center justify-center shadow-lg shadow-amber-500/25 shrink-0 group-hover:scale-105 transition-transform">
@@ -158,11 +162,11 @@ export const Orders = () => {
         {/* Card 3: Yetkazildi */}
         <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-emerald-200 transition-all flex items-center justify-between group">
           <div className="space-y-1">
-            <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 block">
+            <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
               {t('statDelivered', 'Yetkazildi')}
             </span>
             <div className="text-2xl sm:text-[26px] font-black text-emerald-600 tracking-tight">
-              {deliveredCount} <span className="text-sm font-bold text-emerald-600/70">{t('itemsUnit', 'ta')}</span>
+              {deliveredCount} <span className="text-sm font-bold text-emerald-700 dark:text-emerald-300">{t('itemsUnit', 'ta')}</span>
             </div>
           </div>
           <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white flex items-center justify-center shadow-lg shadow-emerald-500/25 shrink-0 group-hover:scale-105 transition-transform">
@@ -173,11 +177,11 @@ export const Orders = () => {
         {/* Card 4: Jami summa */}
         <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-blue-200 transition-all flex items-center justify-between group">
           <div className="space-y-1">
-            <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 block">
+            <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
               {t('statTotalOrderSum', 'Jami buyurtma summasi')}
             </span>
             <div className="text-2xl sm:text-[26px] font-black text-slate-900 tracking-tight">
-              {totalOrderSum.toLocaleString()} <span className="text-sm font-bold text-slate-400">{t('sum', 'so‘m')}</span>
+              {totalOrderSum.toLocaleString()} <span className="text-sm font-bold text-slate-600 dark:text-slate-300">{t('sum', 'so‘m')}</span>
             </div>
           </div>
           <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white flex items-center justify-center shadow-lg shadow-blue-600/25 shrink-0 group-hover:scale-105 transition-transform">
@@ -254,7 +258,7 @@ export const Orders = () => {
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs sm:text-sm font-sans">
             <thead>
-              <tr className="bg-slate-50/90 text-slate-400 font-extrabold uppercase text-[11px] tracking-wider border-b border-slate-200/80">
+              <tr className="bg-slate-50/90 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300 font-extrabold uppercase text-[11px] tracking-wider border-b border-slate-200/80 dark:border-slate-700/80">
                 <th className="py-4 px-6">{t('colOrderId', 'Buyurtma ID')}</th>
                 <th className="py-4 px-6">{t('colOrderProduct', 'Mahsulot')}</th>
                 <th className="py-4 px-6">{t('colOrderSupplier', 'Yetkazib beruvchi')}</th>
@@ -269,7 +273,7 @@ export const Orders = () => {
             <tbody className="divide-y divide-slate-100 font-medium">
               {filteredOrders.length === 0 ? (
                 <tr>
-                  <td colSpan="9" className="text-center py-16 text-slate-400 font-semibold text-sm">
+                  <td colSpan="9" className="text-center py-16 text-slate-500 dark:text-slate-300 font-semibold text-sm">
                     {t('error', 'Hech qanday buyurtma topilmadi')}
                   </td>
                 </tr>
@@ -279,7 +283,7 @@ export const Orders = () => {
                     <td className="py-4 px-6 font-mono font-bold text-blue-600 text-xs">
                       {o.id}
                       {o.type === 'customer' && (
-                        <span className="block mt-1 text-[10px] font-bold text-purple-700 bg-purple-50 border border-purple-200 px-2 py-0.5 rounded-lg w-fit">
+                        <span className="block mt-1 text-[10px] font-bold text-purple-700 dark:text-purple-200 bg-purple-50 dark:bg-purple-950/50 border border-purple-200 dark:border-purple-700/50 px-2 py-0.5 rounded-lg w-fit">
                           {t('onlineStoreBadge', 'Onlayn Do‘kon')}
                         </span>
                       )}
@@ -295,7 +299,7 @@ export const Orders = () => {
                             {o.product || (Array.isArray(o.items) && o.items.length > 0 ? o.items.map(i => `${i.name} (x${i.quantity || 1})`).join(', ') : t('orderNumber', 'Buyurtma'))}
                           </div>
                           {o.deliveryAddress && (
-                            <div className="text-[11px] text-slate-400 mt-0.5">
+                            <div className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
                               {o.deliveryAddress}
                             </div>
                           )}
@@ -305,11 +309,11 @@ export const Orders = () => {
 
                     <td className="py-4 px-6">
                       <div className="flex items-center space-x-2 text-slate-700 font-semibold">
-                        <Building className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                        <Building className="w-3.5 h-3.5 text-slate-500 dark:text-slate-300 shrink-0" />
                         <span>{o.supplier || o.customerName || t('supplierOrCustomer', 'Ta’minotchi / Xaridor')}</span>
                       </div>
                       {o.phone && (
-                        <div className="text-[11px] text-slate-400 pl-5">
+                        <div className="text-[11px] text-slate-600 dark:text-slate-300 pl-5">
                           {o.phone}
                         </div>
                       )}
@@ -333,19 +337,28 @@ export const Orders = () => {
                       })() : <span className="text-slate-300">—</span>}
                     </td>
 
-                    <td className="py-4 px-6">
-                      <span className={`text-xs font-bold px-3 py-1.5 rounded-xl border ${getStatusBadge(o.status)}`}>
+                    <td className="py-4 px-6 whitespace-nowrap">
+                      <span
+                        data-testid={`order-status-badge-${o.id}`}
+                        className={`inline-flex items-center whitespace-nowrap text-xs font-bold px-3 py-1.5 rounded-xl border ${getStatusBadge(o.status)}`}
+                      >
                         {getStatusLabel(o.status)}
                       </span>
                     </td>
 
                     <td className="py-4 px-6 text-right">
                       <div className="flex items-center justify-end gap-1.5">
-                        {o.status !== 'Yetkazildi' && o.status !== 'Bekor qilindi' && (
+                        {!isOrderDelivered(o.status) && !isOrderCancelled(o.status) && (
                           <button
-                            onClick={() => {
-                              updateOrderStatus(o.id, 'Yetkazildi');
-                              notifySuccess(t('orderDelivered', 'Qabul qilindi'), `Buyurtma #${o.id} yetkazildi deb belgilandi.`);
+                            onClick={async () => {
+                              try {
+                                const res = await updateOrderStatus(o.id, 'Yetkazildi');
+                                if (res?._syncStatus !== 'queued') {
+                                  notifySuccess(t('orderDelivered', 'Qabul qilindi'), `Buyurtma #${o.id} yetkazildi deb belgilandi.`);
+                                }
+                              } catch (err) {
+                                notifyError('Xatolik', err?.message || 'Buyurtma holatini saqlab bo‘lmadi.');
+                              }
                             }}
                             className="p-2 rounded-xl text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 transition-colors cursor-pointer font-bold text-base leading-none"
                             title="Qabul qildim"
@@ -411,12 +424,18 @@ export const Orders = () => {
                       title: 'Buyurtma o‘chirilmoqda...',
                       seconds: 5,
                       successMessage: 'Buyurtma muvaffaqiyatli o‘chirildi.',
+                      persistMeta: {
+                        userId: currentUserId,
+                        storeId: currentStore?.id,
+                        entityType: 'orders',
+                        itemId: targetOrder.id
+                      },
                       onUndo: () => {
                         setItemPendingDelete(targetOrder.id, false);
                       },
                       onCommit: async () => {
                         try {
-                          deleteOrder(targetOrder.id);
+                          await deleteOrder(targetOrder.id);
                           setItemPendingDelete(targetOrder.id, false);
                         } catch (err) {
                           setItemPendingDelete(targetOrder.id, false);

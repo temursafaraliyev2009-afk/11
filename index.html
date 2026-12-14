@@ -3,6 +3,9 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/logo.svg" />
+    <link rel="apple-touch-icon" href="/logo.svg" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="theme-color" content="#2563EB" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>SAVATCHI — Zamonaviy Onlayn Bozor & Tezkor Yetkazish</title>
     <meta name="description" content="Savatchi - O'zbekistondagi eng qulay, arzon va tezkor onlayn bozoringiz. Mahsulotlar, mevalar, maishiy texnika va kiyim-kechaklar yetkazib berish." />
@@ -13,11 +16,17 @@
     <script>
       (function() {
         try {
-          var t = localStorage.getItem('savatchi_theme') || 'light';
-          if (t === 'dark') {
-            document.documentElement.classList.add('dark');
-          } else if (t === 'evening') {
-            document.documentElement.classList.add('dark', 'evening');
+          var t = localStorage.getItem('savatchi_theme') || 'day';
+          var root = document.documentElement;
+          if (t === 'night' || t === 'dark') {
+            root.classList.add('dark', 'theme-night');
+            root.setAttribute('data-theme', 'night');
+          } else if (t === 'twilight' || t === 'evening') {
+            root.classList.add('dark', 'theme-twilight');
+            root.setAttribute('data-theme', 'twilight');
+          } else {
+            root.classList.add('theme-day');
+            root.setAttribute('data-theme', 'day');
           }
         } catch (e) {}
       })();

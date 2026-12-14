@@ -18,7 +18,10 @@ export const isReturnedSale = (sale) => {
     sale.isReturned === true ||
     sale.status === 'Qaytarilgan' ||
     sale.status === 'Bekor qilingan' ||
-    sale.status === 'Qaytarildi'
+    sale.status === 'Qaytarildi' ||
+    sale.status === 'cancelled' ||
+    sale.status === 'returned' ||
+    sale.status === 'failed'
   );
 };
 
@@ -181,6 +184,95 @@ export const calculateGrowthMetrics = (current = 0, previous = 0) => {
  * @param {Array} productsList - Available products in store inventory
  * @returns {Object} Financial metrics object
  */
+export const isTransferPaymentType = (paymentType) => {
+  if (!paymentType) return false;
+  const norm = String(paymentType).trim();
+  return (
+    norm === "Pul o'tkazmasi" ||
+    norm === 'Pul o‘tkazmasi' ||
+    norm === "O'tkazma" ||
+    norm === 'O‘tkazma' ||
+    norm === "Bank o'tkazmasi" ||
+    norm === 'Bank o‘tkazmasi'
+  );
+};
+
+/**
+ * Aralash (bir nechta to'lov usuli qatnashgan) savdolarda har bir to'lov usuliga
+ * to'g'ri keladigan haqiqiy to'lov qismini ajratib beradi.
+ */
+const extractSplitPaymentBreakdown = (sale, fallbackTotal = 0) => {
+  if (Array.isArray(sale?.payments) && sale.payments.length > 0) {
+    let cash = 0;
+    let card = 0;
+    let transfer = 0;
+    let totalReceipt = 0;
+    for (const p of sale.payments) {
+      const amt = Math.max(0, Number(p?.amount) || 0);
+      if (amt <= 0) continue;
+      const method = String(p?.paymentType || p?.method || p?.type || '').trim();
+      if (method === 'Nasiya') continue;
+      totalReceipt += amt;
+      if (method === 'Karta') card += amt;
+      else if (isTransferPaymentType(method)) transfer += amt;
+      else cash += amt;
+    }
+    if (totalReceipt > 0) {
+      return { isSplit: true, cash, card, transfer, totalReceipt };
+    }
+  }
+
+  const pb = sale?.paymentBreakdown;
+  if (pb && typeof pb === 'object' && !Array.isArray(pb)) {
+    const cash = Math.max(0, Number(pb.cash ?? pb.Naqd ?? pb.naqd ?? 0) || 0);
+    const card = Math.max(0, Number(pb.card ?? pb.Karta ?? pb.karta ?? 0) || 0);
+    const transfer = Math.max(0, Number(pb.transfer ?? pb["Pul o'tkazmasi"] ?? pb['Pul o‘tkazmasi'] ?? 0) || 0);
+    const totalReceipt = cash + card + transfer;
+    if (totalReceipt > 0) {
+      return { isSplit: true, cash, card, transfer, totalReceipt };
+    }
+  }
+
+  return { isSplit: false, cash: 0, card: 0, transfer: 0, totalReceipt: fallbackTotal };
+};
+
+/**
+ * Berilgan savdolar ro'yxatida nechta XIL turdagi (noyob productId bo'yicha)
+ * mahsulot sotilganini hisoblaydi. Bekor qilingan, qaytarilgan va qarz undiruvi
+ * yozuvlari hamda bepul bonuslar hisobga olinmaydi.
+ */
+export const countUniqueSoldProducts = (salesList = []) => {
+  if (!Array.isArray(salesList) || salesList.length === 0) return 0;
+  const uniqueKeys = new Set();
+
+  for (const sale of salesList) {
+    if (!sale || isReturnedSale(sale) || isDebtCollectionSale(sale)) continue;
+    const hasItems = Array.isArray(sale.items) && sale.items.length > 0;
+    if (hasItems) {
+      for (const it of sale.items) {
+        if (!it || it.isBonus) continue;
+        const pid = it.productId !== undefined && it.productId !== null ? String(it.productId).trim() : '';
+        if (pid) {
+          uniqueKeys.add(`id:${pid}`);
+        } else {
+          const fallbackName = String(it.productName || it.product || '').trim().toLowerCase();
+          if (fallbackName) uniqueKeys.add(`name:${fallbackName}`);
+        }
+      }
+    } else {
+      const pid = sale.productId !== undefined && sale.productId !== null ? String(sale.productId).trim() : '';
+      if (pid) {
+        uniqueKeys.add(`id:${pid}`);
+      } else {
+        const fallbackName = String(sale.product || sale.productName || '').trim().toLowerCase();
+        if (fallbackName) uniqueKeys.add(`name:${fallbackName}`);
+      }
+    }
+  }
+
+  return uniqueKeys.size;
+};
+
 export const getSaleFinancials = (sale, productsList = []) => {
   if (!sale) {
     return {
@@ -191,6 +283,7 @@ export const getSaleFinancials = (sale, productsList = []) => {
       cashReceipt: 0,
       cashSales: 0,
       cardSales: 0,
+      transferSales: 0,
       isLoss: false,
       isProfit: false,
       qty: 0,
@@ -213,6 +306,7 @@ export const getSaleFinancials = (sale, productsList = []) => {
       cashReceipt: 0,
       cashSales: 0,
       cardSales: 0,
+      transferSales: 0,
       isLoss: false,
       isProfit: false,
       qty: 0,
@@ -232,6 +326,7 @@ export const getSaleFinancials = (sale, productsList = []) => {
       : (Number(sale.price) || 0);
 
     const isCard = sale.paymentType === 'Karta';
+    const isTransfer = !isCard && isTransferPaymentType(sale.paymentType);
 
     return {
       revenue: 0, // Tovar realizatsiyasi tushumiga kirmaydi
@@ -239,8 +334,9 @@ export const getSaleFinancials = (sale, productsList = []) => {
       profit: 0,
       grossProfit: 0,
       cashReceipt: collectedAmount, // Faqat haqiqiy kassa kirimi
-      cashSales: isCard ? 0 : collectedAmount,
+      cashSales: (!isCard && !isTransfer) ? collectedAmount : 0,
       cardSales: isCard ? collectedAmount : 0,
+      transferSales: isTransfer ? collectedAmount : 0,
       isLoss: false,
       isProfit: false,
       qty: 0,     // Tovar sotuvi soniga kirmaydi
@@ -254,32 +350,50 @@ export const getSaleFinancials = (sale, productsList = []) => {
   }
 
   // 3. Haqiqiy tovar savdosi (Merchandise Sale)
+  // Muhim: Bonus mahsulotlar (isBonus === true) pullik savdo tushumiga ham, sotilgan pullik miqdorga ham,
+  // yalpi foyda / tannarx auditiga ham qo'shilmaydi (bepul berilgan deb saqlanadi).
   const isContract = isInstallmentContractSale(sale);
   const hasItems = Array.isArray(sale.items) && sale.items.length > 0;
+  const paidItems = hasItems ? sale.items.filter(it => !it?.isBonus) : [];
+  const hasPaidItems = hasItems && paidItems.length > 0;
+  const isBonusOnlyItems = hasItems && paidItems.length === 0;
+
   const qty = hasItems
-    ? sale.items.reduce((sum, it) => sum + (Number(it.qty) || 0), 0)
+    ? paidItems.reduce((sum, it) => sum + (Number(it.qty) || 0), 0)
     : (Number(sale.qty) || 1);
-  const itemsRevenue = hasItems
-    ? sale.items.reduce((sum, it) => sum + (it.total !== undefined && !isNaN(Number(it.total)) ? Number(it.total) : (Number(it.price) || 0) * (Number(it.qty) || 1)), 0)
-    : null;
-  const revenue = sale.total !== undefined && sale.total !== null && !isNaN(Number(sale.total))
-    ? Number(sale.total)
-    : (hasItems ? itemsRevenue : (Number(sale.price) || 0) * qty);
+  const itemsRevenue = hasPaidItems
+    ? paidItems.reduce((sum, it) => sum + (it.total !== undefined && !isNaN(Number(it.total)) ? Number(it.total) : (Number(it.price) || 0) * (Number(it.qty) || 1)), 0)
+    : 0;
+  const revenue = isBonusOnlyItems
+    ? 0
+    : (sale.total !== undefined && sale.total !== null && !isNaN(Number(sale.total))
+      ? Number(sale.total)
+      : (hasItems ? itemsRevenue : (Number(sale.price) || 0) * qty));
 
   // MUHIM: Muddatli savdo shartnomasida umumiy summa (masalan 6 000 000 so‘m) tovar realizatsiyasi hisoblanadi,
   // lekin kassa kirimi ZERO (0). Kassa kirimi faqat haqiqiy qabul qilingan boshlang‘ich va keyingi to‘lovlardan hisoblanadi!
   let cashReceipt = 0;
   let cashSales = 0;
   let cardSales = 0;
+  let transferSales = 0;
 
   if (!isContract && sale.paymentType !== 'Nasiya') {
-    if (sale.paymentType === 'Karta') {
-      cashReceipt = revenue;
-      cardSales = revenue;
+    const split = extractSplitPaymentBreakdown(sale, revenue);
+    if (split.isSplit) {
+      cashReceipt = split.totalReceipt;
+      cashSales = split.cash;
+      cardSales = split.card;
+      transferSales = split.transfer;
     } else {
-      // 'Naqd' yoki sukut bo'yicha
       cashReceipt = revenue;
-      cashSales = revenue;
+      if (sale.paymentType === 'Karta') {
+        cardSales = revenue;
+      } else if (isTransferPaymentType(sale.paymentType)) {
+        transferSales = revenue;
+      } else {
+        // 'Naqd' yoki sukut bo'yicha
+        cashSales = revenue;
+      }
     }
   }
 
@@ -288,10 +402,14 @@ export const getSaleFinancials = (sale, productsList = []) => {
   let exactTotalCostFromItems = null;
   let costStatus = 'unknown';
 
-  if (hasItems) {
+  if (isBonusOnlyItems) {
+    exactTotalCostFromItems = 0;
+    unitCost = 0;
+    costStatus = 'exact';
+  } else if (hasPaidItems) {
     let allItemsExact = true;
     let totalCostAcc = 0;
-    for (const it of sale.items) {
+    for (const it of paidItems) {
       const itQty = Number(it.qty) || 1;
       if (it.costPrice !== undefined && it.costPrice !== null && !isNaN(Number(it.costPrice)) && Number(it.costPrice) >= 0) {
         totalCostAcc += Number(it.costPrice) * itQty;
@@ -357,6 +475,7 @@ export const getSaleFinancials = (sale, productsList = []) => {
     cashReceipt,
     cashSales,
     cardSales,
+    transferSales,
     isLoss,
     isProfit,
     qty,
@@ -390,6 +509,7 @@ export const aggregateSalesFinancials = (salesList = [], productsList = [], maxD
       cashReceipts: 0,
       cashSales: 0,
       cardSales: 0,
+      transferSales: 0,
       cost: 0,
       auditedCost: 0,
       profit: 0,
@@ -415,6 +535,7 @@ export const aggregateSalesFinancials = (salesList = [], productsList = [], maxD
   let totalCashReceipts = 0;
   let totalCashSales = 0;
   let totalCardSales = 0;
+  let totalTransferSales = 0;
   let totalAuditedCost = 0;
   let totalAuditedRevenue = 0;
   let totalAuditedProfit = 0;
@@ -441,6 +562,7 @@ export const aggregateSalesFinancials = (salesList = [], productsList = [], maxD
       totalCashReceipts += fin.cashReceipt;
       totalCashSales += (fin.cashSales || 0);
       totalCardSales += (fin.cardSales || 0);
+      totalTransferSales += (fin.transferSales || 0);
       totalCollectionsCount += 1;
       totalCollectionsAmount += fin.cashReceipt;
       continue;
@@ -451,6 +573,7 @@ export const aggregateSalesFinancials = (salesList = [], productsList = [], maxD
     totalCashReceipts += fin.cashReceipt;
     totalCashSales += (fin.cashSales || 0);
     totalCardSales += (fin.cardSales || 0);
+    totalTransferSales += (fin.transferSales || 0);
     validSalesCount += 1;
     totalItemsSold += fin.qty;
 
@@ -493,6 +616,7 @@ export const aggregateSalesFinancials = (salesList = [], productsList = [], maxD
     cashReceipts: totalCashReceipts,
     cashSales: totalCashSales,
     cardSales: totalCardSales,
+    transferSales: totalTransferSales,
     cost: totalAuditedCost,
     auditedCost: totalAuditedCost,
     profit: totalAuditedProfit,
@@ -688,45 +812,43 @@ export const buildPeriodFinancialReports = (sales = [], products = [], reference
   const validSales = (Array.isArray(sales) ? sales : []).filter(s => {
     if (!s) return false;
     if (isReturnedSale(s)) return false;
-    const sDate = s.date || todayStr;
-    if (sDate > todayStr) return false;
+    const sDate = s.date
+      ? getLocalDateString(s.date)
+      : (s.createdAt ? getLocalDateString(s.createdAt) : todayStr);
+    if (!sDate || sDate > todayStr) return false;
     return true;
   });
 
   // ──────────────────────────────────────────────────────────────────────────
-  // 1. BUGUN: joriy kunning to'liq ma'lumotlari
+  // 1. BUGUN: joriy kunning to'liq 24 soatlik davri (00:00 inclusive - ertangi 00:00 exclusive, Asia/Tashkent)
   // ──────────────────────────────────────────────────────────────────────────
-  const todaySales = validSales.filter(s => (s.date === todayStr || !s.date));
-  const todayHours = [
-    { label: '08:00', startHour: 8, endHour: 9 },
-    { label: '10:00', startHour: 10, endHour: 11 },
-    { label: '12:00', startHour: 12, endHour: 13 },
-    { label: '14:00', startHour: 14, endHour: 15 },
-    { label: '16:00', startHour: 16, endHour: 17 },
-    { label: '18:00', startHour: 18, endHour: 19 },
-    { label: '20:00', startHour: 20, endHour: 23 },
-  ];
+  const resolveSaleDateStr = (s) => {
+    if (s.date) return getLocalDateString(s.date);
+    if (s.createdAt) return getLocalDateString(s.createdAt);
+    return todayStr;
+  };
+  const resolveSaleHourTashkent = (s) => {
+    if (s?.time !== undefined && s?.time !== null && String(s.time).trim() !== '') {
+      const h = parseInt(String(s.time).trim().split(':')[0], 10);
+      if (!isNaN(h) && h >= 0 && h <= 23) return h;
+    }
+    if (s?.date && typeof s.date === 'string' && s.date.includes('T')) {
+      return getTashkentHour(s.date);
+    }
+    if (s?.createdAt) {
+      return getTashkentHour(s.createdAt);
+    }
+    return 12;
+  };
+
+  const todaySales = validSales.filter(s => resolveSaleDateStr(s) === todayStr);
+  const todayHours = Array.from({ length: 24 }, (_, hour) => ({
+    hour,
+    label: `${String(hour).padStart(2, '0')}:00`
+  }));
 
   const todayChartData = todayHours.map((slot) => {
-    // Kelajak soatlar uchun grafikda qat'iy 0 ko'rsatiladi
-    if (slot.startHour > currentHour) {
-      return {
-        label: slot.label,
-        fullDate: `Bugun, ${slot.label}`,
-        savdo: 0,
-        foyda: 0,
-        xarajat: 0,
-        isLoss: false
-      };
-    }
-
-    const slotSales = todaySales.filter(s => {
-      const h = parseInt((s.time || '12:00').split(':')[0], 10);
-      if (isNaN(h)) return slot.startHour === 12;
-      if (slot.startHour === 8 && h < 8) return true;
-      if (slot.startHour === 20 && h >= 20) return true;
-      return h >= slot.startHour && h <= slot.endHour;
-    });
+    const slotSales = todaySales.filter(s => resolveSaleHourTashkent(s) === slot.hour);
     const slotFin = aggregateSalesFinancials(slotSales, products, todayStr);
 
     return {
@@ -761,13 +883,15 @@ export const buildPeriodFinancialReports = (sales = [], products = [], reference
   // 2. HAFTA: Current week breakdown (Dushanba - Yakshanba, Asia/Tashkent)
   // ──────────────────────────────────────────────────────────────────────────
   const dayNames = ['Dush', 'Sesh', 'Chor', 'Pay', 'Jum', 'Shan', 'Yak'];
-  const currentDayOfWeek = (now.getDay() + 6) % 7; // 0=Monday, 6=Sunday
-  const weekStartStr = getOffsetDateString(-currentDayOfWeek, now);
-  const weekEndStr = getOffsetDateString(6 - currentDayOfWeek, now);
+  const [tYear, tMonth, tDay] = todayStr.split('-').map(Number);
+  const tashkentUtcDate = new Date(Date.UTC(tYear, tMonth - 1, tDay));
+  const currentDayOfWeek = (tashkentUtcDate.getUTCDay() + 6) % 7; // 0=Monday, 6=Sunday
+  const weekStartStr = getOffsetDateString(-currentDayOfWeek, todayStr);
+  const weekEndStr = getOffsetDateString(6 - currentDayOfWeek, todayStr);
 
   const weekDaysInfo = [];
   for (let i = 0; i < 7; i++) {
-    const dStr = getOffsetDateString(i - currentDayOfWeek, now);
+    const dStr = getOffsetDateString(i - currentDayOfWeek, todayStr);
     const parts = dStr.split('-');
     const formattedDate = `${parts[2]}.${parts[1]}`;
     weekDaysInfo.push({
@@ -782,6 +906,7 @@ export const buildPeriodFinancialReports = (sales = [], products = [], reference
     if (d.dateStr > todayStr) {
       return {
         label: d.label,
+        dateStr: d.dateStr,
         fullDate: d.fullDate,
         savdo: 0,
         foyda: 0,
@@ -795,6 +920,7 @@ export const buildPeriodFinancialReports = (sales = [], products = [], reference
 
     return {
       label: d.label,
+      dateStr: d.dateStr,
       fullDate: d.fullDate,
       savdo: dayFin.revenue,
       foyda: dayFin.grossProfit,
@@ -951,6 +1077,7 @@ export const buildPeriodFinancialReports = (sales = [], products = [], reference
       cashReceipts: todayCashTotal,
       cashSales: todayFin.cashSales,
       cardSales: todayFin.cardSales,
+      transferSales: todayFin.transferSales || 0,
       previousRevenue: todayPrevRev,
       cost: todayFin.cost,
       growthPct: todayGrowthMetrics.badgeText,
@@ -981,6 +1108,7 @@ export const buildPeriodFinancialReports = (sales = [], products = [], reference
       cashReceipts: weekCashTotal,
       cashSales: weekFin.cashSales,
       cardSales: weekFin.cardSales,
+      transferSales: weekFin.transferSales || 0,
       previousRevenue: weekPrevRev,
       cost: weekFin.cost,
       growthPct: weekGrowthMetrics.badgeText,
@@ -1011,6 +1139,7 @@ export const buildPeriodFinancialReports = (sales = [], products = [], reference
       cashReceipts: monthCashTotal,
       cashSales: monthFin.cashSales,
       cardSales: monthFin.cardSales,
+      transferSales: monthFin.transferSales || 0,
       previousRevenue: monthPrevRev,
       cost: monthFin.cost,
       growthPct: monthGrowthMetrics.badgeText,
@@ -1041,6 +1170,7 @@ export const buildPeriodFinancialReports = (sales = [], products = [], reference
       cashReceipts: yearCashTotal,
       cashSales: yearFin.cashSales,
       cardSales: yearFin.cardSales,
+      transferSales: yearFin.transferSales || 0,
       previousRevenue: yearPrevRev,
       cost: yearFin.cost,
       growthPct: yearGrowthMetrics.badgeText,
@@ -1065,4 +1195,183 @@ export const buildPeriodFinancialReports = (sales = [], products = [], reference
       formatY: formatChartAxisNumber
     }
   };
+};
+
+/**
+ * Returns paid line items for a sale, excluding bonus items and allocating any
+ * final agreed total (finalSaleTotal) proportionally without modifying unit prices or costs.
+ */
+export const getPaidSaleBreakdownLines = (sale) => {
+  if (!sale) return [];
+  if (!Array.isArray(sale.items) || sale.items.length === 0) return [sale];
+
+  const paidLines = sale.items.filter(it => !it?.isBonus);
+  if (paidLines.length === 0) return [];
+
+  const rawPaidTotals = paidLines.map(it =>
+    it.total !== undefined && !isNaN(Number(it.total))
+      ? Number(it.total)
+      : (Number(it.price) || 0) * (Number(it.qty) || 1)
+  );
+  const rawPaidSum = rawPaidTotals.reduce((acc, v) => acc + v, 0);
+  const saleTotal =
+    sale.total !== undefined && sale.total !== null && !isNaN(Number(sale.total))
+      ? Number(sale.total)
+      : rawPaidSum;
+
+  if (saleTotal === rawPaidSum) {
+    return paidLines;
+  }
+
+  let allocatedSoFar = 0;
+  return paidLines.map((it, idx) => {
+    let lineTotal;
+    if (idx === paidLines.length - 1) {
+      lineTotal = Math.max(0, saleTotal - allocatedSoFar);
+    } else if (rawPaidSum > 0) {
+      lineTotal = Math.round((rawPaidTotals[idx] / rawPaidSum) * saleTotal);
+      allocatedSoFar += lineTotal;
+    } else {
+      lineTotal = idx === 0 ? saleTotal : 0;
+      allocatedSoFar += lineTotal;
+    }
+    return {
+      ...it,
+      total: lineTotal
+    };
+  });
+};
+
+function getTashkentWeekMeta(referenceDate = new Date()) {
+  const todayStr = getLocalDateString(referenceDate);
+  const [y, m, d] = todayStr.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  const currentDayOfWeek = (dt.getUTCDay() + 6) % 7; // 0=Mon, 6=Sun
+  const weekStartStr = getOffsetDateString(-currentDayOfWeek, todayStr);
+  const weekEndStr = getOffsetDateString(6 - currentDayOfWeek, todayStr);
+  const weekDates = [];
+  for (let i = 0; i < 7; i++) {
+    weekDates.push(getOffsetDateString(i - currentDayOfWeek, todayStr));
+  }
+  return {
+    todayStr,
+    year: todayStr.substring(0, 4),
+    yearMonth: todayStr.substring(0, 7),
+    weekStartStr,
+    weekEndStr,
+    weekDates
+  };
+}
+
+/**
+ * Hisobotlar sahifasi uchun qo'shimcha xarajatlarni Asia/Tashkent vaqti bo'yicha hisoblaydi.
+ */
+export const calculateReportPeriodExpenses = (expenses = [], timeFilter = 'Bugun', referenceDate = new Date()) => {
+  if (!Array.isArray(expenses) || expenses.length === 0) return 0;
+  const { todayStr, year, yearMonth, weekStartStr } = getTashkentWeekMeta(referenceDate);
+
+  return expenses
+    .filter((e) => {
+      const d = e?.date ? getLocalDateString(e.date) : '';
+      if (!d) return false;
+      if (timeFilter === 'Bugun') return d === todayStr;
+      if (timeFilter === 'Hafta') return d >= weekStartStr && d <= todayStr;
+      if (timeFilter === 'Oy') return d.startsWith(yearMonth);
+      if (timeFilter === 'Yil') return d.startsWith(year);
+      return false;
+    })
+    .reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
+};
+
+/**
+ * Hisobot grafiklariga qo'shimcha xarajatlarni aniq sana (yil almashishi va Toshkent vaqti bilan)
+ * hamda yaxlitlash farqisiz taqsimlab qo'shadi.
+ */
+export const applyExpensesToReportChart = (rawData = [], expenses = [], timeFilter = 'Bugun', referenceDate = new Date()) => {
+  if (!Array.isArray(rawData) || rawData.length === 0) return rawData || [];
+  if (!Array.isArray(expenses) || expenses.length === 0) return rawData;
+
+  const { todayStr, year, yearMonth, weekDates } = getTashkentWeekMeta(referenceDate);
+
+  let todayExp = 0;
+  const activeSlotRankByIndex = new Map();
+  let activeSlotCount = 0;
+
+  if (timeFilter === 'Bugun') {
+    todayExp = expenses
+      .filter((e) => (e?.date ? getLocalDateString(e.date) : '') === todayStr)
+      .reduce((s, e) => s + (Number(e.amount) || 0), 0);
+    rawData.forEach((p, idx) => {
+      const isFuture = p.savdo === 0 && p.xarajat === 0 && p.foyda === 0;
+      if (!isFuture) {
+        activeSlotRankByIndex.set(idx, activeSlotCount);
+        activeSlotCount += 1;
+      }
+    });
+  }
+
+  return rawData.map((point, idx) => {
+    let slotExpenses = 0;
+
+    if (timeFilter === 'Bugun') {
+      if (todayExp !== 0 && activeSlotRankByIndex.has(idx) && activeSlotCount > 0) {
+        const k = activeSlotRankByIndex.get(idx);
+        slotExpenses =
+          Math.round(((k + 1) * todayExp) / activeSlotCount) -
+          Math.round((k * todayExp) / activeSlotCount);
+      }
+    } else if (timeFilter === 'Hafta') {
+      let expDate = point.dateStr || '';
+      if (!expDate && point.fullDate) {
+        const datePart = String(point.fullDate).split(', ')[1] || '';
+        const parts = datePart.split('.');
+        if (parts.length === 2) {
+          const suffix = `-${parts[1]}-${parts[0]}`;
+          expDate = weekDates.find((wd) => wd.endsWith(suffix)) || `${year}${suffix}`;
+        }
+      }
+      if (expDate) {
+        slotExpenses = expenses
+          .filter((e) => (e?.date ? getLocalDateString(e.date) : '') === expDate)
+          .reduce((s, e) => s + (Number(e.amount) || 0), 0);
+      }
+    } else if (timeFilter === 'Oy') {
+      const label = point.label || '';
+      let startDay = 1;
+      let endDay = 31;
+      if (label === '1-7') { startDay = 1; endDay = 7; }
+      else if (label === '8-14') { startDay = 8; endDay = 14; }
+      else if (label === '15-21') { startDay = 15; endDay = 21; }
+      else if (label === '22-oxiri') { startDay = 22; endDay = 31; }
+      slotExpenses = expenses
+        .filter((e) => {
+          const d = e?.date ? getLocalDateString(e.date) : '';
+          if (!d.startsWith(yearMonth)) return false;
+          const day = parseInt(d.split('-')[2], 10);
+          return day >= startDay && day <= endDay;
+        })
+        .reduce((s, e) => s + (Number(e.amount) || 0), 0);
+    } else if (timeFilter === 'Yil') {
+      const monthNames = ['Yan', 'Fev', 'Mar', 'Apr', 'May', 'Iyun', 'Iyul', 'Avg', 'Sen', 'Okt', 'Noy', 'Dek'];
+      const monthIdx = monthNames.indexOf(point.label);
+      if (monthIdx >= 0) {
+        const monthStr = String(monthIdx + 1).padStart(2, '0');
+        const prefix = `${year}-${monthStr}`;
+        slotExpenses = expenses
+          .filter((e) => (e?.date ? getLocalDateString(e.date) : '').startsWith(prefix))
+          .reduce((s, e) => s + (Number(e.amount) || 0), 0);
+      }
+    }
+
+    if (slotExpenses === 0) return point;
+
+    const newXarajat = (point.xarajat || 0) + slotExpenses;
+    const newFoyda = (point.savdo || 0) - newXarajat;
+    return {
+      ...point,
+      xarajat: newXarajat,
+      foyda: newFoyda,
+      isLoss: newFoyda < 0
+    };
+  });
 };

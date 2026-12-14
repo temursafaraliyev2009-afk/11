@@ -1,6 +1,6 @@
 // src/App.jsx
 import React, { useState } from 'react';
-import { BrowserRouter, Routes, Route, Navigate, useNavigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from './context/AuthContext';
 import { useStore } from './context/StoreContext';
 import { ProtectedRoute } from './routes/ProtectedRoute';
@@ -46,45 +46,108 @@ import { ToastContainer } from './components/Toast';
 import { ProductModal } from './components/ProductModal';
 
 // ─── Admin Dashboard Layout ───────────────────────────────────────────────────
+const VALID_DASHBOARD_TABS = new Set([
+  'dashboard', 'sales', 'inventory', 'debtors', 'rentals',
+  'installments', 'reports', 'orders', 'staff', 'history', 'expenses'
+]);
+
 function DashboardLayout() {
-  const [activeTab, setActiveTab] = useState(() => {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const { user } = useAuth();
+  const {
+    selectedStoreId,
+    currentStore,
+    storesHydrated,
+    isEmployee,
+    isRentalAllowed,
+    isDebtsAllowed,
+    isInstallmentAllowed
+  } = useStore();
+  const tabStorageKey = user?.id ? `savatchi_active_tab_${user.id}` : 'savatchi_active_tab';
+
+  const urlTabRaw = searchParams.get('tab');
+  const resolvedInitialTab = (() => {
+    if (urlTabRaw && VALID_DASHBOARD_TABS.has(urlTabRaw)) return urlTabRaw;
     try {
-      return sessionStorage.getItem('savatchi_active_tab') || 'dashboard';
-    } catch (e) {
-      return 'dashboard';
-    }
-  });
+      const lsTab = localStorage.getItem(tabStorageKey);
+      if (lsTab && VALID_DASHBOARD_TABS.has(lsTab)) return lsTab;
+      const ssTab = sessionStorage.getItem('savatchi_active_tab');
+      if (ssTab && VALID_DASHBOARD_TABS.has(ssTab)) return ssTab;
+    } catch (e) {}
+    return 'dashboard';
+  })();
+
+  const [activeTab, setActiveTabState] = useState(resolvedInitialTab);
   const [searchQuery, setSearchQuery] = useState('');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const navigate = useNavigate();
-  const { isEmployee, isRentalAllowed, isDebtsAllowed, isInstallmentAllowed } = useStore();
 
-  React.useEffect(() => {
+  const setActiveTab = React.useCallback((nextTab) => {
+    const cleanTab = VALID_DASHBOARD_TABS.has(nextTab) ? nextTab : 'dashboard';
+    setActiveTabState(cleanTab);
     try {
-      if (activeTab) {
-        sessionStorage.setItem('savatchi_active_tab', activeTab);
-      }
+      sessionStorage.setItem('savatchi_active_tab', cleanTab);
+      localStorage.setItem(tabStorageKey, cleanTab);
     } catch (e) {}
-  }, [activeTab]);
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      if (cleanTab === 'dashboard') {
+        next.delete('tab');
+      } else {
+        next.set('tab', cleanTab);
+      }
+      return next;
+    });
+  }, [setSearchParams, tabStorageKey]);
 
-  // If an employee tries to access a restricted tab, automatically reset to dashboard
+  // Brauzer Orqaga/Oldinga (Back/Forward) tugmalari bilan URL dagi tab ni sinxronlash
+  const didInitUrlSyncRef = React.useRef(false);
   React.useEffect(() => {
+    const urlTab = searchParams.get('tab');
+    if (urlTab && VALID_DASHBOARD_TABS.has(urlTab)) {
+      didInitUrlSyncRef.current = true;
+      if (urlTab !== activeTab) {
+        setActiveTabState(urlTab);
+        try {
+          sessionStorage.setItem('savatchi_active_tab', urlTab);
+          localStorage.setItem(tabStorageKey, urlTab);
+        } catch (e) {}
+      }
+    } else if (!urlTab && activeTab !== 'dashboard') {
+      // Agar foydalanuvchi URL dan ?tab= ni Back orqali yopgan bo'lsa dashboard ga qaytish
+      if (didInitUrlSyncRef.current) {
+        setActiveTabState('dashboard');
+        try {
+          sessionStorage.setItem('savatchi_active_tab', 'dashboard');
+          localStorage.setItem(tabStorageKey, 'dashboard');
+        } catch (e) {}
+      } else {
+        didInitUrlSyncRef.current = true;
+        if (resolvedInitialTab !== 'dashboard') {
+          setSearchParams({ tab: resolvedInitialTab }, { replace: true });
+        }
+      }
+    } else {
+      didInitUrlSyncRef.current = true;
+    }
+  }, [searchParams, tabStorageKey]);
+
+  // Faqat do'kon turi to'liq yuklangandan keyin ruxsat tekshiriladi (PWA/F5 da erta 'food' fallback resetini oldini oladi)
+  React.useEffect(() => {
+    if (!storesHydrated || !selectedStoreId || currentStore?.isInitialEmpty) return;
     if (isEmployee && ['reports', 'staff', 'history'].includes(activeTab)) {
       setActiveTab('dashboard');
     }
-    // If rentals tab is active but current store type does not allow rental, reset to dashboard
     if (activeTab === 'rentals' && !isRentalAllowed) {
       setActiveTab('dashboard');
     }
-    // If debtors tab is active but current store type does not allow debts, reset to dashboard
     if (activeTab === 'debtors' && !isDebtsAllowed) {
       setActiveTab('dashboard');
     }
-    // If installments tab is active but current store type does not allow installments, reset to dashboard
     if (activeTab === 'installments' && !isInstallmentAllowed) {
       setActiveTab('dashboard');
     }
-  }, [isEmployee, activeTab, isRentalAllowed, isDebtsAllowed, isInstallmentAllowed]);
+  }, [storesHydrated, selectedStoreId, currentStore?.isInitialEmpty, isEmployee, activeTab, isRentalAllowed, isDebtsAllowed, isInstallmentAllowed, setActiveTab]);
 
   return (
     <div className="flex h-screen bg-[#F3F6FD] text-slate-800 font-sans relative overflow-hidden">
@@ -273,9 +336,17 @@ export function App() {
 }
 
 function LoginPageWrapper() {
-  const { isAuthenticated } = useAuth();
-  const { selectedStoreId } = useStore();
+  const { isAuthenticated, loading } = useAuth();
+  const { selectedStoreId, storesHydrated } = useStore();
   const navigate = useNavigate();
+
+  if (loading || (isAuthenticated && !selectedStoreId && storesHydrated === false)) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#F3F6FD]">
+        <div className="w-8 h-8 border-3 border-blue-600 border-t-transparent rounded-full animate-spin" />
+      </div>
+    );
+  }
 
   if (isAuthenticated) {
     if (!selectedStoreId) return <Navigate to="/select-store" replace />;
@@ -291,8 +362,16 @@ function StoreSelectionWrapper() {
 }
 
 function RootRedirect() {
-  const { isAuthenticated } = useAuth();
-  const { selectedStoreId } = useStore();
+  const { isAuthenticated, loading } = useAuth();
+  const { selectedStoreId, storesHydrated } = useStore();
+
+  if (loading || (isAuthenticated && !selectedStoreId && storesHydrated === false)) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#F3F6FD]">
+        <div className="w-8 h-8 border-3 border-blue-600 border-t-transparent rounded-full animate-spin" />
+      </div>
+    );
+  }
 
   if (!isAuthenticated) return <Navigate to="/login" replace />;
   if (!selectedStoreId) return <Navigate to="/select-store" replace />;

@@ -54,8 +54,53 @@ import {
   removeStoreEmployeeCloud
 } from '../services/mailService';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
-import svcDB, { isUUID as isValidUUID, subscribeToStoreData, loadStoreData, notifySyncEvent } from '../services/supabaseDataService';
+import svcDB, {
+  isUUID as isValidUUID,
+  generateUUIDv4,
+  subscribeToStoreData,
+  loadStoreData,
+  notifySyncEvent,
+  upsertSaleWithStock,
+  cancelSaleWithStock,
+  upsertRentalWithStock,
+  deleteRentalWithStock,
+  upsertInstallmentWithRelated
+} from '../services/supabaseDataService';
+import {
+  enqueueOutboxOp,
+  removeOutboxOp,
+  markOutboxOpAttempt,
+  isRetryableCloudError,
+  readOutboxQueue,
+  getPendingOutboxCount,
+  reconcileEntityWithCloud,
+  readPendingUndoDeletes,
+  subscribeOutbox,
+  getPendingTombstoneIds
+} from '../services/syncOutbox';
 import { isMigrationDone, markMigrationDone, migrateStoreDataToCloud } from '../utils/localToCloudMigration';
+import { validatePromotionDraft } from '../utils/promotionUtils';
+import { calculateProductDiscountPricing, normalizeDiscountPercent } from '../utils/discountUtils';
+import { roundStockQty } from '../utils/weightUtils';
+import { getDefaultStockThresholds, resolveProductStatus } from '../utils/stockThresholdUtils';
+import { ORDER_STATUS, normalizeOrderStatus, isOrderOnTheWay, isOrderDelivered } from '../utils/orderStatusUtils';
+import {
+  mergeStoreCategories,
+  resolveCanonicalCategory,
+  normalizeCategoryDisplay,
+  normalizeCategoryKey,
+  isStandardCategory,
+  extractCategoryTombstonesFromActivities
+} from '../utils/categoryUtils';
+import {
+  buildStructuredActivity,
+  buildProductDiffDetails,
+  buildSaleActivitySummary,
+  resolveActorRole,
+  normalizePaymentMethodLabel,
+  formatMoneyUZS,
+  formatNumberUZS
+} from '../utils/activityUtils';
 
 export {
   RENTAL_ALLOWED_STORE_TYPES,
@@ -132,6 +177,10 @@ const ACTIVITIES_KEY = 'savatchi_activities_';
 const RENTALS_KEY = 'savatchi_rentals_';
 const INSTALLMENTS_KEY = 'savatchi_installments_';
 const EXPENSES_KEY = 'savatchi_expenses_';
+const PROMOTIONS_KEY = 'savatchi_promotions_';
+const CATEGORIES_KEY = 'savatchi_categories_';
+const DELETED_CATEGORIES_KEY = 'savatchi_deleted_categories_';
+const CREATED_CATEGORIES_KEY = 'savatchi_created_categories_';
 
 // User-scoped storage key generators for complete account data isolation
 export const getUserStoresKey = (userId) => userId ? `savatchi_${userId}_user_stores` : USER_STORES_KEY;
@@ -145,6 +194,10 @@ export const getActivitiesKey = (userId, storeId) => userId ? `savatchi_${userId
 export const getRentalsKey = (userId, storeId) => userId ? `savatchi_${userId}_rentals_${storeId}` : `${RENTALS_KEY}${storeId}`;
 export const getInstallmentsKey = (userId, storeId) => userId ? `savatchi_${userId}_installments_${storeId}` : `${INSTALLMENTS_KEY}${storeId}`;
 export const getExpensesKey = (userId, storeId) => userId ? `savatchi_${userId}_expenses_${storeId}` : `${EXPENSES_KEY}${storeId}`;
+export const getPromotionsKey = (userId, storeId) => userId ? `savatchi_${userId}_promotions_${storeId}` : `${PROMOTIONS_KEY}${storeId}`;
+export const getCategoriesKey = (userId, storeId) => userId ? `savatchi_${userId}_categories_${storeId}` : `${CATEGORIES_KEY}${storeId}`;
+export const getDeletedCategoriesKey = (userId, storeId) => userId ? `savatchi_${userId}_deleted_categories_${storeId}` : `${DELETED_CATEGORIES_KEY}${storeId}`;
+export const getCreatedCategoriesKey = (userId, storeId) => userId ? `savatchi_${userId}_created_categories_${storeId}` : `${CREATED_CATEGORIES_KEY}${storeId}`;
 
 // Storage helpers
 export const loadUserStoresFromStorage = (userId, userEmail = null) => {
@@ -428,8 +481,8 @@ const generateOrdersForStore = (cfg) => {
   const p1 = cfg.sampleProducts?.[0]?.name || 'Mahsulot';
   const p2 = cfg.sampleProducts?.[1]?.name || 'Mahsulot 2';
   return [
-    { id: 'ORD-1048', product: p1, supplier: cfg.name + " Ta'minot MCHJ", customerName: cfg.name + " Ta'minot MCHJ", date: today, qty: '50 dona', total: 750000, status: "Hali yo'lda" },
-    { id: 'ORD-1047', product: p2, supplier: 'Distribyutor Servis', customerName: 'Distribyutor Servis', date: yesterday, qty: '20 dona', total: 420000, status: 'Yetkazildi' },
+    { id: 'ORD-1048', product: p1, supplier: cfg.name + " Ta'minot MCHJ", customerName: cfg.name + " Ta'minot MCHJ", date: today, qty: '50 dona', total: 750000, status: ORDER_STATUS.ON_THE_WAY },
+    { id: 'ORD-1047', product: p2, supplier: 'Distribyutor Servis', customerName: 'Distribyutor Servis', date: yesterday, qty: '20 dona', total: 420000, status: ORDER_STATUS.DELIVERED },
   ];
 };
 
@@ -587,6 +640,8 @@ export const StoreProvider = ({ children }) => {
     const stores = loadUserStoresFromStorage(currentUserId, currentUserEmail);
     return loadActiveStoreIdFromStorage(currentUserId, stores, currentUserEmail);
   });
+  const selectedStoreIdRef = useRef(selectedStoreId);
+  selectedStoreIdRef.current = selectedStoreId;
 
   // Current store object: null/empty fallback if new account has not chosen a store yet
   const currentStore = useMemo(() => {
@@ -612,6 +667,20 @@ export const StoreProvider = ({ children }) => {
   const storeConfig = getStoreTypeById(storeType);
   const activeStoreId = currentStore?.id || null;
   const loadedStoreIdRef = useRef(activeStoreId);
+  const activeStoreIdRef = useRef(activeStoreId);
+  activeStoreIdRef.current = activeStoreId;
+  const activeUserIdRef = useRef(currentUserId);
+  activeUserIdRef.current = currentUserId;
+  const authUserRef = useRef(authUser);
+  authUserRef.current = authUser;
+  const currentStoreRef = useRef(currentStore);
+  currentStoreRef.current = currentStore;
+  const userStoresRef = useRef(userStores);
+  userStoresRef.current = userStores;
+  const isOwnerRef = useRef(false);
+  const isEmployeeRef = useRef(false);
+  const userRoleRef = useRef('Egasi');
+
   // Dedicated hydration handshake refs for userStores, store data, and sales persistence protection
   const userStoresHydratedUserRef = useRef(null);
   const userStoresPendingLoadRef = useRef(null);
@@ -619,13 +688,21 @@ export const StoreProvider = ({ children }) => {
   const pendingHydrationRef = useRef(null);
   const salesHydratedScopeRef = useRef(null);
   const salesPendingLoadRef = useRef(null);
+  const entityPendingLoadRef = useRef({ scope: null, loaded: {} });
   const ensuredStoreIdsRef = useRef(new Set());
+  const ensureStorePromisesRef = useRef(new Map());
   const ensureStoreFnRef = useRef(null);
+  const flushLockRef = useRef(null);
+
+  const [storesHydrated, setStoresHydrated] = useState(() => !isSupabaseConfigured || !currentUserId || !isValidUUID(currentUserId));
+  const [cloudHydrationStatus, setCloudHydrationStatus] = useState('idle');
+  const [pendingSyncCount, setPendingSyncCount] = useState(() => getPendingOutboxCount(currentUserId, activeStoreId));
 
   // Sync state when currentUserId or currentUserEmail changes (account switch, new login, logout)
   useEffect(() => {
     if (!currentUserId && !currentUserEmail) {
       setUserStores([]);
+      selectedStoreIdRef.current = null;
       setSelectedStoreId(null);
       loadedStoreIdRef.current = null;
       hydratedScopeRef.current = null;
@@ -643,6 +720,8 @@ export const StoreProvider = ({ children }) => {
     userStoresHydratedUserRef.current = null;
     setUserStores(stores);
     const activeId = loadActiveStoreIdFromStorage(currentUserId, stores, currentUserEmail);
+    selectedStoreIdRef.current = activeId;
+    activeStoreIdRef.current = activeId;
     setSelectedStoreId(activeId);
     loadedStoreIdRef.current = null;
     hydratedScopeRef.current = null;
@@ -655,6 +734,7 @@ export const StoreProvider = ({ children }) => {
   useEffect(() => {
     const handleLogout = () => {
       setUserStores([]);
+      selectedStoreIdRef.current = null;
       setSelectedStoreId(null);
       setProducts([]);
       setSales([]);
@@ -665,6 +745,10 @@ export const StoreProvider = ({ children }) => {
       setRentals([]);
       setInstallments([]);
       setExpenses([]);
+      setPromotions([]);
+      setCustomCategories([]);
+      setDeletedCategoryTimestamps({});
+      setCreatedCategoryTimestamps({});
       loadedStoreIdRef.current = null;
       hydratedScopeRef.current = null;
       pendingHydrationRef.current = null;
@@ -710,8 +794,15 @@ export const StoreProvider = ({ children }) => {
       });
   };
 
-  // 5 soniyalik o'chirishni bekor qilish uchun vaqtincha yashirilgan elementlar ID lari (Memory-only, uncommitted)
-  const [pendingDeleteIds, setPendingDeleteIds] = useState(() => new Set());
+  // 5 soniyalik o'chirishni bekor qilish uchun vaqtincha yashirilgan elementlar ID lari (F5 / PWA ga chidamli)
+  const restoredCancelledSaleIdsRef = useRef(new Set());
+  const cancellingSaleIdsRef = useRef(new Set());
+  const [pendingDeleteIds, setPendingDeleteIds] = useState(() => {
+    const uid = authUser?.id || authUser?.uid || null;
+    if (!uid) return new Set();
+    const pending = readPendingUndoDeletes(uid).filter(p => !activeStoreId || p.storeId === activeStoreId);
+    return new Set(pending.map(p => p.itemId).filter(Boolean));
+  });
 
   const isItemPendingDelete = useCallback((id) => {
     return pendingDeleteIds.has(id);
@@ -802,13 +893,719 @@ export const StoreProvider = ({ children }) => {
     return getScopedStoreData(getExpensesKey, EXPENSES_KEY, activeStoreId, currentStore) || [];
   });
 
+  const [promotions, setPromotions] = useState(() => {
+    if (!currentUserId || !activeStoreId) return [];
+    return getScopedStoreData(getPromotionsKey, PROMOTIONS_KEY, activeStoreId, currentStore) || [];
+  });
+
+  const [customCategories, setCustomCategories] = useState(() => {
+    if (!currentUserId || !activeStoreId) return [];
+    return getScopedStoreData(getCategoriesKey, CATEGORIES_KEY, activeStoreId, currentStore) || [];
+  });
+
+  const [deletedCategoryTimestamps, setDeletedCategoryTimestamps] = useState(() => {
+    if (!currentUserId || !activeStoreId) return {};
+    return getScopedStoreData(getDeletedCategoriesKey, DELETED_CATEGORIES_KEY, activeStoreId, currentStore) || {};
+  });
+
+  const [createdCategoryTimestamps, setCreatedCategoryTimestamps] = useState(() => {
+    if (!currentUserId || !activeStoreId) return {};
+    return getScopedStoreData(getCreatedCategoriesKey, CREATED_CATEGORIES_KEY, activeStoreId, currentStore) || {};
+  });
+
+  useEffect(() => {
+    if (!currentUserId || !activeStoreId) {
+      setCustomCategories([]);
+      setDeletedCategoryTimestamps({});
+      setCreatedCategoryTimestamps({});
+      return;
+    }
+    const loaded = getScopedStoreData(getCategoriesKey, CATEGORIES_KEY, activeStoreId, currentStore);
+    const loadedDel = getScopedStoreData(getDeletedCategoriesKey, DELETED_CATEGORIES_KEY, activeStoreId, currentStore);
+    const loadedCre = getScopedStoreData(getCreatedCategoriesKey, CREATED_CATEGORIES_KEY, activeStoreId, currentStore);
+    setCustomCategories(Array.isArray(loaded) ? loaded : []);
+    setDeletedCategoryTimestamps(loadedDel && typeof loadedDel === 'object' && !Array.isArray(loadedDel) ? loadedDel : {});
+    setCreatedCategoryTimestamps(loadedCre && typeof loadedCre === 'object' && !Array.isArray(loadedCre) ? loadedCre : {});
+  }, [currentUserId, activeStoreId, currentStore?.ownerId]);
+
+  const effectiveDeletedCategoryTimestamps = useMemo(() => {
+    const merged = { ...(deletedCategoryTimestamps || {}) };
+    const activityTombstones = extractCategoryTombstonesFromActivities(activities, activeStoreId);
+    for (const [k, ts] of Object.entries(activityTombstones)) {
+      if (!merged[k] || ts > merged[k]) {
+        merged[k] = ts;
+      }
+    }
+    return merged;
+  }, [deletedCategoryTimestamps, activities, activeStoreId]);
+
+  // Boshqa qurilmadan kelgan kategoriya o'chirish hodisasi (activities tombstone) mahalliy keshdan ham tozalansin
+  useEffect(() => {
+    if (!currentUserId || !activeStoreId) return;
+    if (!Array.isArray(customCategories) || customCategories.length === 0) return;
+    const filtered = customCategories.filter((cat) => {
+      const k = normalizeCategoryKey(cat);
+      if (!k) return false;
+      const delTs = Number(effectiveDeletedCategoryTimestamps[k]) || 0;
+      const creTs = Number(createdCategoryTimestamps[k]) || 0;
+      return !(delTs > 0 && delTs >= creTs);
+    });
+    if (filtered.length !== customCategories.length) {
+      setCustomCategories(filtered);
+      try {
+        const effOwnerId = currentStore?.ownerId || currentUserId;
+        if (effOwnerId && activeStoreId) {
+          localStorage.setItem(getCategoriesKey(effOwnerId, activeStoreId), JSON.stringify(filtered));
+        }
+      } catch (e) {}
+    }
+  }, [customCategories, effectiveDeletedCategoryTimestamps, createdCategoryTimestamps, currentUserId, activeStoreId, currentStore?.ownerId]);
+
+  const storeCategories = useMemo(
+    () =>
+      mergeStoreCategories(
+        storeConfig?.categories,
+        products,
+        customCategories,
+        effectiveDeletedCategoryTimestamps,
+        createdCategoryTimestamps
+      ),
+    [storeConfig, products, customCategories, effectiveDeletedCategoryTimestamps, createdCategoryTimestamps]
+  );
+
+  const addStoreCategory = useCallback((rawName) => {
+    const resolved = resolveCanonicalCategory(rawName, storeCategories);
+    if (resolved.isEmpty) return '';
+    const key = normalizeCategoryKey(resolved.value);
+    const sId = currentStoreRef.current?.id || activeStoreIdRef.current;
+    const effOwnerId = currentStoreRef.current?.ownerId || activeUserIdRef.current;
+    const delTs = Number(effectiveDeletedCategoryTimestamps[key]) || 0;
+    const createdTs = Math.max(Date.now(), delTs + 1);
+
+    if (!resolved.isDuplicate) {
+      setCreatedCategoryTimestamps((prev) => {
+        const next = { ...(prev || {}), [key]: createdTs };
+        try {
+          if (sId && effOwnerId) {
+            localStorage.setItem(getCreatedCategoriesKey(effOwnerId, sId), JSON.stringify(next));
+          }
+        } catch (e) {}
+        return next;
+      });
+      setCustomCategories((prev) => {
+        const next = mergeStoreCategories([], [], [...(Array.isArray(prev) ? prev : []), resolved.value]);
+        try {
+          if (sId && effOwnerId) {
+            localStorage.setItem(getCategoriesKey(effOwnerId, sId), JSON.stringify(next));
+          }
+        } catch (e) {}
+        return next;
+      });
+    }
+    return resolved.value;
+  }, [storeCategories, effectiveDeletedCategoryTimestamps]);
+
+  const deleteStoreCategory = useCallback(async (rawName) => {
+    const display = normalizeCategoryDisplay(rawName);
+    const key = normalizeCategoryKey(display);
+    if (!display || !key) {
+      return { ok: false, blocked: true, reason: 'EMPTY', count: 0, message: 'Kategoriya nomi topilmadi.' };
+    }
+
+    const targetStoreObj = currentStoreRef.current;
+    const sId = targetStoreObj?.id || activeStoreIdRef.current;
+    const targetStoreName = targetStoreObj?.name || '';
+    const effOwnerId = targetStoreObj?.ownerId || activeUserIdRef.current;
+    const activeUid = activeUserIdRef.current;
+    const curStoreCfg = getStoreTypeById(targetStoreObj?.type || 'food');
+
+    if (isStandardCategory(display, curStoreCfg?.categories || [])) {
+      return {
+        ok: false,
+        blocked: true,
+        reason: 'STANDARD_CATEGORY',
+        count: 0,
+        categoryName: display,
+        message: 'Do‘kon turiga tegishli standart kategoriyani o‘chirib bo‘lmaydi.'
+      };
+    }
+
+    // 1. Mahalliy mahsulotlarni tekshirish
+    const localAttached = (productsRef.current || []).filter(
+      (p) => p && !isItemPendingDelete(p.id) && normalizeCategoryKey(p.category) === key
+    );
+    const attachedMap = new Map(localAttached.map((p) => [String(p.id), p]));
+
+    // 2. Bulutdagi (boshqa qurilmadagi) mahsulotlarni ham tekshirish
+    const isOnlineNow = typeof navigator === 'undefined' || navigator.onLine !== false;
+    if (isSupabaseConfigured && isValidUUID(activeUid) && sId && isOnlineNow) {
+      try {
+        const cloudProds = await svcDB.products.read(sId);
+        if (Array.isArray(cloudProds)) {
+          for (const cp of cloudProds) {
+            if (cp && !isItemPendingDelete(cp.id) && normalizeCategoryKey(cp.category) === key) {
+              attachedMap.set(String(cp.id), cp);
+            }
+          }
+        }
+      } catch (e) {
+        // Offline/tarmoq muammosida mahalliy tekshiruv natijasiga tayangan holda davom etiladi
+      }
+    }
+
+    if (attachedMap.size > 0) {
+      return {
+        ok: false,
+        blocked: true,
+        reason: 'IN_USE',
+        count: attachedMap.size,
+        categoryName: display,
+        message: `"${display}" kategoriyasi ${attachedMap.size} ta mahsulotga biriktirilgan. O‘chirishdan oldin avval ushbu mahsulotlarni boshqa kategoriyaga o‘tkazing.`
+      };
+    }
+
+    const deletedTs = Date.now();
+    setCustomCategories((prev) => {
+      const next = (Array.isArray(prev) ? prev : []).filter((c) => normalizeCategoryKey(c) !== key);
+      try {
+        if (sId && effOwnerId) {
+          localStorage.setItem(getCategoriesKey(effOwnerId, sId), JSON.stringify(next));
+        }
+      } catch (e) {}
+      return next;
+    });
+
+    setDeletedCategoryTimestamps((prev) => {
+      const next = { ...(prev || {}), [key]: deletedTs };
+      try {
+        if (sId && effOwnerId) {
+          localStorage.setItem(getDeletedCategoriesKey(effOwnerId, sId), JSON.stringify(next));
+        }
+      } catch (e) {}
+      return next;
+    });
+
+    const actorName = currentUserName || 'Foydalanuvchi';
+    logActivity(
+      actorName,
+      `Kategoriya o‘chirildi: ${display}`,
+      `Kategoriya: ${display} | Do‘kon: ${targetStoreName || 'Do‘kon'} | O‘chirgan: ${actorName}`,
+      'Ombor',
+      {
+        actionType: 'delete',
+        entityType: 'category',
+        entityId: key,
+        entityName: display,
+        status: 'O‘chirildi',
+        before: { category: display },
+        storeId: sId,
+        storeName: targetStoreName
+      }
+    );
+
+    return { ok: true, blocked: false, categoryName: display };
+  }, [currentUserName, isItemPendingDelete]);
+
   const [isSyncing, setIsSyncing] = useState(false);
-  const [lastSyncTime, setLastSyncTime] = useState('31-avgust 16:42');
+  const [lastSyncTime, setLastSyncTime] = useState(() => {
+    const now = new Date();
+    const MONTHS_UZ = ['yanvar', 'fevral', 'mart', 'aprel', 'may', 'iyun', 'iyul', 'avgust', 'sentabr', 'oktabr', 'noyabr', 'dekabr'];
+    return `${now.getDate()}-${MONTHS_UZ[now.getMonth()]} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  });
   const [searchTargetItem, setSearchTargetItem] = useState(null);
+
+  // Latest-state Refs (React 18 batching / async handler larda stale closure bo'lmasligi uchun)
+  const productsRef = useRef(products);
+  productsRef.current = products;
+  const salesRef = useRef(sales);
+  salesRef.current = sales;
+  const debtsRef = useRef(debts);
+  debtsRef.current = debts;
+  const ordersRef = useRef(orders);
+  ordersRef.current = orders;
+  const employeesRef = useRef(employees);
+  employeesRef.current = employees;
+  const activitiesRef = useRef(activities);
+  activitiesRef.current = activities;
+  const rentalsRef = useRef(rentals);
+  rentalsRef.current = rentals;
+  const installmentsRef = useRef(installments);
+  installmentsRef.current = installments;
+  const expensesRef = useRef(expenses);
+  expensesRef.current = expenses;
+  const promotionsRef = useRef(promotions);
+  promotionsRef.current = promotions;
+
+  const ENTITY_STORAGE_META = {
+    products:     { getter: getProductsKey,     legacy: PRODUCTS_KEY,     broadcast: true,  ref: productsRef,     setter: setProducts },
+    sales:        { getter: getSalesKey,        legacy: SALES_KEY,        broadcast: true,  ref: salesRef,        setter: setSales },
+    debts:        { getter: getDebtsKey,        legacy: DEBTS_KEY,        broadcast: true,  ref: debtsRef,        setter: setDebts },
+    orders:       { getter: getOrdersKey,       legacy: ORDERS_KEY,       broadcast: true,  ref: ordersRef,       setter: setOrders },
+    employees:    { getter: getEmployeesKey,    legacy: EMPLOYEES_KEY,    broadcast: false, ref: employeesRef,    setter: setEmployees },
+    activities:   { getter: getActivitiesKey,   legacy: ACTIVITIES_KEY,   broadcast: false, ref: activitiesRef,   setter: setActivities },
+    rentals:      { getter: getRentalsKey,      legacy: RENTALS_KEY,      broadcast: true,  ref: rentalsRef,      setter: setRentals },
+    installments: { getter: getInstallmentsKey, legacy: INSTALLMENTS_KEY, broadcast: true,  ref: installmentsRef, setter: setInstallments },
+    expenses:     { getter: getExpensesKey,     legacy: EXPENSES_KEY,     broadcast: true,  ref: expensesRef,     setter: setExpenses },
+    promotions:   { getter: getPromotionsKey,   legacy: PROMOTIONS_KEY,   broadcast: true,  ref: promotionsRef,   setter: setPromotions }
+  };
+
+  const broadcastStoreEntityUpdate = useCallback((entityName, sId) => {
+    if (!entityName || !sId) return;
+    if (typeof window !== 'undefined' && typeof BroadcastChannel !== 'undefined') {
+      try {
+        const ch = new BroadcastChannel('savatchi_store_sync');
+        ch.postMessage({ type: 'STORE_SYNC', entity: entityName, storeId: sId, senderId: activeUserIdRef.current });
+        ch.close();
+      } catch (e) {}
+    }
+  }, []);
+
+  const writeEntityToStorage = useCallback((entity, storeObjOrId, list, skipBroadcast = false) => {
+    const curUserId = activeUserIdRef.current;
+    const sId = typeof storeObjOrId === 'string' ? storeObjOrId : (storeObjOrId?.id || activeStoreIdRef.current);
+    const storeObj = typeof storeObjOrId === 'object' ? storeObjOrId : currentStoreRef.current;
+    const meta = ENTITY_STORAGE_META[entity];
+    if (!meta || !curUserId || !sId) return;
+    const ownerId = storeObj?.ownerId || curUserId;
+    try {
+      const payload = JSON.stringify(list);
+      localStorage.setItem(meta.getter(ownerId, sId), payload);
+      if (ownerId !== curUserId) {
+        localStorage.setItem(meta.getter(curUserId, sId), payload);
+      }
+      localStorage.setItem(meta.legacy + sId, payload);
+      if (entity === 'employees') {
+        saveStoreEmployeesToStorage(sId, list);
+      }
+      if (!skipBroadcast && meta.broadcast) {
+        broadcastStoreEntityUpdate(entity, sId);
+      }
+    } catch (e) {
+      console.error(`[StoreContext] ${entity} localStorage ga saqlashda xato:`, e);
+    }
+  }, [broadcastStoreEntityUpdate]);
+
+  const setAndPersistEntity = useCallback((entity, nextListOrUpdater, storeObjOverride = null) => {
+    const meta = ENTITY_STORAGE_META[entity];
+    if (!meta) return nextListOrUpdater;
+    const curList = meta.ref.current || [];
+    const nextList = typeof nextListOrUpdater === 'function' ? nextListOrUpdater(curList) : nextListOrUpdater;
+    meta.ref.current = nextList;
+
+    const sId = storeObjOverride?.id || activeStoreIdRef.current;
+    const curUserId = activeUserIdRef.current;
+    const scope = curUserId && sId ? `${curUserId}::${sId}` : null;
+    if (scope && loadedStoreIdRef.current !== sId && !pendingHydrationRef.current) {
+      hydratedScopeRef.current = scope;
+      loadedStoreIdRef.current = sId;
+    }
+    if (scope && entityPendingLoadRef.current?.scope === scope) {
+      if (!entityPendingLoadRef.current.confirmed) entityPendingLoadRef.current.confirmed = {};
+      entityPendingLoadRef.current.confirmed[entity] = true;
+      entityPendingLoadRef.current.loaded[entity] = nextList;
+    }
+    if (entity === 'sales' && scope && salesHydratedScopeRef.current !== scope) {
+      salesHydratedScopeRef.current = scope;
+      salesPendingLoadRef.current = null;
+    }
+    writeEntityToStorage(entity, storeObjOverride || currentStoreRef.current || sId, nextList);
+    meta.setter(nextList);
+    return nextList;
+  }, [writeEntityToStorage]);
+
+  const formatSyncTimeLabel = () => {
+    const now = new Date();
+    const MONTHS_UZ = ['yanvar', 'fevral', 'mart', 'aprel', 'may', 'iyun', 'iyul', 'avgust', 'sentabr', 'oktabr', 'noyabr', 'dekabr'];
+    return `${now.getDate()}-${MONTHS_UZ[now.getMonth()]} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  };
+
+  // Outbox hisoblagichini kuzatish
+  useEffect(() => {
+    const updateCount = () => {
+      setPendingSyncCount(getPendingOutboxCount(activeUserIdRef.current, activeStoreIdRef.current));
+    };
+    updateCount();
+    const unsub = subscribeOutbox(updateCount);
+    return unsub;
+  }, [currentUserId, activeStoreId]);
+
+  const hasValidCloudJwtSession = useCallback(async () => {
+    if (!isSupabaseConfigured || !supabase) return false;
+    if (authUser?.isOfflineFallback || authUserRef.current?.isOfflineFallback) return false;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+    const uid = activeUserIdRef.current;
+    if (!isValidUUID(uid)) return false;
+    try {
+      const { data, error } = await supabase.auth.getSession();
+      if (error || !data?.session?.access_token || !data?.session?.user?.id) return false;
+      return String(data.session.user.id) === String(uid);
+    } catch (e) {
+      return false;
+    }
+  }, [authUser?.isOfflineFallback]);
+
+  const ensureStoreExistsBeforeWrite = useCallback(async (storeId) => {
+    const uid = activeUserIdRef.current;
+    if (!isSupabaseConfigured || !storeId || !uid || !isValidUUID(uid)) return false;
+    const storeObj =
+      (userStoresRef.current || []).find(s => s.id === storeId) ||
+      (currentStoreRef.current?.id === storeId ? currentStoreRef.current : null);
+    // Faqat Owner o'z do'konini yaratadi/tasdiqlaydi; xodim hech qachon stores.upsert qilmaydi
+    const isEmployeeStore = Boolean(storeObj?.isEmployeeStore || storeObj?.role === 'Xodim');
+    const isOwnStore = storeObj && (!storeObj.ownerId || String(storeObj.ownerId) === String(uid)) && !isEmployeeStore;
+    if (!isOwnStore) return true;
+
+    if (ensuredStoreIdsRef.current.has(storeId)) return true;
+    if (ensureStorePromisesRef.current.has(storeId)) {
+      return ensureStorePromisesRef.current.get(storeId);
+    }
+
+    const p = (async () => {
+      const ok = await svcDB.stores.ensureStore(storeObj, uid);
+      if (ok) {
+        ensuredStoreIdsRef.current.add(storeId);
+        return true;
+      }
+      throw new Error("Do‘kon serverda tasdiqlanmadi (tarmoq yoki egasi mos emas)");
+    })().finally(() => {
+      ensureStorePromisesRef.current.delete(storeId);
+    });
+
+    ensureStorePromisesRef.current.set(storeId, p);
+    return p;
+  }, []);
+
+  const verifyStoreMembershipInCloud = useCallback(async (storeId) => {
+    if (!isSupabaseConfigured || !supabase || !storeId) return false;
+    const hasJwt = await hasValidCloudJwtSession();
+    if (!hasJwt) return false;
+
+    try {
+      await ensureStoreExistsBeforeWrite(storeId);
+    } catch (e) {
+      return false;
+    }
+
+    try {
+      const { data: memOk, error: memErr } = await supabase.rpc('is_store_member', {
+        check_store_id: storeId
+      });
+      if (!memErr) {
+        return Boolean(memOk);
+      }
+    } catch (e) {
+      // RPC mavjud bo'lmagan holatda jadvaldan tekshirishga o'tiladi
+    }
+
+    try {
+      const { data: storeRow, error: storeErr } = await supabase
+        .from('stores')
+        .select('id')
+        .eq('id', storeId)
+        .maybeSingle();
+      return !storeErr && Boolean(storeRow?.id);
+    } catch (e) {
+      return false;
+    }
+  }, [hasValidCloudJwtSession, ensureStoreExistsBeforeWrite]);
+
+  const executeSingleOutboxOp = useCallback(async (op) => {
+    const uid = op.userId || activeUserIdRef.current;
+    if (!isSupabaseConfigured || !op.storeId || !uid || !isValidUUID(uid)) {
+      throw Object.assign(new Error('Supabase faol sessiyasi mavjud emas'), { code: '401' });
+    }
+    const hasJwt = await hasValidCloudJwtSession();
+    if (!hasJwt) {
+      throw Object.assign(new Error('Avtorizatsiya sessiyasi (JWT) topilmadi'), { code: '401' });
+    }
+
+    if (op.entity === 'stores' && op.action === 'upsert') {
+      const rec = op.payload?.record || op.payload;
+      await svcDB.stores.upsert(rec, uid);
+      ensuredStoreIdsRef.current.add(op.storeId);
+      return true;
+    }
+
+    await ensureStoreExistsBeforeWrite(op.storeId);
+
+    switch (op.entity) {
+      case 'products':
+        if (op.action === 'upsert') {
+          const rec = op.payload?.record || op.payload;
+          const upsertRes = await svcDB.products.upsert(op.storeId, rec, {
+            preserveServerStock: op.payload?.preserveServerStock === true
+          });
+          const rawDelta = op.payload?.stockDelta;
+          const hasDelta =
+            op.payload?.isCreate !== true &&
+            rawDelta !== undefined &&
+            rawDelta !== null &&
+            Number.isFinite(Number(rawDelta)) &&
+            Number(rawDelta) !== 0;
+          if (hasDelta) {
+            await svcDB.products.adjustStockAtomic(op.storeId, op.recordId, {
+              delta: Number(rawDelta),
+              newStock: rec?.stock,
+              status: rec?.status || null,
+              storeType: rec?.storeType || null,
+              product: rec,
+              opId: `${op.opId}:delta`
+            });
+          }
+          return upsertRes;
+        }
+        if (op.action === 'updateStock') {
+          return await svcDB.products.adjustStockAtomic(op.storeId, op.recordId, {
+            delta: op.payload?.delta,
+            newStock: op.payload?.newStock,
+            status: op.payload?.status || null,
+            storeType: op.payload?.storeType || null,
+            opId: op.opId
+          });
+        }
+        if (op.action === 'delete') return await svcDB.products.delete(op.storeId, op.recordId);
+        break;
+      case 'sales':
+        if (op.action === 'upsert') {
+          if (Array.isArray(op.payload?.stockUpdates) && op.payload.stockUpdates.length > 0) {
+            return await upsertSaleWithStock(op.storeId, op.payload.record, op.payload.stockUpdates);
+          }
+          return await svcDB.sales.upsert(op.storeId, op.payload?.record || op.payload);
+        }
+        if (op.action === 'delete') {
+          return await cancelSaleWithStock(op.storeId, op.recordId, op.payload?.stockUpdates || [], op.opId);
+        }
+        break;
+      case 'debts':
+        if (op.action === 'upsert') return await svcDB.debts.upsert(op.storeId, op.payload?.record || op.payload);
+        if (op.action === 'addPayment') return await svcDB.debts.addPayment(op.storeId, op.payload?.debtId || op.recordId, op.payload);
+        if (op.action === 'delete') return await svcDB.debts.delete(op.storeId, op.recordId);
+        break;
+      case 'orders':
+        if (op.action === 'upsert') return await svcDB.orders.upsert(op.storeId, op.payload?.record || op.payload);
+        if (op.action === 'updateStatus') return await svcDB.orders.updateStatus(op.storeId, op.recordId, op.payload?.status);
+        if (op.action === 'delete') return await svcDB.orders.delete(op.storeId, op.recordId);
+        break;
+      case 'rentals':
+        if (op.action === 'upsert') {
+          if (Array.isArray(op.payload?.stockUpdates) && op.payload.stockUpdates.length > 0) {
+            return await upsertRentalWithStock(op.storeId, op.payload.record, op.payload.stockUpdates);
+          }
+          return await svcDB.rentals.upsert(op.storeId, op.payload?.record || op.payload);
+        }
+        if (op.action === 'updateStatus') {
+          if (Array.isArray(op.payload?.stockUpdates) && op.payload.stockUpdates.length > 0 && op.payload?.record) {
+            return await upsertRentalWithStock(op.storeId, op.payload.record, op.payload.stockUpdates);
+          }
+          return await svcDB.rentals.updateStatus(op.storeId, op.recordId, op.payload?.status, op.payload?.returnedDate);
+        }
+        if (op.action === 'delete') {
+          if (Array.isArray(op.payload?.stockUpdates) && op.payload.stockUpdates.length > 0) {
+            return await deleteRentalWithStock(op.storeId, op.recordId, op.payload.stockUpdates);
+          }
+          return await svcDB.rentals.delete(op.storeId, op.recordId);
+        }
+        break;
+      case 'installments':
+        if (op.action === 'upsert') {
+          if (op.payload?.initialSale || op.payload?.relatedSales?.length || op.payload?.stockUpdates?.length) {
+            return await upsertInstallmentWithRelated(op.storeId, op.payload.record, {
+              initialSale: op.payload.initialSale || null,
+              relatedSales: op.payload.relatedSales || [],
+              stockUpdates: op.payload.stockUpdates || []
+            });
+          }
+          return await svcDB.installmentContracts.upsert(op.storeId, op.payload?.record || op.payload);
+        }
+        if (op.action === 'addPayment') {
+          await svcDB.installmentContracts.addPayment(op.storeId, op.payload?.contractId || op.recordId, op.payload);
+          if (op.payload?.paymentSale) {
+            await svcDB.sales.upsert(op.storeId, op.payload.paymentSale);
+          }
+          return true;
+        }
+        if (op.action === 'cancel') {
+          return await upsertInstallmentWithRelated(op.storeId, op.payload.updatedContract, {
+            relatedSales: op.payload.updatedSales || [],
+            stockUpdates: op.payload.stockUpdates || []
+          });
+        }
+        if (op.action === 'restore') {
+          return await upsertInstallmentWithRelated(op.storeId, op.payload.restoredContract, {
+            relatedSales: op.payload.updatedSales || [],
+            stockUpdates: op.payload.stockUpdates || []
+          });
+        }
+        if (op.action === 'delete') return await svcDB.installmentContracts.delete(op.storeId, op.recordId);
+        break;
+      case 'expenses':
+        if (op.action === 'upsert') return await svcDB.expenses.upsert(op.storeId, op.payload?.record || op.payload);
+        if (op.action === 'delete') return await svcDB.expenses.delete(op.storeId, op.recordId);
+        break;
+      case 'promotions':
+        if (op.action === 'upsert') return await svcDB.productPromotions.upsert(op.storeId, op.payload?.record || op.payload);
+        if (op.action === 'delete') return await svcDB.productPromotions.delete(op.storeId, op.recordId);
+        break;
+      case 'employees':
+        if (op.action === 'updateRole') return await svcDB.storeEmployees.updateRole(op.storeId, op.payload?.employee, op.payload?.newRole);
+        break;
+      case 'activities':
+        if (op.action === 'insert') return await svcDB.activities.insert(op.storeId, op.payload?.record || op.payload);
+        break;
+      default:
+        break;
+    }
+    return true;
+  }, [ensureStoreExistsBeforeWrite, hasValidCloudJwtSession]);
+
+  const flushOutboxQueue = useCallback(async ({ targetOpId = null, silent = false } = {}) => {
+    const uid = activeUserIdRef.current;
+    if (!uid || !isSupabaseConfigured) {
+      return { flushed: 0, remaining: 0, targetResult: targetOpId ? { synced: true, queued: false } : null };
+    }
+
+    if (flushLockRef.current) {
+      try { await flushLockRef.current; } catch (e) {}
+    }
+
+    let targetResult = null;
+    const runPromise = (async () => {
+      const queue = readOutboxQueue(uid).filter(op => !op.terminalError);
+      let flushed = 0;
+
+      for (const op of queue) {
+        if (activeUserIdRef.current !== uid) break;
+        try {
+          await executeSingleOutboxOp(op);
+          removeOutboxOp(uid, op.opId);
+          flushed += 1;
+          if (op.opId === targetOpId) {
+            targetResult = { synced: true, queued: false };
+          }
+        } catch (err) {
+          const retryable = isRetryableCloudError(err);
+          markOutboxOpAttempt(uid, op.opId, err?.message || String(err), !retryable);
+          if (!retryable) {
+            if (!silent) {
+              notifySyncEvent('error', { entity: op.entity, action: op.action, id: op.recordId, message: err?.message });
+            }
+            if (op.opId === targetOpId) {
+              targetResult = { synced: false, queued: false, error: err };
+            }
+            // Terminal xatolik navbatdagi keyingi mustaqil operatsiyalarni to'sib qo'ymasin
+            continue;
+          } else {
+            if (!silent && op.opId === targetOpId) {
+              notifySyncEvent('queued', { entity: op.entity, action: op.action, id: op.recordId, message: err?.message });
+            }
+            if (op.opId === targetOpId) {
+              targetResult = { synced: false, queued: true, error: err };
+            }
+            // Offline / tarmoq uzilgan bo'lsa FIFO tartibini saqlab to'xtaymiz
+            break;
+          }
+        }
+      }
+
+      const remaining = getPendingOutboxCount(uid, activeStoreIdRef.current);
+      setPendingSyncCount(remaining);
+      if (flushed > 0) {
+        setLastSyncTime(formatSyncTimeLabel());
+      }
+      return { flushed, remaining, targetResult };
+    })();
+
+    flushLockRef.current = runPromise;
+    try {
+      return await runPromise;
+    } finally {
+      if (flushLockRef.current === runPromise) {
+        flushLockRef.current = null;
+      }
+    }
+  }, [executeSingleOutboxOp]);
+
+  const dispatchCloudOp = useCallback(async ({ storeId, entity, action, recordId, payload, coalesce = true, silent = false }) => {
+    const uid = activeUserIdRef.current;
+    const effectiveStoreId = storeId || activeStoreIdRef.current;
+    if (!isSupabaseConfigured || !effectiveStoreId) {
+      return { synced: true, queued: false, offlineMode: true };
+    }
+    if (!uid || !isValidUUID(uid) || authUser?.isOfflineFallback) {
+      if (!silent) {
+        notifySyncEvent('queued', { entity, action, id: recordId, message: 'Oflayn sessiya: lokal xotiraga saqlandi' });
+      }
+      return { synced: false, queued: true, offlineSession: true };
+    }
+
+    const op = enqueueOutboxOp({
+      userId: uid,
+      storeId: effectiveStoreId,
+      entity,
+      action,
+      recordId,
+      payload,
+      coalesce
+    });
+    setPendingSyncCount(getPendingOutboxCount(uid, activeStoreIdRef.current));
+    if (!op) return { synced: false, queued: false };
+
+    const res = await flushOutboxQueue({ targetOpId: op.opId, silent });
+    const tr = res.targetResult;
+    if (!tr) {
+      // Operatsiya yuqori oqimda bajarilgan yoki navbatda qolganini tekshirish
+      const stillPending = readOutboxQueue(uid).find(item => item.opId === op.opId);
+      if (!stillPending) return { synced: true, queued: false };
+      if (stillPending.terminalError) {
+        throw new Error(stillPending.lastError || 'Bulut bilan sinxronlash rad etildi');
+      }
+      return { synced: false, queued: true };
+    }
+    if (tr.error && tr.queued === false) {
+      throw tr.error;
+    }
+    return tr;
+  }, [authUser?.isOfflineFallback, flushOutboxQueue]);
+
+  // Internet tiklanganda / oyna fokusga qaytganda kutilayotgan Outbox navbatini yuborish
+  useEffect(() => {
+    if (
+      typeof window === 'undefined' ||
+      !isSupabaseConfigured ||
+      !currentUserId ||
+      !isValidUUID(currentUserId) ||
+      authUser?.isOfflineFallback
+    ) {
+      return;
+    }
+    const handleReconnect = async () => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      const pending = getPendingOutboxCount(currentUserId);
+      if (pending > 0) {
+        const hasJwt = await hasValidCloudJwtSession();
+        if (!hasJwt) return;
+        flushOutboxQueue({ silent: true }).catch(() => {});
+      }
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') handleReconnect();
+    };
+    window.addEventListener('online', handleReconnect);
+    window.addEventListener('focus', handleReconnect);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('online', handleReconnect);
+      window.removeEventListener('focus', handleReconnect);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [currentUserId, authUser?.isOfflineFallback, hasValidCloudJwtSession, flushOutboxQueue]);
 
   // DATA ISOLATION EFFECT: Whenever activeStoreId or currentUserId changes, load ONLY that user & store's data
   useEffect(() => {
+    let cancelled = false;
     const sId = currentStore?.id;
+    activeStoreIdRef.current = sId || null;
+
     if (!currentUserId || !sId) {
       setProducts([]);
       setSales([]);
@@ -819,12 +1616,18 @@ export const StoreProvider = ({ children }) => {
       setRentals([]);
       setInstallments([]);
       setExpenses([]);
+      setPromotions([]);
+      setCustomCategories([]);
+      setDeletedCategoryTimestamps({});
+      setCreatedCategoryTimestamps({});
       loadedStoreIdRef.current = null;
       hydratedScopeRef.current = null;
       pendingHydrationRef.current = null;
       salesHydratedScopeRef.current = null;
       salesPendingLoadRef.current = null;
+      entityPendingLoadRef.current = { scope: null, loaded: {} };
       ensuredStoreIdsRef.current.clear();
+      setCloudHydrationStatus('idle');
       return;
     }
 
@@ -833,131 +1636,195 @@ export const StoreProvider = ({ children }) => {
     hydratedScopeRef.current = null;
     loadedStoreIdRef.current = null;
 
-    // 1. Products
-    const initialProducts = getScopedStoreData(getProductsKey, PRODUCTS_KEY, sId, currentStore) || [];
+    // 1. Mahalliy xotiradan yuklash + Outbox dagi hali tasdiqlanmagan o'zgarishlarni qo'llash (F5 da yo'qolmasligi uchun)
+    const rawProducts = getScopedStoreData(getProductsKey, PRODUCTS_KEY, sId, currentStore) || [];
+    const initialProducts = reconcileEntityWithCloud(currentUserId, sId, 'products', rawProducts, rawProducts);
+    productsRef.current = initialProducts;
     setProducts(initialProducts);
 
-    // 2. Sales
-    const initialSales = getScopedStoreData(getSalesKey, SALES_KEY, sId, currentStore) || [];
-    salesPendingLoadRef.current = {
-      scope: `${currentUserId}::${sId}`,
-      data: initialSales
-    };
+    const rawSales = getScopedStoreData(getSalesKey, SALES_KEY, sId, currentStore) || [];
+    const initialSales = reconcileEntityWithCloud(currentUserId, sId, 'sales', rawSales, rawSales);
+    salesRef.current = initialSales;
+    salesPendingLoadRef.current = { scope, data: initialSales };
     salesHydratedScopeRef.current = null;
     setSales(initialSales);
 
-    // 3. Debts
-    const initialDebts = getScopedStoreData(getDebtsKey, DEBTS_KEY, sId, currentStore) || [];
+    const rawDebts = getScopedStoreData(getDebtsKey, DEBTS_KEY, sId, currentStore) || [];
+    const initialDebts = reconcileEntityWithCloud(currentUserId, sId, 'debts', rawDebts, rawDebts);
+    debtsRef.current = initialDebts;
     setDebts(initialDebts);
 
-    // 4. Orders
-    const initialOrders = getScopedStoreData(getOrdersKey, ORDERS_KEY, sId, currentStore) || [];
+    const rawOrders = getScopedStoreData(getOrdersKey, ORDERS_KEY, sId, currentStore) || [];
+    const initialOrders = reconcileEntityWithCloud(currentUserId, sId, 'orders', rawOrders, rawOrders);
+    ordersRef.current = initialOrders;
     setOrders(initialOrders);
 
-    // 5. Employees — Owner-Wide Staffing (2.0)
-    //    ownerIdHint ni uzatish: Owner'ning barcha do'konlaridagi xodimlar ham yuklanadi
+    let initialEmployees = [];
     try {
       const ownerIdHint = currentStore?.ownerId || null;
       const syncd = syncStoreEmployeesWithAcceptedInvitations(sId, ownerIdHint);
       if (syncd && syncd.length > 0) {
-        setEmployees(sanitizeStoreEmployees(syncd, currentStore?.ownerId, currentStore?.ownerEmail));
+        initialEmployees = sanitizeStoreEmployees(syncd, currentStore?.ownerId, currentStore?.ownerEmail);
       } else {
-        const initialEmployees = getScopedStoreData(getEmployeesKey, EMPLOYEES_KEY, sId, currentStore);
-        if (Array.isArray(initialEmployees)) {
-          setEmployees(sanitizeStoreEmployees(initialEmployees, currentStore?.ownerId, currentStore?.ownerEmail));
-        } else {
-          setEmployees([]);
+        const storedEmps = getScopedStoreData(getEmployeesKey, EMPLOYEES_KEY, sId, currentStore);
+        if (Array.isArray(storedEmps)) {
+          initialEmployees = sanitizeStoreEmployees(storedEmps, currentStore?.ownerId, currentStore?.ownerEmail);
         }
       }
     } catch (e) {
-      setEmployees([]);
+      initialEmployees = [];
     }
+    employeesRef.current = initialEmployees;
+    setEmployees(initialEmployees);
 
-    // 6. Activities
-    const initialActivities = getScopedStoreData(getActivitiesKey, ACTIVITIES_KEY, sId, currentStore) || [];
+    const rawActivities = getScopedStoreData(getActivitiesKey, ACTIVITIES_KEY, sId, currentStore) || [];
+    const initialActivities = reconcileEntityWithCloud(currentUserId, sId, 'activities', rawActivities, rawActivities)
+      .sort((a, b) => (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0));
+    activitiesRef.current = initialActivities;
     setActivities(initialActivities);
 
-    // 7. Rentals (Faqat tegishli do'kon uchun alohida saqlash va yuklash)
-    const initialRentals = getScopedStoreData(getRentalsKey, RENTALS_KEY, sId, currentStore) || [];
+    const rawRentals = getScopedStoreData(getRentalsKey, RENTALS_KEY, sId, currentStore) || [];
+    const initialRentals = reconcileEntityWithCloud(currentUserId, sId, 'rentals', rawRentals, rawRentals);
+    rentalsRef.current = initialRentals;
     setRentals(initialRentals);
 
-    // 8. Installments (Muddatli to'lov - faqat ruxsat etilgan do'konlar uchun izolyatsiya)
-    const initialInstallments = getScopedStoreData(getInstallmentsKey, INSTALLMENTS_KEY, sId, currentStore) || [];
+    const rawInstallments = getScopedStoreData(getInstallmentsKey, INSTALLMENTS_KEY, sId, currentStore) || [];
+    const initialInstallments = reconcileEntityWithCloud(currentUserId, sId, 'installments', rawInstallments, rawInstallments);
+    installmentsRef.current = initialInstallments;
     setInstallments(initialInstallments);
 
-    // 9. Expenses (Qo'shimcha xarajatlar)
-    const initialExpenses = getScopedStoreData(getExpensesKey, EXPENSES_KEY, sId, currentStore) || [];
+    const rawExpenses = getScopedStoreData(getExpensesKey, EXPENSES_KEY, sId, currentStore) || [];
+    const initialExpenses = reconcileEntityWithCloud(currentUserId, sId, 'expenses', rawExpenses, rawExpenses);
+    expensesRef.current = initialExpenses;
     setExpenses(initialExpenses);
 
-    // ── SUPABASE CLOUD LOAD (async, localStorage ustidan merge) ──────────────
-    // localStorage — tez UI uchun darhol yuklanadi (yuqorida).
-    // Supabase — fon rejimida yuklanib, yangi/umumiy ma'lumotlarni qo'shadi.
-    // "Supabase ustunlik qiladi" qoidasi: cloud'da yangi yozuv bo'lsa qo'shiladi.
-    if (isSupabaseConfigured && sId) {
-      loadStoreData(sId).then((cloud) => {
-        // Faqat hozirgi store hali aktiv bo'lsa natijani qo'llash
-        if (currentStore?.id !== sId) return;
+    const rawPromotions = getScopedStoreData(getPromotionsKey, PROMOTIONS_KEY, sId, currentStore) || [];
+    const initialPromotions = reconcileEntityWithCloud(currentUserId, sId, 'promotions', rawPromotions, rawPromotions);
+    promotionsRef.current = initialPromotions;
+    setPromotions(initialPromotions);
 
-        const mergeCloud = (prevList, cloudList) => {
-          if (!cloudList || !cloudList.length) return prevList;
-          const map = new Map((prevList || []).map(item => [item.id, item]));
-          for (const cItem of cloudList) {
-            if (!map.has(cItem.id)) {
-              map.set(cItem.id, cItem);
-            } else {
-              const lItem = map.get(cItem.id);
-              const cTime = new Date(cItem.updatedAt || cItem.created_at || cItem.createdAt || 0).getTime();
-              const lTime = new Date(lItem.updatedAt || lItem.created_at || lItem.createdAt || lItem.timestamp || 0).getTime();
-              if (cTime >= lTime) {
-                map.set(cItem.id, { ...lItem, ...cItem });
-              }
+    entityPendingLoadRef.current = {
+      scope,
+      confirmed: {},
+      loaded: {
+        products: initialProducts,
+        sales: initialSales,
+        debts: initialDebts,
+        orders: initialOrders,
+        employees: initialEmployees,
+        activities: initialActivities,
+        rentals: initialRentals,
+        installments: initialInstallments,
+        expenses: initialExpenses,
+        promotions: initialPromotions
+      }
+    };
+
+    // F5 / PWA qayta ochilganda yakunlanmagan 5-soniyalik Undo holatlarini tiklash
+    const activePendingUndos = readPendingUndoDeletes(currentUserId).filter(u => !u.storeId || u.storeId === sId);
+    setPendingDeleteIds(new Set(activePendingUndos.map(u => u.itemId).filter(Boolean)));
+    if (typeof window !== 'undefined' && activePendingUndos.length > 0) {
+      window.dispatchEvent(new CustomEvent('savatchi_pending_undo_ready', {
+        detail: { userId: currentUserId, storeId: sId, entries: activePendingUndos }
+      }));
+    }
+
+    // ── SUPABASE CLOUD LOAD + OUTBOX FLUSH ──────────────────────────────────
+    if (isSupabaseConfigured && sId && !authUser?.isOfflineFallback && isValidUUID(currentUserId)) {
+      setCloudHydrationStatus('loading');
+      (async () => {
+        try {
+          const hasJwt = await hasValidCloudJwtSession();
+          if (cancelled || activeStoreIdRef.current !== sId || activeUserIdRef.current !== currentUserId) return;
+          if (!hasJwt) {
+            // JWT sessiyasi yo'q (offline fallback yoki eskirgan sessiya): RLS bo'sh [] javobi lokal keshni o'chirmasin!
+            setCloudHydrationStatus('ready');
+            return;
+          }
+
+          await flushOutboxQueue({ silent: true }).catch(() => {});
+          if (cancelled || activeStoreIdRef.current !== sId || activeUserIdRef.current !== currentUserId) return;
+
+          // OWNER-WIDE STAFFING (2.0): Cloud xodimlarini Owner UUID bo'yicha yuklash (faqat tasdiqlangan JWT bilan)
+          const storeMeta = currentStoreRef.current;
+          const isStoreOwner = Boolean(storeMeta && !storeMeta.isEmployeeStore && storeMeta.role !== 'Xodim');
+          const ownerForEmployees = storeMeta?.ownerId || (isStoreOwner ? currentUserId : null);
+          if (ownerForEmployees) {
+            fetchOwnerEmployeesCloud(ownerForEmployees).then(({ ok, employees: cloudEmployees }) => {
+              if (cancelled || activeStoreIdRef.current !== sId || activeUserIdRef.current !== currentUserId) return;
+              if (!ok) return;
+
+              const deletedList = getCombinedDeletedEmployees(sId, ownerForEmployees);
+              const cleanCloud = (cloudEmployees || []).filter(ce => !isEmployeeInDeletedList(ce, deletedList));
+              const sanitizedCloud = sanitizeStoreEmployees(cleanCloud, currentStoreRef.current?.ownerId, currentStoreRef.current?.ownerEmail);
+
+              employeesRef.current = sanitizedCloud;
+              setEmployees(sanitizedCloud);
+              saveStoreEmployeesToStorage(sId, sanitizedCloud);
+              try {
+                localStorage.setItem(getEmployeesKey(ownerForEmployees, sId), JSON.stringify(sanitizedCloud));
+              } catch (e) {}
+            }).catch(() => {});
+
+            if (authUserRef.current) {
+              getUserMailMessagesAsync(authUserRef.current, { silent: false }).catch(() => {});
             }
           }
-          return Array.from(map.values());
-        };
 
-        if (Array.isArray(cloud.products) && cloud.products.length > 0) setProducts(prev => mergeCloud(prev, cloud.products));
-        if (Array.isArray(cloud.sales) && cloud.sales.length > 0) setSales(prev => mergeCloud(prev, cloud.sales));
-        if (Array.isArray(cloud.debts) && cloud.debts.length > 0) setDebts(prev => mergeCloud(prev, cloud.debts));
-        if (Array.isArray(cloud.orders) && cloud.orders.length > 0) setOrders(prev => mergeCloud(prev, cloud.orders));
-        if (Array.isArray(cloud.rentals) && cloud.rentals.length > 0) setRentals(prev => mergeCloud(prev, cloud.rentals));
-        if (Array.isArray(cloud.installments) && cloud.installments.length > 0) setInstallments(prev => mergeCloud(prev, cloud.installments));
-        if (Array.isArray(cloud.expenses) && cloud.expenses.length > 0) setExpenses(prev => mergeCloud(prev, cloud.expenses));
-      }).catch(err => {
-        console.warn('[StoreContext] Cloud ma\'lumotlarini yuklashda xato:', err?.message || err);
-      });
+          const storeVerified = await verifyStoreMembershipInCloud(sId);
+          if (cancelled || activeStoreIdRef.current !== sId || activeUserIdRef.current !== currentUserId) return;
+          if (!storeVerified) {
+            // Do'kon bulutda tasdiqlanmagan yoki RLS a'zoligi yo'q: bo'sh [] javob bilan localStorage ni o'chirmaymiz
+            setCloudHydrationStatus('ready');
+            return;
+          }
 
-      // ── OWNER-WIDE STAFFING (2.0): Cloud xodimlarini Owner UUID bo'yicha yuklash ──
-      // loadStoreData'dan farqli ravishda, bu owner_id bo'yicha filtr qilib
-      // Owner'ning BARCHA do'konlaridagi xodimlarni olib keladi.
-      // Cloud so'rov muvaffaqiyatli bo'lsa (hatto [] qaytarsa ham) keshdan o'chirilgan
-      // xodimlarni tozalab, haqiqiy jamoa bilan sinxronlaydi.
-      const ownerForEmployees = currentStore?.ownerId || (isOwner ? currentUserId : null);
-      if (ownerForEmployees) {
-        fetchOwnerEmployeesCloud(ownerForEmployees).then(({ ok, employees: cloudEmployees }) => {
-          if (currentStore?.id !== sId) return;
-          if (!ok) return;
+          const cloud = await loadStoreData(sId);
+          if (cancelled || activeStoreIdRef.current !== sId || activeUserIdRef.current !== currentUserId) return;
 
-          const deletedList = getCombinedDeletedEmployees(sId, ownerForEmployees);
-          const cleanCloud = (cloudEmployees || []).filter(ce => !isEmployeeInDeletedList(ce, deletedList));
-          const sanitizedCloud = sanitizeStoreEmployees(cleanCloud, currentStore?.ownerId, currentStore?.ownerEmail);
+          const applyCloudEntity = (entity, cloudList, sortFn = null) => {
+            if (!Array.isArray(cloudList)) return; // cloud null bo'lsa (xatolik), lokal keshni buzma
+            const reconciled = reconcileEntityWithCloud(
+              currentUserId,
+              sId,
+              entity,
+              cloudList,
+              ENTITY_STORAGE_META[entity].ref.current
+            );
+            if (sortFn) reconciled.sort(sortFn);
+            ENTITY_STORAGE_META[entity].ref.current = reconciled;
+            ENTITY_STORAGE_META[entity].setter(reconciled);
+            writeEntityToStorage(entity, currentStoreRef.current || sId, reconciled, true);
+          };
 
-          setEmployees(sanitizedCloud);
-          saveStoreEmployeesToStorage(sId, sanitizedCloud);
-          try {
-            localStorage.setItem(getEmployeesKey(ownerForEmployees, sId), JSON.stringify(sanitizedCloud));
-          } catch (e) {}
-        }).catch(() => {
-          // Cloud xatolik bo'lsa jim o'tkazamiz
-        });
+          applyCloudEntity('products', cloud.products);
+          applyCloudEntity('sales', cloud.sales);
+          applyCloudEntity('debts', cloud.debts);
+          applyCloudEntity('orders', cloud.orders);
+          applyCloudEntity('rentals', cloud.rentals);
+          applyCloudEntity('installments', cloud.installments);
+          applyCloudEntity('expenses', cloud.expenses);
+          applyCloudEntity('promotions', cloud.promotions);
+          applyCloudEntity('activities', cloud.activities, (a, b) => (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0));
 
-        // Boshqa qurilmada bekor qilingan takliflar mahalliy pochta keshida qolib ketmasligi uchun
-        if (authUser) {
-          getUserMailMessagesAsync(authUser, { silent: false }).catch(() => {});
+          const hasCloudErrors = cloud.errors && Object.values(cloud.errors).some(Boolean);
+          setCloudHydrationStatus(hasCloudErrors ? 'error' : 'ready');
+          setLastSyncTime(formatSyncTimeLabel());
+        } catch (err) {
+          if (!cancelled) {
+            setCloudHydrationStatus('error');
+            console.warn('[StoreContext] Cloud ma\'lumotlarini yuklashda xato:', err?.message || err);
+          }
         }
-      }
+      })();
+    } else {
+      setCloudHydrationStatus('ready');
     }
-  }, [currentStore?.id, currentStore?.ownerId, currentStore?.type, currentUserId]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentStore?.id, currentStore?.ownerId, currentStore?.type, currentUserId, authUser?.isOfflineFallback, flushOutboxQueue, hasValidCloudJwtSession, verifyStoreMembershipInCloud, writeEntityToStorage]);
 
   // HYDRATION CONFIRMATION EFFECT: Completes hydration handshake once initial store data is loaded
   useEffect(() => {
@@ -978,80 +1845,57 @@ export const StoreProvider = ({ children }) => {
   // ── SUPABASE REALTIME: Store ma'lumotlariga obuna bo'lish ───────────────────
   useEffect(() => {
     const sId = currentStore?.id;
-    if (!isSupabaseConfigured || !sId) return;
+    if (!isSupabaseConfigured || !sId || authUser?.isOfflineFallback || !isValidUUID(currentUserId)) return;
 
-    const cleanup = subscribeToStoreData(sId, (entity, eventType, row) => {
-      if (loadedStoreIdRef.current !== sId) return;
-      if (!row) return;
+    let active = true;
+    let cleanupFn = null;
 
-      if (entity === 'products') {
+    hasValidCloudJwtSession().then((hasJwt) => {
+      if (!active || !hasJwt || activeStoreIdRef.current !== sId) return;
+      cleanupFn = subscribeToStoreData(sId, (entity, eventType, row) => {
+        if (activeStoreIdRef.current !== sId || loadedStoreIdRef.current !== sId) return;
+        if (!row || !row.id) return;
+        const meta = ENTITY_STORAGE_META[entity];
+        if (!meta) return;
+
+        const curUid = activeUserIdRef.current;
+        // Agar shu yozuv bo'yicha mahalliy outboxda hali tasdiqlanmagan amal bo'lsa, Realtime uni ustiga yozmasin
+        if (curUid) {
+          const hasPendingForRow = readOutboxQueue(curUid).some(
+            op => op.storeId === sId && op.entity === entity && String(op.recordId) === String(row.id) && !op.terminalError
+          );
+          if (hasPendingForRow) return;
+          const tombstones = getPendingTombstoneIds(curUid, sId, entity);
+          if (tombstones.has(String(row.id))) return;
+        }
+
+        const applyRT = (updater) => {
+          const nextList = updater(meta.ref.current || []);
+          meta.ref.current = nextList;
+          meta.setter(nextList);
+          writeEntityToStorage(entity, currentStoreRef.current || sId, nextList, true);
+        };
+
         if (eventType === 'DELETE') {
-          setProducts(prev => prev.filter(p => p.id !== row.id));
+          applyRT(prev => prev.filter(item => item.id !== row.id));
         } else {
-          setProducts(prev => {
-            const idx = prev.findIndex(p => p.id === row.id);
-            return idx >= 0 ? prev.map(p => p.id === row.id ? { ...p, ...row } : p) : [row, ...prev];
+          applyRT(prev => {
+            const idx = prev.findIndex(item => item.id === row.id);
+            return idx >= 0
+              ? prev.map(item => (item.id === row.id ? { ...item, ...row } : item))
+              : [row, ...prev];
           });
         }
-      } else if (entity === 'sales') {
-        if (eventType === 'DELETE') {
-          setSales(prev => prev.filter(s => s.id !== row.id));
-        } else {
-          setSales(prev => {
-            const idx = prev.findIndex(s => s.id === row.id);
-            return idx >= 0 ? prev.map(s => s.id === row.id ? { ...s, ...row } : s) : [row, ...prev];
-          });
-        }
-      } else if (entity === 'debts') {
-        if (eventType === 'DELETE') {
-          setDebts(prev => prev.filter(d => d.id !== row.id));
-        } else {
-          setDebts(prev => {
-            const idx = prev.findIndex(d => d.id === row.id);
-            return idx >= 0 ? prev.map(d => d.id === row.id ? { ...d, ...row } : d) : [row, ...prev];
-          });
-        }
-      } else if (entity === 'orders') {
-        if (eventType === 'DELETE') {
-          setOrders(prev => prev.filter(o => o.id !== row.id));
-        } else {
-          setOrders(prev => {
-            const idx = prev.findIndex(o => o.id === row.id);
-            return idx >= 0 ? prev.map(o => o.id === row.id ? { ...o, ...row } : o) : [row, ...prev];
-          });
-        }
-      } else if (entity === 'rentals') {
-        if (eventType === 'DELETE') {
-          setRentals(prev => prev.filter(r => r.id !== row.id));
-        } else {
-          setRentals(prev => {
-            const idx = prev.findIndex(r => r.id === row.id);
-            return idx >= 0 ? prev.map(r => r.id === row.id ? { ...r, ...row } : r) : [row, ...prev];
-          });
-        }
-      } else if (entity === 'installments') {
-        if (eventType === 'DELETE') {
-          setInstallments(prev => prev.filter(c => c.id !== row.id));
-        } else {
-          setInstallments(prev => {
-            const idx = prev.findIndex(c => c.id === row.id);
-            return idx >= 0 ? prev.map(c => c.id === row.id ? { ...c, ...row } : c) : [row, ...prev];
-          });
-        }
-      } else if (entity === 'expenses') {
-        if (eventType === 'DELETE') {
-          setExpenses(prev => prev.filter(e => e.id !== row.id));
-        } else {
-          setExpenses(prev => {
-            const idx = prev.findIndex(e => e.id === row.id);
-            return idx >= 0 ? prev.map(e => e.id === row.id ? { ...e, ...row } : e) : [row, ...prev];
-          });
-        }
+      });
+    }).catch(() => {});
+
+    return () => {
+      active = false;
+      if (cleanupFn) {
+        try { cleanupFn(); } catch (e) {}
       }
-    });
-
-    return cleanup;
-  }, [currentStore?.id]);
+    };
+  }, [currentStore?.id, currentUserId, authUser?.isOfflineFallback, hasValidCloudJwtSession, writeEntityToStorage]);
 
   // Listen for employee updates, invitations accepted, or role edits
   useEffect(() => {
@@ -1066,6 +1910,7 @@ export const StoreProvider = ({ children }) => {
           userStoresHydratedUserRef.current = currentUserId;
           setUserStores(reloadedStores);
           if (e.detail.storeId) {
+            selectedStoreIdRef.current = e.detail.storeId;
             setSelectedStoreId(e.detail.storeId);
           }
         }
@@ -1100,13 +1945,48 @@ export const StoreProvider = ({ children }) => {
       if (!currentStore?.id) return;
       const newOrder = e.detail;
       if (newOrder && (newOrder.storeId === currentStore.id || !newOrder.storeId)) {
-        setOrders(prev => [newOrder, ...prev.filter(o => o.id !== newOrder.id)]);
-        logActivity('Onlayn Xaridor', `Yangi buyurtma qabul qilindi: ${newOrder.id}`, `${newOrder.product || 'Mahsulotlar'}: ${Number(newOrder.total || 0).toLocaleString()} so‘m`, 'Buyurtma');
+        setAndPersistEntity('orders', prev => [newOrder, ...prev.filter(o => o.id !== newOrder.id)]);
+        logActivity('Onlayn Xaridor', `Yangi buyurtma qabul qilindi: ${newOrder.id}`, `${newOrder.product || 'Mahsulotlar'} (${newOrder.qty || '1 dona'}) — ${formatMoneyUZS(newOrder.total)}`, 'Buyurtma', {
+          isExternalActor: true,
+          actorRole: 'Onlayn xaridor',
+          actorRoleType: 'Mijoz',
+          actionType: 'create',
+          entityType: 'order',
+          entityId: newOrder.id,
+          entityName: newOrder.product || newOrder.id,
+          status: normalizeOrderStatus(newOrder.status),
+          after: {
+            product: newOrder.product || 'Mahsulotlar',
+            qty: newOrder.qty || '1 dona',
+            total: Number(newOrder.total) || 0,
+            customerName: newOrder.customerName || 'Onlayn Xaridor',
+            status: normalizeOrderStatus(newOrder.status)
+          },
+          totals: { finalTotal: Number(newOrder.total) || 0 }
+        });
       }
     };
     window.addEventListener('savatchi_order_created', handleNewOrder);
     return () => window.removeEventListener('savatchi_order_created', handleNewOrder);
-  }, [currentStore?.id]);
+  }, [currentStore?.id, setAndPersistEntity]);
+
+  // Tashqi modullar (masalan mailService taklif amallari) yozgan faoliyat yozuvlarini qabul qilish
+  useEffect(() => {
+    const handleExternalActivity = (e) => {
+      const act = e?.detail;
+      if (!act || !act.id) return;
+      if (!currentStore?.id || (act.storeId && act.storeId !== currentStore.id)) return;
+      setActivities((prev) => {
+        if ((prev || []).some((x) => x.id === act.id)) return prev;
+        const next = [act, ...(prev || [])];
+        activitiesRef.current = next;
+        writeEntityToStorage('activities', currentStoreRef.current || currentStore.id, next);
+        return next;
+      });
+    };
+    window.addEventListener('savatchi_activity_logged', handleExternalActivity);
+    return () => window.removeEventListener('savatchi_activity_logged', handleExternalActivity);
+  }, [currentStore?.id, writeEntityToStorage]);
 
   // On initial app mount, automatically normalize and repair any corrupt orders in localStorage
   useEffect(() => {
@@ -1143,15 +2023,7 @@ export const StoreProvider = ({ children }) => {
   }, [currentStore?.id, currentUserId]);
 
   // Cross-tab / cross-window synchronization via BroadcastChannel
-  const broadcastStoreUpdate = (entityName, sId) => {
-    if (typeof window !== 'undefined' && typeof BroadcastChannel !== 'undefined') {
-      try {
-        const ch = new BroadcastChannel('savatchi_store_sync');
-        ch.postMessage({ type: 'STORE_SYNC', entity: entityName, storeId: sId, senderId: currentUserId });
-        ch.close();
-      } catch (e) {}
-    }
-  };
+  const broadcastStoreUpdate = broadcastStoreEntityUpdate;
 
   // Listen to remote changes from other windows/tabs in real-time
   useEffect(() => {
@@ -1164,39 +2036,27 @@ export const StoreProvider = ({ children }) => {
         if (type === 'OWNER_EMPLOYEE_REMOVED') {
           const curOwnerId = currentStore?.ownerId || currentUserId;
           if (ownerId && curOwnerId && String(ownerId) === String(curOwnerId)) {
-            setEmployees(prev =>
-              sanitizeStoreEmployees(
+            setEmployees(prev => {
+              const next = sanitizeStoreEmployees(
                 (prev || []).filter(emp => !isEmployeeMatch(emp, { accountId: data.employeeUserId, email: data.employeeEmail })),
                 currentStore?.ownerId,
                 currentStore?.ownerEmail
-              )
-            );
+              );
+              employeesRef.current = next;
+              return next;
+            });
           }
           return;
         }
         if (storeId && currentStore?.id && storeId === currentStore.id && senderId !== currentUserId) {
           const sId = currentStore.id;
-          if (entity === 'products') {
-            const reloaded = getScopedStoreData(getProductsKey, PRODUCTS_KEY, sId, currentStore);
-            if (reloaded) setProducts(reloaded);
-          } else if (entity === 'sales') {
-            const reloaded = getScopedStoreData(getSalesKey, SALES_KEY, sId, currentStore);
-            if (reloaded) setSales(reloaded);
-          } else if (entity === 'debts') {
-            const reloaded = getScopedStoreData(getDebtsKey, DEBTS_KEY, sId, currentStore);
-            if (reloaded) setDebts(reloaded);
-          } else if (entity === 'orders') {
-            const reloaded = getScopedStoreData(getOrdersKey, ORDERS_KEY, sId, currentStore);
-            if (reloaded) setOrders(reloaded);
-          } else if (entity === 'rentals') {
-            const reloaded = getScopedStoreData(getRentalsKey, RENTALS_KEY, sId, currentStore);
-            if (reloaded) setRentals(reloaded);
-          } else if (entity === 'installments') {
-            const reloaded = getScopedStoreData(getInstallmentsKey, INSTALLMENTS_KEY, sId, currentStore);
-            if (reloaded) setInstallments(reloaded);
-          } else if (entity === 'expenses') {
-            const reloaded = getScopedStoreData(getExpensesKey, EXPENSES_KEY, sId, currentStore);
-            if (reloaded) setExpenses(reloaded);
+          const meta = ENTITY_STORAGE_META[entity];
+          if (meta) {
+            const reloaded = getScopedStoreData(meta.getter, meta.legacy, sId, currentStore);
+            if (reloaded) {
+              meta.ref.current = reloaded;
+              meta.setter(reloaded);
+            }
           }
         }
       };
@@ -1206,164 +2066,52 @@ export const StoreProvider = ({ children }) => {
     } catch (err) {}
   }, [currentStore?.id, currentStore?.ownerId, currentStore?.ownerEmail, currentUserId]);
 
-  useEffect(() => {
+  const persistIfHydrated = useCallback((entity, stateList) => {
     const sId = currentStore?.id;
     const scope = currentUserId && sId ? `${currentUserId}::${sId}` : null;
-    if (!scope || hydratedScopeRef.current !== scope || loadedStoreIdRef.current !== sId) return;
-
-    const ownerId = currentStore?.ownerId || currentUserId;
-    const payload = JSON.stringify(products);
-    localStorage.setItem(getProductsKey(ownerId, sId), payload);
-    if (ownerId !== currentUserId) {
-      localStorage.setItem(getProductsKey(currentUserId, sId), payload);
-    }
-    localStorage.setItem(PRODUCTS_KEY + sId, payload);
-    broadcastStoreUpdate('products', sId);
-  }, [products, currentStore?.id, currentStore?.ownerId, currentUserId]);
-
-  useEffect(() => {
-    const scope = currentUserId && currentStore?.id ? `${currentUserId}::${currentStore.id}` : null;
     if (!scope) return;
 
-    // Protection against overwriting localStorage with initial/stale empty state
-    if (salesHydratedScopeRef.current !== scope) {
-      const pending = salesPendingLoadRef.current;
-      if (pending && pending.scope === scope) {
-        if (sales === pending.data) {
-          // Exactly the data we just loaded from LS — mark hydrated, do NOT write (no new sales)
+    const pending = entityPendingLoadRef.current;
+    if (!pending || pending.scope !== scope) {
+      // Hali bu do'kon va foydalanuvchi uchun gidratsiya yuklanmagan — eski/bo'sh state bilan saqlamaymiz
+      return;
+    }
+
+    if (!pending.confirmed) pending.confirmed = {};
+
+    if (!pending.confirmed[entity]) {
+      if (stateList === pending.loaded?.[entity]) {
+        // Boshlang'ich yuklangan massiv birinchi marta haqiqiy state da commit bo'ldi
+        pending.confirmed[entity] = true;
+        if (entity === 'sales') {
           salesHydratedScopeRef.current = scope;
           salesPendingLoadRef.current = null;
-          return;
-        } else {
-          // sales reference changed (addSale called before hydration was marked)
-          // Data isolation effect already ran — safe to mark hydrated AND save
-          salesHydratedScopeRef.current = scope;
-          salesPendingLoadRef.current = null;
-          // Fall through to save below
         }
-      } else {
-        // Genuinely unhydrated for this scope — never persist
         return;
       }
+      // Muhim: authUser / currentStore o'zgargan birinchi renderda React state hali eski ([]) bo'ladi!
+      // Pending bilan mos kelmaguncha localStorage ustiga [] yozilmasin!
+      return;
     }
 
-    // Persist sales safely only when fully hydrated for current user and current store
-    try {
-      const ownerId = currentStore?.ownerId || currentUserId;
-      const payload = JSON.stringify(sales);
-      localStorage.setItem(getSalesKey(ownerId, currentStore.id), payload);
-      if (ownerId !== currentUserId) {
-        localStorage.setItem(getSalesKey(currentUserId, currentStore.id), payload);
-      }
-      localStorage.setItem(SALES_KEY + currentStore.id, payload);
-      broadcastStoreUpdate('sales', currentStore.id);
-    } catch (e) {
-      console.error('Error saving sales to localStorage:', e);
+    if (pending.loaded && stateList === pending.loaded[entity]) {
+      return;
     }
-  }, [sales, currentStore?.id, currentStore?.ownerId, currentUserId]);
 
-  useEffect(() => {
-    const sId = currentStore?.id;
-    const scope = currentUserId && sId ? `${currentUserId}::${sId}` : null;
-    if (!scope || hydratedScopeRef.current !== scope || loadedStoreIdRef.current !== sId) return;
+    writeEntityToStorage(entity, currentStore, stateList);
+  }, [currentStore, currentUserId, writeEntityToStorage]);
 
-    const ownerId = currentStore?.ownerId || currentUserId;
-    const payload = JSON.stringify(debts);
-    localStorage.setItem(getDebtsKey(ownerId, sId), payload);
-    if (ownerId !== currentUserId) {
-      localStorage.setItem(getDebtsKey(currentUserId, sId), payload);
-    }
-    localStorage.setItem(DEBTS_KEY + sId, payload);
-    broadcastStoreUpdate('debts', sId);
-  }, [debts, currentStore?.id, currentStore?.ownerId, currentUserId]);
+  useEffect(() => { persistIfHydrated('products', products); }, [products, persistIfHydrated]);
+  useEffect(() => { persistIfHydrated('sales', sales); }, [sales, persistIfHydrated]);
 
-  useEffect(() => {
-    const sId = currentStore?.id;
-    const scope = currentUserId && sId ? `${currentUserId}::${sId}` : null;
-    if (!scope || hydratedScopeRef.current !== scope || loadedStoreIdRef.current !== sId) return;
-
-    const ownerId = currentStore?.ownerId || currentUserId;
-    const payload = JSON.stringify(orders);
-    localStorage.setItem(getOrdersKey(ownerId, sId), payload);
-    if (ownerId !== currentUserId) {
-      localStorage.setItem(getOrdersKey(currentUserId, sId), payload);
-    }
-    localStorage.setItem(ORDERS_KEY + sId, payload);
-    broadcastStoreUpdate('orders', sId);
-  }, [orders, currentStore?.id, currentStore?.ownerId, currentUserId]);
-
-  useEffect(() => {
-    const sId = currentStore?.id;
-    const scope = currentUserId && sId ? `${currentUserId}::${sId}` : null;
-    if (!scope || hydratedScopeRef.current !== scope || loadedStoreIdRef.current !== sId) return;
-
-    const ownerId = currentStore?.ownerId || currentUserId;
-    const payload = JSON.stringify(employees);
-    localStorage.setItem(getEmployeesKey(ownerId, sId), payload);
-    if (ownerId !== currentUserId) {
-      localStorage.setItem(getEmployeesKey(currentUserId, sId), payload);
-    }
-    localStorage.setItem(EMPLOYEES_KEY + sId, payload);
-  }, [employees, currentStore?.id, currentStore?.ownerId, currentUserId]);
-
-  useEffect(() => {
-    const sId = currentStore?.id;
-    const scope = currentUserId && sId ? `${currentUserId}::${sId}` : null;
-    if (!scope || hydratedScopeRef.current !== scope || loadedStoreIdRef.current !== sId) return;
-
-    const ownerId = currentStore?.ownerId || currentUserId;
-    const payload = JSON.stringify(activities);
-    localStorage.setItem(getActivitiesKey(ownerId, sId), payload);
-    if (ownerId !== currentUserId) {
-      localStorage.setItem(getActivitiesKey(currentUserId, sId), payload);
-    }
-    localStorage.setItem(ACTIVITIES_KEY + sId, payload);
-  }, [activities, currentStore?.id, currentStore?.ownerId, currentUserId]);
-
-  useEffect(() => {
-    const sId = currentStore?.id;
-    const scope = currentUserId && sId ? `${currentUserId}::${sId}` : null;
-    if (!scope || hydratedScopeRef.current !== scope || loadedStoreIdRef.current !== sId) return;
-
-    const ownerId = currentStore?.ownerId || currentUserId;
-    const payload = JSON.stringify(rentals);
-    localStorage.setItem(getRentalsKey(ownerId, sId), payload);
-    if (ownerId !== currentUserId) {
-      localStorage.setItem(getRentalsKey(currentUserId, sId), payload);
-    }
-    localStorage.setItem(RENTALS_KEY + sId, payload);
-    broadcastStoreUpdate('rentals', sId);
-  }, [rentals, currentStore?.id, currentStore?.ownerId, currentUserId]);
-
-  useEffect(() => {
-    const sId = currentStore?.id;
-    const scope = currentUserId && sId ? `${currentUserId}::${sId}` : null;
-    if (!scope || hydratedScopeRef.current !== scope || loadedStoreIdRef.current !== sId) return;
-
-    const ownerId = currentStore?.ownerId || currentUserId;
-    const payload = JSON.stringify(installments);
-    localStorage.setItem(getInstallmentsKey(ownerId, sId), payload);
-    if (ownerId !== currentUserId) {
-      localStorage.setItem(getInstallmentsKey(currentUserId, sId), payload);
-    }
-    localStorage.setItem(INSTALLMENTS_KEY + sId, payload);
-    broadcastStoreUpdate('installments', sId);
-  }, [installments, currentStore?.id, currentStore?.ownerId, currentUserId]);
-
-  useEffect(() => {
-    const sId = currentStore?.id;
-    const scope = currentUserId && sId ? `${currentUserId}::${sId}` : null;
-    if (!scope || hydratedScopeRef.current !== scope || loadedStoreIdRef.current !== sId) return;
-
-    const ownerId = currentStore?.ownerId || currentUserId;
-    const payload = JSON.stringify(expenses);
-    localStorage.setItem(getExpensesKey(ownerId, sId), payload);
-    if (ownerId !== currentUserId) {
-      localStorage.setItem(getExpensesKey(currentUserId, sId), payload);
-    }
-    localStorage.setItem(EXPENSES_KEY + sId, payload);
-    broadcastStoreUpdate('expenses', sId);
-  }, [expenses, currentStore?.id, currentStore?.ownerId, currentUserId]);
+  useEffect(() => { persistIfHydrated('debts', debts); }, [debts, persistIfHydrated]);
+  useEffect(() => { persistIfHydrated('orders', orders); }, [orders, persistIfHydrated]);
+  useEffect(() => { persistIfHydrated('employees', employees); }, [employees, persistIfHydrated]);
+  useEffect(() => { persistIfHydrated('activities', activities); }, [activities, persistIfHydrated]);
+  useEffect(() => { persistIfHydrated('rentals', rentals); }, [rentals, persistIfHydrated]);
+  useEffect(() => { persistIfHydrated('installments', installments); }, [installments, persistIfHydrated]);
+  useEffect(() => { persistIfHydrated('expenses', expenses); }, [expenses, persistIfHydrated]);
+  useEffect(() => { persistIfHydrated('promotions', promotions); }, [promotions, persistIfHydrated]);
 
   // Switch Active Store
   const switchStore = (storeIdOrType) => {
@@ -1403,15 +2151,25 @@ export const StoreProvider = ({ children }) => {
     pendingHydrationRef.current = null;
     salesHydratedScopeRef.current = null;
     salesPendingLoadRef.current = null;
+    entityPendingLoadRef.current = { scope: null, loaded: {} };
+    selectedStoreIdRef.current = target.id;
+    activeStoreIdRef.current = target.id;
     setSelectedStoreId(target.id);
     if (currentUserId) {
       localStorage.setItem(getActiveStoreKey(currentUserId), target.id);
       localStorage.setItem(`savatchi_owner_${currentUserId}_active_store`, target.id);
     }
 
-    // CLOUD PERSISTENCE: Target store public.stores da mavjudligini ta'minlash
+    // CLOUD PERSISTENCE: Target store public.stores da mavjudligini ta'minlash (Outbox bilan oflaynga chidamli)
     if (isSupabaseConfigured && currentUserId && isValidUUID(currentUserId) && target) {
-      svcDB.stores.upsert(target, currentUserId).catch(err => {
+      dispatchCloudOp({
+        storeId: target.id,
+        entity: 'stores',
+        action: 'upsert',
+        recordId: target.id,
+        payload: { record: target },
+        silent: true
+      }).catch(err => {
         console.warn('[switchStore] stores.upsert xatosi:', err?.message);
       });
     }
@@ -1495,11 +2253,35 @@ export const StoreProvider = ({ children }) => {
 
     // CLOUD PERSISTENCE: Avval public.stores jadvaliga saqlash
     if (isSupabaseConfigured && currentUserId && isValidUUID(currentUserId)) {
-      try {
-        await svcDB.stores.upsert(newStore, currentUserId);
-      } catch (err) {
-        console.error('[createNewStore] Supabase stores.upsert xatosi:', err);
-        throw new Error(`Do‘konni serverda yaratib bo‘lmadi: ${err.message || 'Baza xatosi'}`);
+      const hasJwt = await hasValidCloudJwtSession();
+      if (hasJwt) {
+        try {
+          await svcDB.stores.upsert(newStore, currentUserId);
+          ensuredStoreIdsRef.current.add(newStore.id);
+        } catch (err) {
+          console.error('[createNewStore] Supabase stores.upsert xatosi:', err);
+          if (isRetryableCloudError(err)) {
+            enqueueOutboxOp({
+              userId: currentUserId,
+              storeId: newStore.id,
+              entity: 'stores',
+              action: 'upsert',
+              recordId: newStore.id,
+              payload: { record: newStore }
+            });
+          } else {
+            throw new Error(`Do‘konni serverda yaratib bo‘lmadi: ${err.message || 'Baza xatosi'}`);
+          }
+        }
+      } else {
+        enqueueOutboxOp({
+          userId: currentUserId,
+          storeId: newStore.id,
+          entity: 'stores',
+          action: 'upsert',
+          recordId: newStore.id,
+          payload: { record: newStore }
+        });
       }
     }
 
@@ -1508,6 +2290,9 @@ export const StoreProvider = ({ children }) => {
     pendingHydrationRef.current = null;
     salesHydratedScopeRef.current = null;
     salesPendingLoadRef.current = null;
+    entityPendingLoadRef.current = { scope: null, loaded: {} };
+    selectedStoreIdRef.current = newStore.id;
+    activeStoreIdRef.current = newStore.id;
     const updated = [...userStores, newStore];
     userStoresHydratedUserRef.current = currentUserId;
     setUserStores(updated);
@@ -1532,167 +2317,364 @@ export const StoreProvider = ({ children }) => {
     return newStore;
   };
 
-  // Activity Logger — har doim tizimga kirgan foydalanuvchi nomidan yoziladi
-  const logActivity = (userNameOverride, actionName, changeDetail, categoryName = 'Umumiy') => {
-    const now = new Date();
-    const hours = String(now.getHours()).padStart(2, '0');
-    const mins = String(now.getMinutes()).padStart(2, '0');
-    const timeStr = `${hours}:${mins}`;
-    const MONTHS_UZ = ['yanvar', 'fevral', 'mart', 'aprel', 'may', 'iyun', 'iyul', 'avgust', 'sentabr', 'oktabr', 'noyabr', 'dekabr'];
-    const dateStr = `${now.getDate()}-${MONTHS_UZ[now.getMonth()]} ${now.getFullYear()}`;
+  // Do'kon nomini yagona ishonchli manba (currentStore / userStores / Cloud public.stores) da yangilash
+  const updateStoreName = useCallback(async (newName, targetStoreId = null) => {
+    const trimmed = sanitizeTextInput(newName);
+    const sid = targetStoreId || activeStoreIdRef.current;
+    const uid = activeUserIdRef.current;
+    if (!trimmed || !sid || !uid) return null;
 
-    // Har doim haqiqiy tizimga kirgan foydalanuvchi ismini ishlatamiz
-    const resolvedUser = currentUserName || userNameOverride || 'Foydalanuvchi';
+    const existing = (userStoresRef.current || []).find(s => s.id === sid) || currentStoreRef.current;
+    if (!existing || existing.id !== sid || existing.isInitialEmpty) return null;
+    if (existing.isEmployeeStore || existing.role === 'Xodim') {
+      throw new Error("Xodim do‘kon nomini o‘zgartira olmaydi!");
+    }
 
-    const newAct = {
-      id: 'act-' + Date.now(),
-      userId: currentUserId,
+    const updatedStore = { ...existing, name: trimmed };
+    const updatedList = (userStoresRef.current || []).map(s => (s.id === sid ? updatedStore : s));
+    userStoresHydratedUserRef.current = uid;
+    userStoresRef.current = updatedList;
+    setUserStores(updatedList);
+    try {
+      localStorage.setItem(getUserStoresKey(uid), JSON.stringify(updatedList));
+    } catch (e) {}
+
+    if (isSupabaseConfigured && isValidUUID(uid)) {
+      await dispatchCloudOp({
+        storeId: sid,
+        entity: 'stores',
+        action: 'upsert',
+        recordId: sid,
+        payload: { record: updatedStore },
+        silent: false
+      });
+    }
+
+    return updatedStore;
+  }, [dispatchCloudOp]);
+
+  // Activity Logger — har doim tizimga kirgan foydalanuvchi va uning roli nomidan to'liq snapshot bilan yoziladi
+  const logActivity = (userNameOverride, actionName, changeDetail, categoryName = 'Umumiy', extraMeta = null) => {
+    const targetStoreObj = currentStoreRef.current;
+    const targetStoreId = (extraMeta && extraMeta.storeId) || targetStoreObj?.id || activeStoreIdRef.current;
+    const targetStoreName = (extraMeta && extraMeta.storeName) || targetStoreObj?.name || '';
+    const isExternalActor = Boolean(extraMeta?.isExternalActor);
+    const resolvedUser = isExternalActor
+      ? (userNameOverride || 'Foydalanuvchi')
+      : (currentUserName || userNameOverride || 'Foydalanuvchi');
+
+    const roleMeta = extraMeta?.actorRole
+      ? { actorRole: extraMeta.actorRole, actorRoleType: extraMeta.actorRoleType || 'Egasi' }
+      : resolveActorRole({
+          isOwner: isOwnerRef.current,
+          isEmployee: isEmployeeRef.current,
+          rawRole: userRoleRef.current
+        });
+
+    const newAct = buildStructuredActivity({
+      storeId: targetStoreId,
+      storeName: targetStoreName,
+      userId: isExternalActor ? (extraMeta?.userId || null) : activeUserIdRef.current,
       user: resolvedUser,
-      initial: resolvedUser.charAt(0).toUpperCase(),
-      bg: 'bg-blue-500',
+      actorRole: roleMeta.actorRole,
+      actorRoleType: roleMeta.actorRoleType,
+      bg: extraMeta?.bg || 'bg-blue-500',
+      category: categoryName,
+      actionType: extraMeta?.actionType || 'update',
       action: actionName,
       detail: changeDetail,
-      category: categoryName,
-      time: timeStr,
-      date: dateStr,
-      timestamp: Date.now()
-    };
+      entityType: extraMeta?.entityType || null,
+      entityId: extraMeta?.entityId || null,
+      entityName: extraMeta?.entityName || '',
+      status: extraMeta?.status || 'Bajarildi',
+      before: extraMeta?.before || null,
+      after: extraMeta?.after || null,
+      changes: extraMeta?.changes || null,
+      items: extraMeta?.items || null,
+      totals: extraMeta?.totals || null,
+      paymentType: extraMeta?.paymentType || null,
+      reason: extraMeta?.reason || null
+    });
 
-    setActivities(prev => [newAct, ...prev]);
-    if (isSupabaseConfigured && currentStore?.id) {
-      (async () => {
-        try {
-          if (ensureStoreFnRef.current) await ensureStoreFnRef.current();
-          await svcDB.activities.insert(currentStore.id, newAct);
-        } catch (err) {
-          console.warn('[Supabase logActivity]', err?.message || err);
-        }
-      })();
+    if (!extraMeta?.storeId || extraMeta.storeId === activeStoreIdRef.current) {
+      setAndPersistEntity('activities', prev => {
+        if ((prev || []).some(a => a.id === newAct.id)) return prev;
+        return [newAct, ...(prev || [])];
+      });
     }
+
+    if (isSupabaseConfigured && targetStoreId) {
+      dispatchCloudOp({
+        storeId: targetStoreId,
+        entity: 'activities',
+        action: 'insert',
+        recordId: newAct.id,
+        payload: { record: newAct },
+        coalesce: false,
+        silent: true
+      }).catch(() => {});
+    }
+    return newAct;
   };
 
   // Product Actions
-  const addProduct = (productData, userName) => {
+  const addProduct = async (productData, userName) => {
     userName = currentUserName || userName || 'Foydalanuvchi';
+    const targetStore = currentStoreRef.current;
+    const sId = targetStore?.id || activeStoreIdRef.current || '';
+    const resolvedStoreType = productData.storeType || targetStore?.type || storeType;
+    const defaultThresholds = getDefaultStockThresholds(resolvedStoreType);
+    const hasCustomLow = productData.lowStockThreshold !== undefined && productData.lowStockThreshold !== '' && Number.isFinite(Number(productData.lowStockThreshold));
+    const hasCustomSuff = productData.sufficientStockThreshold !== undefined && productData.sufficientStockThreshold !== '' && Number.isFinite(Number(productData.sufficientStockThreshold));
+    const lowStockThreshold = hasCustomLow ? Math.max(0, Number(productData.lowStockThreshold)) : defaultThresholds.low;
+    const sufficientStockThreshold = hasCustomSuff ? Math.max(0, Number(productData.sufficientStockThreshold)) : defaultThresholds.sufficient;
+    const resolvedCategory =
+      addStoreCategory(productData.category) ||
+      storeCategories[0] ||
+      storeConfig.categories?.[0] ||
+      'Umumiy';
     const newProduct = {
-      id: 'prod-' + Date.now(),
+      id: 'prod-' + Date.now() + '-' + Math.floor(Math.random() * 100),
       emoji: productData.emoji || storeConfig.stickers?.[0] || '📦',
       name: productData.name,
-      category: productData.category || storeConfig.categories?.[0] || 'Umumiy',
       unit: productData.unit || storeConfig.units?.[0] || 'dona',
       stock: Number(productData.stock) || 0,
       price: Number(productData.price) || 0,
-      costPrice: Number(productData.costPrice) || Math.round((Number(productData.price) || 0) * 0.75),
-      status: Number(productData.stock) > 10 ? 'Yetarli' : Number(productData.stock) > 0 ? 'Kam' : 'Tugagan',
-      storeId: currentStore?.id || activeStoreId || '',
-      storeType: currentStore?.type || storeType,
-      ...productData
+      costPrice: productData.costPrice !== undefined && productData.costPrice !== '' ? Number(productData.costPrice) : Math.round((Number(productData.price) || 0) * 0.75),
+      storeId: sId,
+      storeType: resolvedStoreType,
+      updatedAt: new Date().toISOString(),
+      ...productData,
+      category: resolvedCategory,
+      lowStockThreshold,
+      sufficientStockThreshold,
+      minStock: lowStockThreshold,
+      discountPercent: normalizeDiscountPercent(productData.discountPercent)
     };
+    newProduct.status = resolveProductStatus(newProduct, resolvedStoreType);
 
-    setProducts(prev => [newProduct, ...prev]);
-    logActivity(userName, `Mahsulot qo‘shdi: ${newProduct.name}`, `${newProduct.name}: ${newProduct.stock} ${newProduct.unit}`, 'Ombor');
-    // Dual-write: Supabase async (non-blocking)
-    if (isSupabaseConfigured && newProduct.storeId) {
-      (async () => {
-        try {
-          if (ensureStoreFnRef.current) await ensureStoreFnRef.current();
-          await svcDB.products.upsert(newProduct.storeId, newProduct);
-        } catch (err) {
-          console.error('[Supabase products.upsert]', err?.message || err);
-          notifySyncEvent('error', { entity: 'products', action: 'insert', id: newProduct.id, message: err?.message });
-        }
-      })();
-    }
-    return newProduct;
-  };
+    setAndPersistEntity('products', prev => [newProduct, ...prev]);
 
-  const updateProduct = (id, updates, userName) => {
-    userName = currentUserName || userName || 'Foydalanuvchi';
-    let updatedTarget = null;
-    setProducts(prev => prev.map(p => {
-      if (p.id === id) {
-        const updated = { ...p, ...updates, updatedAt: new Date().toISOString() };
-        if ('stock' in updates) {
-          const numStock = Number(updates.stock);
-          updated.status = numStock > 10 ? 'Yetarli' : numStock > 0 ? 'Kam' : 'Tugagan';
-          logActivity(userName, `${p.name} miqdorini o‘zgartirdi`, `${p.name}: ${p.stock} → ${numStock} ${p.unit || ''}`, 'Ombor');
-        } else {
-          logActivity(userName, `${p.name} tahrirlandi`, `Ma'lumotlar yangilandi`, 'Ombor');
+    const syncRes = await dispatchCloudOp({
+      storeId: newProduct.storeId,
+      entity: 'products',
+      action: 'upsert',
+      recordId: newProduct.id,
+      payload: { record: newProduct, isCreate: true }
+    });
+
+    const discText = newProduct.discountPercent > 0 ? ` | Chegirma: −${newProduct.discountPercent}%` : '';
+    logActivity(
+      userName,
+      `Yangi mahsulot qo‘shildi: ${newProduct.name}`,
+      `Narx: ${formatMoneyUZS(newProduct.price)} | Tannarx: ${formatMoneyUZS(newProduct.costPrice)} | Qoldiq: ${formatNumberUZS(newProduct.stock)} ${newProduct.unit} | Miqdor hisobi: Kam ≤ ${formatNumberUZS(newProduct.lowStockThreshold)}, Yetarli ≥ ${formatNumberUZS(newProduct.sufficientStockThreshold)}${discText}`,
+      'Ombor',
+      {
+        actionType: 'create',
+        entityType: 'product',
+        entityId: newProduct.id,
+        entityName: newProduct.name,
+        status: newProduct.status,
+        after: {
+          name: newProduct.name,
+          category: newProduct.category,
+          unit: newProduct.unit,
+          price: newProduct.price,
+          costPrice: newProduct.costPrice,
+          stock: newProduct.stock,
+          lowStockThreshold: newProduct.lowStockThreshold,
+          sufficientStockThreshold: newProduct.sufficientStockThreshold,
+          discountPercent: newProduct.discountPercent,
+          status: newProduct.status
         }
-        updatedTarget = updated;
-        return updated;
       }
-      return p;
-    }));
+    );
 
-    if (isSupabaseConfigured && currentStore?.id && updatedTarget) {
-      (async () => {
-        try {
-          if (ensureStoreFnRef.current) await ensureStoreFnRef.current();
-          await svcDB.products.upsert(currentStore.id, updatedTarget);
-        } catch (err) {
-          console.error('[Supabase updateProduct]', err?.message || err);
-          notifySyncEvent('error', { entity: 'products', action: 'update', id, message: err?.message });
-        }
-      })();
-    }
+    return { ...newProduct, _syncStatus: syncRes.synced ? 'synced' : 'queued' };
   };
 
-  const adjustStock = (id, delta, userName) => {
+  const updateProduct = async (id, updates, userName, reason = '') => {
     userName = currentUserName || userName || 'Foydalanuvchi';
-    let updatedTarget = null;
-    setProducts(prev => prev.map(p => {
-      if (p.id === id) {
-        const oldStock = p.stock;
-        const newStock = Math.max(0, oldStock + delta);
-        const status = newStock > 10 ? 'Yetarli' : newStock > 0 ? 'Kam' : 'Tugagan';
-        logActivity(userName, `${p.name} zaxirasini o‘zgartirdi`, `${p.name}: ${oldStock} → ${newStock} ${p.unit}`, 'Ombor');
-        const updated = { ...p, stock: newStock, status, updatedAt: new Date().toISOString() };
-        updatedTarget = updated;
-        return updated;
+    const curList = productsRef.current || [];
+    const target = curList.find(p => p.id === id);
+    if (!target) return null;
+
+    const updatedTarget = { ...target, ...updates, updatedAt: new Date().toISOString() };
+    if ('category' in updates) {
+      updatedTarget.category =
+        addStoreCategory(updates.category) ||
+        target.category ||
+        storeCategories[0] ||
+        storeConfig.categories?.[0] ||
+        'Umumiy';
+    }
+    const resolvedStoreType = updatedTarget.storeType || target.storeType || currentStoreRef.current?.type || storeType;
+    if ('discountPercent' in updates) {
+      updatedTarget.discountPercent = normalizeDiscountPercent(updates.discountPercent);
+    }
+    if ('lowStockThreshold' in updates && updates.lowStockThreshold !== undefined && updates.lowStockThreshold !== '' && Number.isFinite(Number(updates.lowStockThreshold))) {
+      updatedTarget.lowStockThreshold = Math.max(0, Number(updates.lowStockThreshold));
+      updatedTarget.minStock = updatedTarget.lowStockThreshold;
+    }
+    if ('sufficientStockThreshold' in updates && updates.sufficientStockThreshold !== undefined && updates.sufficientStockThreshold !== '' && Number.isFinite(Number(updates.sufficientStockThreshold))) {
+      updatedTarget.sufficientStockThreshold = Math.max(0, Number(updates.sufficientStockThreshold));
+    }
+    updatedTarget.status = resolveProductStatus(updatedTarget, resolvedStoreType);
+    const diffInfo = buildProductDiffDetails(target, updatedTarget, reason);
+
+    const oldStock = roundStockQty(Number(target.stock) || 0);
+    const hasEditedStock =
+      'stock' in updates &&
+      updates.stock !== undefined &&
+      updates.stock !== '' &&
+      Number.isFinite(Number(updates.stock)) &&
+      roundStockQty(Number(updates.stock)) !== oldStock;
+    const stockDelta = hasEditedStock ? Number((roundStockQty(Number(updates.stock)) - oldStock).toFixed(6)) : 0;
+
+    setAndPersistEntity('products', curList.map(p => (p.id === id ? updatedTarget : p)));
+
+    const upsertPayload = {
+      record: updatedTarget,
+      preserveServerStock: true,
+      ...(hasEditedStock && stockDelta !== 0 ? { stockDelta } : {})
+    };
+    const syncRes = await dispatchCloudOp({
+      storeId: updatedTarget.storeId || currentStoreRef.current?.id,
+      entity: 'products',
+      action: 'upsert',
+      recordId: id,
+      payload: upsertPayload
+    });
+
+    logActivity(userName, diffInfo.action, diffInfo.detail, diffInfo.category, {
+      actionType: diffInfo.actionType,
+      entityType: 'product',
+      entityId: id,
+      entityName: updatedTarget.name,
+      status: updatedTarget.status,
+      before: diffInfo.before,
+      after: diffInfo.after,
+      changes: diffInfo.changes,
+      reason: diffInfo.reason
+    });
+
+    return { ...updatedTarget, _syncStatus: syncRes.synced ? 'synced' : 'queued' };
+  };
+
+  const adjustStock = async (id, delta, userName, reason = '') => {
+    userName = currentUserName || userName || 'Foydalanuvchi';
+    const curList = productsRef.current || [];
+    const target = curList.find(p => p.id === id);
+    if (!target) return null;
+
+    const oldStock = Number(target.stock) || 0;
+    const newStock = roundStockQty(Math.max(0, oldStock + delta));
+    const status = resolveProductStatus({ ...target, stock: newStock }, target.storeType || currentStoreRef.current?.type || storeType);
+    const updatedTarget = { ...target, stock: newStock, status, updatedAt: new Date().toISOString() };
+    const unit = target.unit || 'dona';
+    const actualDiff = Number((newStock - oldStock).toFixed(6));
+
+    setAndPersistEntity('products', curList.map(p => (p.id === id ? updatedTarget : p)));
+
+    const syncRes = await dispatchCloudOp({
+      storeId: updatedTarget.storeId || currentStoreRef.current?.id,
+      entity: 'products',
+      action: 'updateStock',
+      recordId: id,
+      payload: {
+        delta: actualDiff,
+        newStock: updatedTarget.stock,
+        status,
+        storeType: target.storeType || currentStoreRef.current?.type || storeType
       }
-      return p;
-    }));
+    });
 
-    if (isSupabaseConfigured && currentStore?.id && updatedTarget) {
-      (async () => {
-        try {
-          if (ensureStoreFnRef.current) await ensureStoreFnRef.current();
-          await svcDB.products.updateStock(currentStore.id, id, updatedTarget.stock);
-        } catch (err) {
-          console.error('[Supabase adjustStock]', err?.message || err);
-          notifySyncEvent('error', { entity: 'products', action: 'updateStock', id, message: err?.message });
-        }
-      })();
-    }
-  };
-  const deleteProduct = (id, userName) => {
-    userName = currentUserName || userName || 'Foydalanuvchi';
-    const p = products.find(prod => prod.id === id);
-    if (p) {
-      logActivity(userName, `Mahsulot o‘chirildi: ${p.name}`, `Ombordan olib tashlandi`, 'Ombor');
-      setProducts(prev => prev.filter(prod => prod.id !== id));
-      if (isSupabaseConfigured && p.storeId) {
-        (async () => {
-          try {
-            if (ensureStoreFnRef.current) await ensureStoreFnRef.current();
-            await svcDB.products.delete(p.storeId, id);
-          } catch (err) {
-            console.error('[Supabase products.delete]', err?.message || err);
-            notifySyncEvent('error', { entity: 'products', action: 'delete', id, message: err?.message });
+    const isIncrease = actualDiff >= 0;
+    const diffLabel = `${isIncrease ? '+' : '−'}${formatNumberUZS(Math.abs(actualDiff))} ${unit}`;
+    const actionLabel = isIncrease
+      ? `Ombor qoldig‘i oshirildi: ${target.name}`
+      : `Ombor qoldig‘i kamaytirildi: ${target.name}`;
+    const reasonText = reason ? ` | Sabab: ${reason}` : '';
+
+    logActivity(
+      userName,
+      actionLabel,
+      `Oldingi qoldiq: ${formatNumberUZS(oldStock)} ${unit} | O‘zgarish: ${diffLabel} | Yangi qoldiq: ${formatNumberUZS(newStock)} ${unit}${reasonText}`,
+      'Ombor',
+      {
+        actionType: 'stock',
+        entityType: 'product',
+        entityId: id,
+        entityName: target.name,
+        status,
+        before: { stock: oldStock, unit, status: target.status },
+        after: { stock: newStock, unit, status },
+        changes: [
+          {
+            field: 'stock',
+            label: 'Ombor qoldig‘i',
+            before: `${formatNumberUZS(oldStock)} ${unit}`,
+            after: `${formatNumberUZS(newStock)} ${unit}`,
+            diff: diffLabel
           }
-        })();
+        ],
+        reason: reason || "Qo‘lda tezkor o‘zgartirish"
       }
-    }
+    );
+
+    return { ...updatedTarget, _syncStatus: syncRes.synced ? 'synced' : 'queued' };
+  };
+
+  const deleteProduct = async (id, userName) => {
+    userName = currentUserName || userName || 'Foydalanuvchi';
+    const curList = productsRef.current || [];
+    const p = curList.find(prod => prod.id === id);
+    if (!p) return { synced: true };
+
+    const targetStoreId = p.storeId || currentStoreRef.current?.id;
+    setAndPersistEntity('products', curList.filter(prod => prod.id !== id));
+
+    const delRes = await dispatchCloudOp({
+      storeId: targetStoreId,
+      entity: 'products',
+      action: 'delete',
+      recordId: id,
+      payload: { id }
+    });
+
+    logActivity(
+      userName,
+      `Mahsulot o‘chirildi: ${p.name}`,
+      `Ombordan o‘chirildi | Qoldiq: ${formatNumberUZS(p.stock)} ${p.unit || 'dona'} | Narx: ${formatMoneyUZS(p.price)}`,
+      'Ombor',
+      {
+        actionType: 'delete',
+        entityType: 'product',
+        entityId: id,
+        entityName: p.name,
+        status: 'O‘chirilgan',
+        before: {
+          name: p.name,
+          category: p.category,
+          unit: p.unit || 'dona',
+          stock: Number(p.stock) || 0,
+          price: Number(p.price) || 0,
+          costPrice: Number(p.costPrice) || 0
+        }
+      }
+    );
+
+    return delRes;
   };
 
   // Sales Actions
-  const addSale = (saleData, userName) => {
+  const addSale = async (saleData, userName) => {
     userName = currentUserName || userName || 'Foydalanuvchi';
     const now = new Date();
     const hours = String(now.getHours()).padStart(2, '0');
     const mins = String(now.getMinutes()).padStart(2, '0');
     const timeStr = `${hours}:${mins}`;
+    const latestProducts = productsRef.current || [];
 
     const hasItemsArray = Array.isArray(saleData?.items) && saleData.items.length > 0;
     let normalizedItems = null;
@@ -1700,24 +2682,39 @@ export const StoreProvider = ({ children }) => {
 
     if (hasItemsArray) {
       normalizedItems = saleData.items.map((item) => {
-        const matchedProd = item.productId ? products.find(p => p.id === item.productId) : null;
-        const qty = Math.floor(Number(item.qty));
-        if (!Number.isFinite(qty) || qty < 1) {
+        const matchedProd = item.productId ? latestProducts.find(p => p.id === item.productId) : null;
+        const isWeighted = item.isWeighted === true;
+        const qty = isWeighted ? roundStockQty(item.qty) : Math.floor(Number(item.qty));
+        if (!Number.isFinite(qty) || (isWeighted ? qty <= 0 : qty < 1)) {
           throw new Error(`"${item.productName || item.product || 'Mahsulot'}" miqdori kamida 1 bo‘lishi kerak.`);
         }
-        const price = Number(item.price ?? matchedProd?.price ?? 0);
-        const itemTotal = item.total !== undefined ? Number(item.total) : qty * price;
-        let itemCostPrice = null;
-        let itemCostStatus = 'unknown';
-        if (item.costPrice !== undefined && item.costPrice !== null && !isNaN(Number(item.costPrice)) && Number(item.costPrice) >= 0) {
-          itemCostPrice = Number(item.costPrice);
-          itemCostStatus = 'exact';
-        } else if (matchedProd && matchedProd.costPrice !== undefined && matchedProd.costPrice !== null && !isNaN(Number(matchedProd.costPrice)) && Number(matchedProd.costPrice) >= 0) {
-          itemCostPrice = Number(matchedProd.costPrice);
-          itemCostStatus = 'exact';
+        const isBonus = item.isBonus === true;
+        const matchedDiscPct = !isBonus ? normalizeDiscountPercent(item.discountPercent ?? matchedProd?.discountPercent) : 0;
+        const baseOriginalPrice = !isBonus
+          ? Math.max(0, Math.round(Number(item.originalPrice ?? matchedProd?.price ?? item.price ?? 0) || 0))
+          : 0;
+        const pricingSnapshot = !isBonus
+          ? calculateProductDiscountPricing(baseOriginalPrice, matchedDiscPct)
+          : { originalPrice: 0, discountPercent: 0, discountAmount: 0, discountedPrice: 0, hasDiscount: false };
+        const price = isBonus
+          ? 0
+          : (item.price !== undefined && item.price !== null
+              ? Number(item.price)
+              : pricingSnapshot.discountedPrice);
+        const itemTotal = isBonus ? 0 : (item.total !== undefined ? Number(item.total) : qty * price);
+        let itemCostPrice = isBonus ? 0 : null;
+        let itemCostStatus = isBonus ? 'not_applicable' : 'unknown';
+        if (!isBonus) {
+          if (item.costPrice !== undefined && item.costPrice !== null && !isNaN(Number(item.costPrice)) && Number(item.costPrice) >= 0) {
+            itemCostPrice = Number(item.costPrice);
+            itemCostStatus = 'exact';
+          } else if (matchedProd && matchedProd.costPrice !== undefined && matchedProd.costPrice !== null && !isNaN(Number(matchedProd.costPrice)) && Number(matchedProd.costPrice) >= 0) {
+            itemCostPrice = Number(matchedProd.costPrice);
+            itemCostStatus = 'exact';
+          }
         }
         if (item.productId && !saleData.isDebtCollection) {
-          stockDeltaMap.set(item.productId, (stockDeltaMap.get(item.productId) || 0) + qty);
+          stockDeltaMap.set(item.productId, roundStockQty((stockDeltaMap.get(item.productId) || 0) + qty));
         }
         return {
           slotNumber: item.slotNumber || undefined,
@@ -1726,22 +2723,40 @@ export const StoreProvider = ({ children }) => {
           emoji: item.emoji || matchedProd?.emoji || '📦',
           unit: item.unit || matchedProd?.unit || 'dona',
           qty,
+          ...(isWeighted ? {
+            isWeighted: true,
+            weightGrams: Number(item.weightGrams) || Math.round(qty * 1000),
+            pricePerKg: isBonus ? 0 : (Number(item.pricePerKg ?? matchedProd?.price ?? 0) || 0)
+          } : {}),
           price,
           total: itemTotal,
+          ...(!isBonus && matchedDiscPct > 0 ? {
+            originalPrice: baseOriginalPrice,
+            discountPercent: matchedDiscPct,
+            discountAmount: Math.max(0, isWeighted ? (baseOriginalPrice - itemTotal) : (baseOriginalPrice - price)),
+            discountedPrice: isWeighted ? itemTotal : price
+          } : {}),
           costPrice: itemCostPrice,
-          costStatus: itemCostStatus
+          costStatus: itemCostStatus,
+          ...(isBonus ? { isBonus: true } : {}),
+          ...(item.promoId ? { promoId: item.promoId } : {}),
+          ...(item.promoType ? { promoType: item.promoType } : {}),
+          ...(item.promoLabel ? { promoLabel: item.promoLabel } : {}),
+          ...(Array.isArray(item.sourceSlotNumbers) && item.sourceSlotNumbers.length > 0 ? { sourceSlotNumbers: item.sourceSlotNumbers } : {}),
+          ...(item.isOverflow ? { isOverflow: true } : {}),
+          ...(item.isPromoMain ? { isPromoMain: true } : {}),
+          ...(Array.isArray(item.promoTypes) && item.promoTypes.length > 0 ? { promoTypes: item.promoTypes } : {})
         };
       });
 
-      // Omborda yetarli qoldiq borligini har bir noyob mahsulot bo'yicha birinchi tekshiramiz (xatolikda ombor o'zgarmaydi)
       if (!saleData.isDebtCollection) {
         for (const [prodId, neededQty] of stockDeltaMap.entries()) {
-          const matchedProd = products.find(p => p.id === prodId);
+          const matchedProd = latestProducts.find(p => p.id === prodId);
           if (!matchedProd) {
             throw new Error('Tanlangan mahsulot omborda topilmadi.');
           }
-          const available = Math.max(0, Math.floor(Number(matchedProd.stock) || 0));
-          if (neededQty > available) {
+          const available = roundStockQty(matchedProd.stock);
+          if (neededQty > available + 1e-6) {
             throw new Error(`"${matchedProd.name}" omborda yetarli emas (Qoldiq: ${available}, so‘ralgan: ${neededQty}).`);
           }
         }
@@ -1751,26 +2766,24 @@ export const StoreProvider = ({ children }) => {
       stockDeltaMap.set(saleData.productId, qty);
     }
 
-    // Snapshot exact cost price at the moment of sale
     let costPrice = null;
     let costStatus = 'unknown';
 
     if (normalizedItems) {
-      const totalQty = normalizedItems.reduce((sum, it) => sum + it.qty, 0);
-      const allExact = normalizedItems.every(it => it.costStatus === 'exact');
+      const paidItems = normalizedItems.filter(it => !it.isBonus);
+      const costBasis = paidItems.length > 0 ? paidItems : normalizedItems;
+      const totalQty = costBasis.reduce((sum, it) => sum + it.qty, 0);
+      const allExact = costBasis.every(it => it.costStatus === 'exact');
       if (allExact && totalQty > 0) {
-        const totalCostSum = normalizedItems.reduce((sum, it) => sum + (it.costPrice * it.qty), 0);
+        const totalCostSum = costBasis.reduce((sum, it) => sum + (it.costPrice * it.qty), 0);
         costPrice = Number((totalCostSum / totalQty).toFixed(2));
         costStatus = 'exact';
-      } else {
-        costPrice = null;
-        costStatus = 'unknown';
       }
     } else if (saleData.costPrice !== undefined && saleData.costPrice !== null && !isNaN(Number(saleData.costPrice)) && Number(saleData.costPrice) >= 0) {
       costPrice = Number(saleData.costPrice);
       costStatus = 'exact';
     } else if (saleData.productId) {
-      const matchedProd = products.find(p => p.id === saleData.productId);
+      const matchedProd = latestProducts.find(p => p.id === saleData.productId);
       if (matchedProd && matchedProd.costPrice !== undefined && matchedProd.costPrice !== null && !isNaN(Number(matchedProd.costPrice)) && Number(matchedProd.costPrice) >= 0) {
         costPrice = Number(matchedProd.costPrice);
         costStatus = 'exact';
@@ -1780,37 +2793,74 @@ export const StoreProvider = ({ children }) => {
       costStatus = 'not_applicable';
     }
 
+    const hasAgreedTotal =
+      saleData.agreedTotal !== undefined &&
+      saleData.agreedTotal !== null &&
+      String(saleData.agreedTotal).trim() !== '' &&
+      Number.isFinite(Number(saleData.agreedTotal)) &&
+      Number(saleData.agreedTotal) >= 0;
+    const agreedTotalValue = hasAgreedTotal ? Math.floor(Number(saleData.agreedTotal)) : null;
+
     let summaryProduct = saleData.productName || saleData.product;
     let summaryQty = Number(saleData.qty) !== undefined ? Number(saleData.qty) : 1;
     let summaryUnit = saleData.unit || 'dona';
     let summaryPrice = Number(saleData.price) || 0;
-    let summaryTotal = saleData.total !== undefined ? Number(saleData.total) : (summaryQty * summaryPrice);
+    let autoTotal = saleData.autoTotal !== undefined ? Number(saleData.autoTotal) : (saleData.total !== undefined ? Number(saleData.total) : (summaryQty * summaryPrice));
+    let summaryTotal = hasAgreedTotal ? agreedTotalValue : (saleData.total !== undefined ? Number(saleData.total) : autoTotal);
     let summaryProductId = saleData.productId || null;
     let summaryEmoji = saleData.emoji || '📦';
+    let summaryDiscountMeta = null;
+    let summaryWeightMeta = null;
 
     if (normalizedItems) {
-      summaryQty = normalizedItems.reduce((sum, it) => sum + it.qty, 0);
-      summaryTotal = normalizedItems.reduce((sum, it) => sum + it.total, 0);
-      if (normalizedItems.length === 1) {
-        summaryProductId = normalizedItems[0].productId;
-        summaryProduct = normalizedItems[0].productName;
-        summaryUnit = normalizedItems[0].unit;
-        summaryPrice = normalizedItems[0].price;
-        summaryEmoji = normalizedItems[0].emoji;
+      const paidItems = normalizedItems.filter(it => !it.isBonus);
+      const summaryBasis = paidItems.length > 0 ? paidItems : normalizedItems;
+      summaryQty = roundStockQty(summaryBasis.reduce((sum, it) => sum + it.qty, 0));
+      autoTotal = summaryBasis.reduce((sum, it) => sum + it.total, 0);
+      summaryTotal = hasAgreedTotal ? agreedTotalValue : autoTotal;
+      if (summaryBasis.length === 1) {
+        summaryProductId = summaryBasis[0].productId;
+        summaryProduct = summaryBasis[0].productName;
+        summaryUnit = summaryBasis[0].unit;
+        summaryPrice = summaryBasis[0].price;
+        summaryEmoji = summaryBasis[0].emoji;
+        if (summaryBasis[0].isWeighted) {
+          summaryWeightMeta = {
+            isWeighted: true,
+            weightGrams: Number(summaryBasis[0].weightGrams) || Math.round(summaryBasis[0].qty * 1000),
+            pricePerKg: Number(summaryBasis[0].pricePerKg) || 0
+          };
+        }
+        if (Number(summaryBasis[0].discountPercent) > 0) {
+          summaryDiscountMeta = {
+            originalPrice: Number(summaryBasis[0].originalPrice) || summaryPrice,
+            discountPercent: Number(summaryBasis[0].discountPercent),
+            discountAmount: Number(summaryBasis[0].discountAmount) || 0,
+            discountedPrice: Number(summaryBasis[0].discountedPrice ?? summaryPrice) || summaryPrice
+          };
+        }
       } else {
         summaryProductId = null;
-        const previewNames = normalizedItems.slice(0, 3).map(it => it.productName).join(', ');
-        summaryProduct = normalizedItems.length > 3
-          ? `${previewNames} (+${normalizedItems.length - 3} ta)`
+        const previewNames = summaryBasis.slice(0, 3).map(it => it.productName).join(', ');
+        summaryProduct = summaryBasis.length > 3
+          ? `${previewNames} (+${summaryBasis.length - 3} ta)`
           : previewNames;
         summaryUnit = 'dona';
         summaryPrice = summaryQty > 0 ? Math.round(summaryTotal / summaryQty) : 0;
         summaryEmoji = '🛒';
       }
+    } else if (Number(saleData.discountPercent) > 0) {
+      summaryDiscountMeta = {
+        originalPrice: Number(saleData.originalPrice ?? summaryPrice) || summaryPrice,
+        discountPercent: normalizeDiscountPercent(saleData.discountPercent),
+        discountAmount: Number(saleData.discountAmount) || 0,
+        discountedPrice: Number(saleData.discountedPrice ?? summaryPrice) || summaryPrice
+      };
     }
 
+    const sId = currentStoreRef.current?.id || activeStoreIdRef.current || '';
     const newSale = {
-      id: saleData.id || ('s-' + Date.now()),
+      id: saleData.id || ('s-' + Date.now() + '-' + Math.floor(Math.random() * 100)),
       time: timeStr,
       date: getLocalDateString(now),
       productId: summaryProductId,
@@ -1819,10 +2869,13 @@ export const StoreProvider = ({ children }) => {
       qty: summaryQty,
       unit: summaryUnit,
       price: summaryPrice,
+      ...(summaryWeightMeta ? summaryWeightMeta : {}),
+      ...(summaryDiscountMeta ? summaryDiscountMeta : {}),
       costPrice: costPrice,
       costStatus: costStatus,
       costSnapshotDate: now.toISOString(),
       total: summaryTotal,
+      ...(hasAgreedTotal ? { agreedTotal: agreedTotalValue, autoTotal } : {}),
       ...(normalizedItems ? { items: normalizedItems } : {}),
       seller: currentUserName || saleData.seller || userName || 'Foydalanuvchi',
       sellerId: currentUserId,
@@ -1830,92 +2883,241 @@ export const StoreProvider = ({ children }) => {
       saleType: saleData.saleType || (saleData.isDebtCollection ? 'installment_payment' : 'retail'),
       isDebtCollection: saleData.isDebtCollection === true,
       contractId: saleData.contractId || null,
-      storeId: currentStore?.id || activeStoreId || ''
+      storeId: sId,
+      updatedAt: now.toISOString()
     };
 
-    setSales(prev => [newSale, ...prev]);
-
-    // Decrease stock for all sold items cleanly (aggregated per productId)
-    if (stockDeltaMap.size > 0 && !saleData.isDebtCollection) {
-      if (normalizedItems) {
-        const stockSyncTargets = [];
-        const currentStoreIdForStock = currentStore?.id;
-        for (const [prodId, deductQty] of stockDeltaMap.entries()) {
-          const curProd = products.find(p => p.id === prodId);
-          if (curProd) {
-            const oldStock = Number(curProd.stock) || 0;
-            const newStock = Math.max(0, oldStock - deductQty);
-            logActivity(userName, `${curProd.name} zaxirasini o‘zgartirdi`, `${curProd.name}: ${oldStock} → ${newStock} ${curProd.unit || 'dona'}`, 'Ombor');
-            stockSyncTargets.push({ id: prodId, newStock });
-          }
-        }
-        setProducts(prev => prev.map(p => {
-          const deductQty = stockDeltaMap.get(p.id);
-          if (!deductQty) return p;
-          const oldStock = Number(p.stock) || 0;
-          const newStock = Math.max(0, oldStock - deductQty);
-          const status = newStock > 10 ? 'Yetarli' : newStock > 0 ? 'Kam' : 'Tugagan';
-          return { ...p, stock: newStock, status, updatedAt: new Date().toISOString() };
-        }));
-        if (isSupabaseConfigured && currentStoreIdForStock && stockSyncTargets.length > 0) {
-          (async () => {
-            try {
-              if (ensureStoreFnRef.current) await ensureStoreFnRef.current();
-              for (const tStock of stockSyncTargets) {
-                await svcDB.products.updateStock(currentStoreIdForStock, tStock.id, tStock.newStock);
-              }
-            } catch (err) {
-              console.error('[Supabase multi-sale updateStock]', err?.message || err);
-              notifySyncEvent('error', { entity: 'products', action: 'updateStock', id: newSale.id, message: err?.message });
-            }
-          })();
-        }
-      } else if (saleData.productId) {
-        adjustStock(saleData.productId, -(Number(saleData.qty) || 1), userName);
+    const stockSyncTargets = [];
+    const stockChangeDetails = [];
+    if (stockDeltaMap.size > 0 && !saleData.isDebtCollection && !saleData.skipStockDeduction) {
+      const nextProducts = latestProducts.map(p => {
+        const deductQty = stockDeltaMap.get(p.id);
+        if (!deductQty) return p;
+        const oldStock = Number(p.stock) || 0;
+        const newStock = roundStockQty(Math.max(0, oldStock - deductQty));
+        const resolvedTargetType = p.storeType || targetStore?.type || storeType;
+        const status = resolveProductStatus({ ...p, stock: newStock }, resolvedTargetType);
+        stockSyncTargets.push({
+          id: p.id,
+          delta: -deductQty,
+          newStock,
+          status,
+          storeType: resolvedTargetType,
+          product: p,
+          opId: `sale_create:${newSale.id}:${p.id}`
+        });
+        stockChangeDetails.push({
+          id: p.id,
+          name: p.name,
+          oldStock,
+          newStock,
+          unit: p.unit || 'dona'
+        });
+        return { ...p, stock: newStock, status, updatedAt: now.toISOString() };
+      });
+      if (stockSyncTargets.length > 0) {
+        setAndPersistEntity('products', nextProducts);
       }
     }
 
-    logActivity(userName, `Savdo amalga oshirildi`, `${newSale.product}: ${newSale.total.toLocaleString()} so‘m`, 'Savdo');
-    // Dual-write: Supabase async
-    if (isSupabaseConfigured && newSale.storeId) {
-      (async () => {
-        try {
-          if (ensureStoreFnRef.current) await ensureStoreFnRef.current();
-          await svcDB.sales.upsert(newSale.storeId, newSale);
-        } catch (err) {
-          console.error('[Supabase sales.upsert]', err?.message || err);
-          notifySyncEvent('error', { entity: 'sales', action: 'insert', id: newSale.id, message: err?.message });
-        }
-      })();
+    setAndPersistEntity('sales', prev => [newSale, ...prev]);
+
+    if (saleData.skipCloudDispatch) {
+      if (!saleData.skipActivityLog) {
+        const saleSummary = buildSaleActivitySummary(newSale, stockChangeDetails);
+        logActivity(newSale.seller || userName, `Savdo amalga oshirildi: ${newSale.product}`, saleSummary.detail, 'Savdo', {
+          actionType: 'create',
+          entityType: 'sale',
+          entityId: newSale.id,
+          entityName: newSale.product,
+          status: 'Bajarildi',
+          items: saleSummary.items,
+          totals: saleSummary.totals,
+          paymentType: saleSummary.paymentType,
+          changes: saleSummary.changes,
+          after: {
+            product: newSale.product,
+            total: newSale.total,
+            paymentType: saleSummary.paymentType,
+            date: newSale.date,
+            time: newSale.time
+          }
+        });
+      }
+      return { ...newSale, _stockSyncTargets: stockSyncTargets, _syncStatus: 'delegated' };
     }
-    return newSale;
+
+    const syncRes = await dispatchCloudOp({
+      storeId: newSale.storeId,
+      entity: 'sales',
+      action: 'upsert',
+      recordId: newSale.id,
+      payload: { record: newSale, stockUpdates: stockSyncTargets }
+    });
+
+    if (!saleData.skipActivityLog) {
+      const saleSummary = buildSaleActivitySummary(newSale, stockChangeDetails);
+      logActivity(newSale.seller || userName, `Savdo amalga oshirildi: ${newSale.product}`, saleSummary.detail, 'Savdo', {
+        actionType: 'create',
+        entityType: 'sale',
+        entityId: newSale.id,
+        entityName: newSale.product,
+        status: 'Bajarildi',
+        items: saleSummary.items,
+        totals: saleSummary.totals,
+        paymentType: saleSummary.paymentType,
+        changes: saleSummary.changes,
+        after: {
+          product: newSale.product,
+          total: newSale.total,
+          paymentType: saleSummary.paymentType,
+          date: newSale.date,
+          time: newSale.time
+        }
+      });
+    }
+
+    return { ...newSale, _syncStatus: syncRes.synced ? 'synced' : 'queued' };
   };
 
-  const cancelSale = (id, userName) => {
+  const cancelSale = async (id, userName) => {
     userName = currentUserName || userName || 'Foydalanuvchi';
-    const s = sales.find(item => item.id === id);
-    if (s) {
-      logActivity(userName, `Savdo bekor qilindi`, `${s.product}: ${s.total.toLocaleString()} so‘m`, 'Savdo');
-      setSales(prev => prev.filter(item => item.id !== id));
-      if (isSupabaseConfigured && s.storeId) {
-        (async () => {
-          try {
-            if (ensureStoreFnRef.current) await ensureStoreFnRef.current();
-            await svcDB.sales.delete(s.storeId, id);
-          } catch (err) {
-            console.error('[Supabase sales.delete]', err?.message || err);
-            notifySyncEvent('error', { entity: 'sales', action: 'delete', id, message: err?.message });
+    if (!id || cancellingSaleIdsRef.current.has(id)) {
+      return { synced: true, alreadyCancelled: true };
+    }
+    const curSales = salesRef.current || [];
+    const s = curSales.find(item => item.id === id);
+    if (!s) return { synced: true, alreadyCancelled: true };
+
+    cancellingSaleIdsRef.current.add(id);
+    const prevProducts = productsRef.current || [];
+    const prevSales = curSales;
+    const markedRestoredNow = !restoredCancelledSaleIdsRef.current.has(id);
+
+    const stockUpdates = [];
+    const restoredStockChanges = [];
+    const nowIso = new Date().toISOString();
+    const canRestoreStock = !s.isDebtCollection && !isReturnedSale(s) && markedRestoredNow;
+
+    try {
+      if (canRestoreStock) {
+        const restoreMap = new Map();
+        if (Array.isArray(s.items) && s.items.length > 0) {
+          s.items.forEach((it) => {
+            if (it?.productId) {
+              const rawQ = Number(it.qty) || 0;
+              const q = (it.isWeighted || (rawQ > 0 && rawQ < 1)) ? roundStockQty(rawQ) : Math.floor(rawQ);
+              if (q > 0) restoreMap.set(it.productId, roundStockQty((restoreMap.get(it.productId) || 0) + q));
+            }
+          });
+        } else {
+          if (s.productId) {
+            const rawQ = Number(s.qty) || 0;
+            const q = (s.isWeighted || (rawQ > 0 && rawQ < 1)) ? roundStockQty(rawQ) : Math.floor(rawQ);
+            if (q > 0) restoreMap.set(s.productId, roundStockQty((restoreMap.get(s.productId) || 0) + q));
           }
-        })();
+          if (Array.isArray(s.bonusItems)) {
+            s.bonusItems.forEach((b) => {
+              const bProdId = b?.bonusProductId || b?.productId;
+              const rawBQ = Number(b?.qty || b?.bonusQty) || 0;
+              const bQty = (b?.isWeighted || (rawBQ > 0 && rawBQ < 1)) ? roundStockQty(rawBQ) : Math.floor(rawBQ);
+              if (bProdId && bQty > 0) {
+                restoreMap.set(bProdId, roundStockQty((restoreMap.get(bProdId) || 0) + bQty));
+              }
+            });
+          }
+        }
+
+        if (restoreMap.size > 0) {
+          const nextProducts = prevProducts.map((p) => {
+            const addQty = restoreMap.get(p.id);
+            if (!addQty) return p;
+            const oldStock = Number(p.stock) || 0;
+            const newStock = roundStockQty(Math.max(0, oldStock + addQty));
+            const resolvedTargetType = p.storeType || currentStoreRef.current?.type || storeType;
+            const prodStatus = resolveProductStatus({ ...p, stock: newStock }, resolvedTargetType);
+            stockUpdates.push({
+              id: p.id,
+              delta: addQty,
+              newStock,
+              status: prodStatus,
+              storeType: resolvedTargetType,
+              product: p,
+              opId: `sale_cancel:${id}:${p.id}`
+            });
+            restoredStockChanges.push({
+              field: 'stock',
+              label: `Omborga qaytarildi (${p.name})`,
+              before: `${formatNumberUZS(oldStock)} ${p.unit || 'dona'}`,
+              after: `${formatNumberUZS(newStock)} ${p.unit || 'dona'}`,
+              diff: `+${formatNumberUZS(addQty)} ${p.unit || 'dona'}`
+            });
+            return { ...p, stock: newStock, status: prodStatus, updatedAt: nowIso };
+          });
+          if (stockUpdates.length > 0) {
+            setAndPersistEntity('products', nextProducts);
+          }
+        }
+        restoredCancelledSaleIdsRef.current.add(id);
       }
+
+      setAndPersistEntity('sales', prevSales.filter(item => item.id !== id));
+
+      let delRes;
+      try {
+        delRes = await dispatchCloudOp({
+          storeId: s.storeId || currentStoreRef.current?.id,
+          entity: 'sales',
+          action: 'delete',
+          recordId: id,
+          payload: { id, stockUpdates }
+        });
+      } catch (err) {
+        // Atomik rollback: bulut amali rad etilsa lokal ombor va savdo holatini tiklaymiz
+        if (markedRestoredNow) {
+          restoredCancelledSaleIdsRef.current.delete(id);
+        }
+        setAndPersistEntity('products', prevProducts);
+        setAndPersistEntity('sales', prevSales);
+        throw err;
+      }
+
+      const cancelPayLabel = normalizePaymentMethodLabel(s.paymentType || 'Naqd');
+      const restoredSummary = restoredStockChanges.length > 0
+        ? ` | Omborga qaytarildi: ${restoredStockChanges.map(c => `${c.label.replace('Omborga qaytarildi (', '').replace(/\)$/, '')} ${c.diff}`).join(', ')}`
+        : '';
+      logActivity(
+        userName,
+        `Savdo bekor qilindi: ${s.product}`,
+        `Summa: ${formatMoneyUZS(s.total)} | To‘lov: ${cancelPayLabel} | Savdo vaqti: ${s.date || ''} ${s.time || ''}${restoredSummary}`,
+        'Savdo',
+        {
+          actionType: 'cancel',
+          entityType: 'sale',
+          entityId: id,
+          entityName: s.product,
+          status: 'Bekor qilingan',
+          paymentType: cancelPayLabel,
+          totals: { finalTotal: Number(s.total) || 0 },
+          items: Array.isArray(s.items) ? s.items : null,
+          before: { status: 'Faol savdo', total: Number(s.total) || 0, paymentType: cancelPayLabel },
+          after: { status: 'Bekor qilingan', restoredItemsCount: restoredStockChanges.length },
+          changes: restoredStockChanges
+        }
+      );
+
+      return delRes;
+    } finally {
+      cancellingSaleIdsRef.current.delete(id);
     }
   };
 
   // Debts Actions
-  const addDebt = (debtData, userName) => {
+  const addDebt = async (debtData, userName) => {
     userName = currentUserName || userName || 'Foydalanuvchi';
+    const nowIso = new Date().toISOString();
     const newDebt = {
-      id: 'd-' + Date.now(),
+      id: 'd-' + Date.now() + '-' + Math.floor(Math.random() * 100),
       name: debtData.name,
       phone: debtData.phone || '+998 90 000 00 00',
       amount: Number(debtData.amount) || 0,
@@ -1927,254 +3129,633 @@ export const StoreProvider = ({ children }) => {
       isPaid: false,
       note: debtData.note || '',
       daysOverdue: 0,
-      storeId: currentStore?.id || activeStoreId || ''
+      storeId: currentStoreRef.current?.id || activeStoreIdRef.current || '',
+      updatedAt: nowIso
     };
 
-    setDebts(prev => [newDebt, ...prev]);
-    // Dual-write: Supabase async
-    if (isSupabaseConfigured && newDebt.storeId) {
-      (async () => {
-        try {
-          if (ensureStoreFnRef.current) await ensureStoreFnRef.current();
-          await svcDB.debts.upsert(newDebt.storeId, newDebt);
-        } catch (err) {
-          console.error('[Supabase debts.upsert]', err?.message || err);
-          notifySyncEvent('error', { entity: 'debts', action: 'insert', id: newDebt.id, message: err?.message });
-        }
-      })();
-    }
-    logActivity(userName, `Yangi qarz kiritildi: ${newDebt.name}`, `${newDebt.amount.toLocaleString()} so‘m`, 'Qarz');
-    return newDebt;
+    setAndPersistEntity('debts', prev => [newDebt, ...prev]);
+
+    const syncRes = await dispatchCloudOp({
+      storeId: newDebt.storeId,
+      entity: 'debts',
+      action: 'upsert',
+      recordId: newDebt.id,
+      payload: { record: newDebt }
+    });
+
+    logActivity(
+      userName,
+      `Yangi qarz kiritildi: ${newDebt.name}`,
+      `Summa: ${formatMoneyUZS(newDebt.amount)} | Muddat: ${newDebt.dueDate}${newDebt.note ? ` | Izoh: ${newDebt.note}` : ''}`,
+      'Qarz',
+      {
+        actionType: 'create',
+        entityType: 'debt',
+        entityId: newDebt.id,
+        entityName: newDebt.name,
+        status: newDebt.status,
+        totals: { finalTotal: newDebt.amount },
+        after: { name: newDebt.name, amount: newDebt.amount, dueDate: newDebt.dueDate, status: newDebt.status }
+      }
+    );
+
+    return { ...newDebt, _syncStatus: syncRes.synced ? 'synced' : 'queued' };
   };
 
-  const payDebt = (id, amountToPay, userName) => {
+  const payDebt = async (id, amountToPay, userName) => {
     userName = currentUserName || userName || 'Foydalanuvchi';
     const numericPay = sanitizeFinancialAmount(amountToPay, { allowZero: false });
-    if (numericPay <= 0) return;
+    if (numericPay <= 0) return null;
 
-    // Takroriy to'lovdan himoya
     if (!checkPaymentDebounce(`debt_pay_${id}`)) {
       console.warn('[Xavfsizlik] Takroriy qarz to\'lovi rad etildi:', id);
-      return;
+      return null;
     }
 
-    let updatedTarget = null;
-    setDebts(prev => prev.map(d => {
-      if (d.id === id) {
-        const remainingAmount = Math.max(0, d.amount - numericPay);
-        const newPaidAmount = (d.paidAmount || 0) + numericPay;
-        const fullyPaid = remainingAmount === 0;
+    const curDebts = debtsRef.current || [];
+    const target = curDebts.find(d => d.id === id);
+    if (!target) return null;
 
-        const updatedDebt = {
-          ...d,
-          amount: remainingAmount,
-          paidAmount: newPaidAmount,
-          isPaid: fullyPaid,
-          status: fullyPaid ? 'Qarz to‘landi' : 'Qisman to‘langan',
-          closedDate: fullyPaid ? new Date().toISOString().split('T')[0] : d.closedDate,
-          updatedAt: new Date().toISOString()
-        };
+    const oldRemaining = Number(target.amount) || 0;
+    const oldPaid = Number(target.paidAmount) || 0;
+    const remainingAmount = Math.max(0, oldRemaining - numericPay);
+    const newPaidAmount = oldPaid + numericPay;
+    const fullyPaid = remainingAmount === 0;
 
-        if (fullyPaid) {
-          logActivity(userName, `Qarz to‘landi: ${d.name}`, `${numericPay.toLocaleString()} so‘m (To‘liq yopildi)`, 'Qarz');
-        } else {
-          logActivity(userName, `Qarz to‘lovi: ${d.name}`, `${numericPay.toLocaleString()} so‘m to‘landi, qolgan: ${remainingAmount.toLocaleString()} so‘m`, 'Qarz');
-        }
+    const updatedDebt = {
+      ...target,
+      amount: remainingAmount,
+      paidAmount: newPaidAmount,
+      isPaid: fullyPaid,
+      status: fullyPaid ? 'Qarz to‘landi' : 'Qisman to‘langan',
+      closedDate: fullyPaid ? new Date().toISOString().split('T')[0] : target.closedDate,
+      updatedAt: new Date().toISOString()
+    };
 
-        updatedTarget = updatedDebt;
-        return updatedDebt;
+    setAndPersistEntity('debts', curDebts.map(d => (d.id === id ? updatedDebt : d)));
+
+    const paymentUuid = generateUUIDv4();
+    const syncRes = await dispatchCloudOp({
+      storeId: updatedDebt.storeId || currentStoreRef.current?.id,
+      entity: 'debts',
+      action: 'addPayment',
+      recordId: paymentUuid,
+      coalesce: false,
+      payload: {
+        debtId: id,
+        paymentUuid,
+        amount: numericPay,
+        collectorName: userName,
+        collectorId: activeUserIdRef.current,
+        updatedDebt
       }
-      return d;
-    }));
+    });
 
-    if (isSupabaseConfigured && currentStore?.id && updatedTarget) {
-      (async () => {
-        try {
-          if (ensureStoreFnRef.current) await ensureStoreFnRef.current();
-          await svcDB.debts.addPayment(currentStore.id, id, {
-            amount: numericPay,
-            collectorName: userName,
-            collectorId: currentUserId,
-            updatedDebt: updatedTarget
-          });
-        } catch (err) {
-          console.error('[Supabase payDebt]', err?.message || err);
-          notifySyncEvent('error', { entity: 'debts', action: 'pay', id, message: err?.message });
-        }
-      })();
-    }
+    logActivity(
+      userName,
+      fullyPaid ? `Qarz to‘liq yopildi: ${target.name}` : `Qarz to‘lovi qabul qilindi: ${target.name}`,
+      `To‘landi: ${formatMoneyUZS(numericPay)} | Oldingi qoldiq: ${formatMoneyUZS(oldRemaining)} → Yangi qoldiq: ${formatMoneyUZS(remainingAmount)}`,
+      'Qarz',
+      {
+        actionType: 'payment',
+        entityType: 'debt',
+        entityId: id,
+        entityName: target.name,
+        status: updatedDebt.status,
+        totals: { paidAmount: numericPay, remainingAmount },
+        before: { amount: oldRemaining, paidAmount: oldPaid, status: target.status },
+        after: { amount: remainingAmount, paidAmount: newPaidAmount, status: updatedDebt.status },
+        changes: [
+          { field: 'amount', label: 'Qarz qoldig‘i', before: formatMoneyUZS(oldRemaining), after: formatMoneyUZS(remainingAmount), diff: `−${formatMoneyUZS(numericPay)}` },
+          { field: 'status', label: 'Holat', before: target.status, after: updatedDebt.status }
+        ]
+      }
+    );
+
+    return { ...updatedDebt, _syncStatus: syncRes.synced ? 'synced' : 'queued' };
   };
 
-  const updateDebtAmount = (id, newTotalAmount, userName) => {
+  const updateDebtAmount = async (id, newTotalAmount, userName) => {
     userName = currentUserName || userName || 'Foydalanuvchi';
     const num = Number(newTotalAmount);
-    let updatedTarget = null;
-    setDebts(prev => prev.map(d => {
-      if (d.id === id) {
-        const fullyPaid = num === 0;
-        const updated = {
-          ...d,
-          amount: Math.max(0, num),
-          isPaid: fullyPaid,
-          status: fullyPaid ? 'Qarz to‘landi' : (num < d.originalAmount ? 'Qisman to‘langan' : d.status),
-          updatedAt: new Date().toISOString()
-        };
-        updatedTarget = updated;
-        return updated;
-      }
-      return d;
-    }));
-    logActivity(userName, `Qarzdorlik summasi o‘zgartirildi`, `Yangi summa: ${num.toLocaleString()} so‘m`, 'Qarz');
+    const curDebts = debtsRef.current || [];
+    const target = curDebts.find(d => d.id === id);
+    if (!target) return null;
 
-    if (isSupabaseConfigured && currentStore?.id && updatedTarget) {
-      (async () => {
-        try {
-          if (ensureStoreFnRef.current) await ensureStoreFnRef.current();
-          await svcDB.debts.upsert(currentStore.id, updatedTarget);
-        } catch (err) {
-          console.error('[Supabase updateDebtAmount]', err?.message || err);
-          notifySyncEvent('error', { entity: 'debts', action: 'updateAmount', id, message: err?.message });
-        }
-      })();
-    }
+    const oldAmount = Number(target.amount) || 0;
+    const nextAmount = Math.max(0, num);
+    const fullyPaid = nextAmount === 0;
+    const updatedTarget = {
+      ...target,
+      amount: nextAmount,
+      isPaid: fullyPaid,
+      status: fullyPaid ? 'Qarz to‘landi' : (nextAmount < target.originalAmount ? 'Qisman to‘langan' : target.status),
+      updatedAt: new Date().toISOString()
+    };
+
+    setAndPersistEntity('debts', curDebts.map(d => (d.id === id ? updatedTarget : d)));
+
+    const syncRes = await dispatchCloudOp({
+      storeId: updatedTarget.storeId || currentStoreRef.current?.id,
+      entity: 'debts',
+      action: 'upsert',
+      recordId: id,
+      payload: { record: updatedTarget }
+    });
+
+    const diff = nextAmount - oldAmount;
+    logActivity(
+      userName,
+      `Qarzdorlik summasi o‘zgartirildi: ${target.name}`,
+      `Oldingi: ${formatMoneyUZS(oldAmount)} → Yangi: ${formatMoneyUZS(nextAmount)}`,
+      'Qarz',
+      {
+        actionType: 'update',
+        entityType: 'debt',
+        entityId: id,
+        entityName: target.name,
+        status: updatedTarget.status,
+        before: { amount: oldAmount, status: target.status },
+        after: { amount: nextAmount, status: updatedTarget.status },
+        changes: [
+          { field: 'amount', label: 'Qarz summasi', before: formatMoneyUZS(oldAmount), after: formatMoneyUZS(nextAmount), diff: `${diff >= 0 ? '+' : '−'}${formatMoneyUZS(Math.abs(diff))}` }
+        ]
+      }
+    );
+
+    return { ...updatedTarget, _syncStatus: syncRes.synced ? 'synced' : 'queued' };
   };
 
-  const updateDebt = (id, updates, userName) => {
+  const updateDebt = async (id, updates, userName) => {
     userName = currentUserName || userName || 'Foydalanuvchi';
-    let updatedTarget = null;
-    setDebts(prev => prev.map(d => {
-      if (d.id === id) {
-        const updated = { ...d, ...updates, updatedAt: new Date().toISOString() };
-        if ('amount' in updates) {
-          const numAmount = Math.max(0, Number(updates.amount) || 0);
-          updated.amount = numAmount;
-          if (numAmount === 0) {
-            updated.isPaid = true;
-            updated.status = 'Qarz to‘landi';
-            updated.closedDate = new Date().toISOString().split('T')[0];
-          } else if (numAmount < (d.originalAmount || numAmount)) {
-            updated.status = 'Qisman to‘langan';
-            updated.isPaid = false;
-          }
-        }
-        logActivity(userName, `Qarz ma'lumotlari tahrirlandi: ${updated.name}`, `Summa: ${Number(updated.amount).toLocaleString()} so‘m`, 'Qarz');
-        updatedTarget = updated;
-        return updated;
-      }
-      return d;
-    }));
+    const curDebts = debtsRef.current || [];
+    const target = curDebts.find(d => d.id === id);
+    if (!target) return null;
 
-    if (isSupabaseConfigured && currentStore?.id && updatedTarget) {
-      (async () => {
-        try {
-          if (ensureStoreFnRef.current) await ensureStoreFnRef.current();
-          await svcDB.debts.upsert(currentStore.id, updatedTarget);
-        } catch (err) {
-          console.error('[Supabase updateDebt]', err?.message || err);
-          notifySyncEvent('error', { entity: 'debts', action: 'update', id, message: err?.message });
-        }
-      })();
+    const updatedTarget = { ...target, ...updates, updatedAt: new Date().toISOString() };
+    if ('category' in updates) {
+      updatedTarget.category =
+        addStoreCategory(updates.category) ||
+        target.category ||
+        storeCategories[0] ||
+        storeConfig.categories?.[0] ||
+        'Umumiy';
     }
+    if ('discountPercent' in updates) {
+      updatedTarget.discountPercent = normalizeDiscountPercent(updates.discountPercent);
+    }
+    if ('amount' in updates) {
+      const numAmount = Math.max(0, Number(updates.amount) || 0);
+      updatedTarget.amount = numAmount;
+      if (numAmount === 0) {
+        updatedTarget.isPaid = true;
+        updatedTarget.status = 'Qarz to‘landi';
+        updatedTarget.closedDate = new Date().toISOString().split('T')[0];
+      } else if (numAmount < (target.originalAmount || numAmount)) {
+        updatedTarget.status = 'Qisman to‘langan';
+        updatedTarget.isPaid = false;
+      }
+    }
+
+    setAndPersistEntity('debts', curDebts.map(d => (d.id === id ? updatedTarget : d)));
+
+    const syncRes = await dispatchCloudOp({
+      storeId: updatedTarget.storeId || currentStoreRef.current?.id,
+      entity: 'debts',
+      action: 'upsert',
+      recordId: id,
+      payload: { record: updatedTarget }
+    });
+
+    const debtChanges = [];
+    if (target.name !== updatedTarget.name) debtChanges.push({ field: 'name', label: 'Mijoz ismi', before: target.name, after: updatedTarget.name });
+    if (Number(target.amount) !== Number(updatedTarget.amount)) debtChanges.push({ field: 'amount', label: 'Qarz summasi', before: formatMoneyUZS(target.amount), after: formatMoneyUZS(updatedTarget.amount) });
+    if (target.dueDate !== updatedTarget.dueDate) debtChanges.push({ field: 'dueDate', label: 'Qaytarish muddati', before: target.dueDate, after: updatedTarget.dueDate });
+    if ((target.note || '') !== (updatedTarget.note || '')) debtChanges.push({ field: 'note', label: 'Izoh', before: target.note || '—', after: updatedTarget.note || '—' });
+
+    logActivity(
+      userName,
+      `Qarz ma’lumotlari tahrirlandi: ${updatedTarget.name}`,
+      debtChanges.length > 0 ? debtChanges.map(c => `${c.label}: ${c.before} → ${c.after}`).join(' | ') : `Summa: ${formatMoneyUZS(updatedTarget.amount)}`,
+      'Qarz',
+      {
+        actionType: 'update',
+        entityType: 'debt',
+        entityId: id,
+        entityName: updatedTarget.name,
+        status: updatedTarget.status,
+        before: { name: target.name, amount: Number(target.amount) || 0, dueDate: target.dueDate, note: target.note || '' },
+        after: { name: updatedTarget.name, amount: Number(updatedTarget.amount) || 0, dueDate: updatedTarget.dueDate, note: updatedTarget.note || '' },
+        changes: debtChanges
+      }
+    );
+
+    return { ...updatedTarget, _syncStatus: syncRes.synced ? 'synced' : 'queued' };
   };
 
-  const deleteDebt = (id, userName) => {
+  const deleteDebt = async (id, userName) => {
     userName = currentUserName || userName || 'Foydalanuvchi';
-    const d = debts.find(item => item.id === id);
-    if (d) {
-      logActivity(userName, `Qarz o‘chirildi: ${d.name}`, `${d.amount.toLocaleString()} so‘m`, 'Qarz');
-      setDebts(prev => prev.filter(item => item.id !== id));
-      if (isSupabaseConfigured && currentStore?.id) {
-        (async () => {
-          try {
-            if (ensureStoreFnRef.current) await ensureStoreFnRef.current();
-            await svcDB.debts.delete(currentStore.id, id);
-          } catch (err) {
-            console.error('[Supabase debts.delete]', err?.message || err);
-            notifySyncEvent('error', { entity: 'debts', action: 'delete', id, message: err?.message });
-          }
-        })();
+    const curDebts = debtsRef.current || [];
+    const d = curDebts.find(item => item.id === id);
+    if (!d) return { synced: true };
+
+    setAndPersistEntity('debts', curDebts.filter(item => item.id !== id));
+
+    const delRes = await dispatchCloudOp({
+      storeId: d.storeId || currentStoreRef.current?.id,
+      entity: 'debts',
+      action: 'delete',
+      recordId: id,
+      payload: { id }
+    });
+
+    logActivity(
+      userName,
+      `Qarz o‘chirildi: ${d.name}`,
+      `Summa: ${formatMoneyUZS(d.amount)} | Muddat: ${d.dueDate || '—'}`,
+      'Qarz',
+      {
+        actionType: 'delete',
+        entityType: 'debt',
+        entityId: id,
+        entityName: d.name,
+        status: 'O‘chirilgan',
+        before: { name: d.name, amount: Number(d.amount) || 0, paidAmount: Number(d.paidAmount) || 0, status: d.status }
       }
-    }
+    );
+
+    return delRes;
   };
+
   // Expenses (Qo'shimcha xarajatlar) Actions
-  const addExpense = (expenseData) => {
+  const addExpense = async (expenseData) => {
     const userName = currentUserName || 'Foydalanuvchi';
+    const payLabel = normalizePaymentMethodLabel(expenseData.paymentType || 'Naqd');
     const newExpense = {
-      id: 'exp-' + Date.now(),
+      id: 'exp-' + Date.now() + '-' + Math.floor(Math.random() * 100),
       name: expenseData.name || '',
       amount: Number(expenseData.amount) || 0,
       date: expenseData.date || getLocalDateString(),
-      paymentType: expenseData.paymentType || 'Naqd',
+      paymentType: payLabel,
       note: expenseData.note || '',
-      createdById: currentUserId || '',
+      createdById: activeUserIdRef.current || '',
       createdByName: userName,
-      storeId: currentStore?.id || activeStoreId || '',
+      storeId: currentStoreRef.current?.id || activeStoreIdRef.current || '',
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString()
     };
-    setExpenses(prev => [newExpense, ...prev]);
-    if (isSupabaseConfigured && newExpense.storeId) {
-      (async () => {
-        try {
-          if (ensureStoreFnRef.current) await ensureStoreFnRef.current();
-          await svcDB.expenses.upsert(newExpense.storeId, newExpense);
-        } catch (err) {
-          console.error('[Supabase expenses.upsert]', err?.message || err);
-          notifySyncEvent('error', { entity: 'expenses', action: 'insert', id: newExpense.id, message: err?.message });
+    setAndPersistEntity('expenses', prev => [newExpense, ...prev]);
+
+    const syncRes = await dispatchCloudOp({
+      storeId: newExpense.storeId,
+      entity: 'expenses',
+      action: 'upsert',
+      recordId: newExpense.id,
+      payload: { record: newExpense }
+    });
+
+    logActivity(
+      userName,
+      `Yangi xarajat kiritildi: ${newExpense.name}`,
+      `Summa: ${formatMoneyUZS(newExpense.amount)} | To‘lov: ${payLabel} | Sana: ${newExpense.date}${newExpense.note ? ` | Izoh: ${newExpense.note}` : ''}`,
+      'Xarajat',
+      {
+        actionType: 'create',
+        entityType: 'expense',
+        entityId: newExpense.id,
+        entityName: newExpense.name,
+        status: 'Bajarildi',
+        paymentType: payLabel,
+        totals: { finalTotal: newExpense.amount },
+        after: {
+          name: newExpense.name,
+          amount: newExpense.amount,
+          paymentType: payLabel,
+          date: newExpense.date,
+          note: newExpense.note
         }
-      })();
-    }
-    logActivity(userName, `Yangi xarajat kiritildi: ${newExpense.name}`, `${newExpense.amount.toLocaleString()} so'm`, 'Xarajat');
-    return newExpense;
+      }
+    );
+
+    return { ...newExpense, _syncStatus: syncRes.synced ? 'synced' : 'queued' };
   };
 
-  const updateExpense = (id, updates) => {
+  const updateExpense = async (id, updates) => {
     const userName = currentUserName || 'Foydalanuvchi';
-    let updatedTarget = null;
-    setExpenses(prev => prev.map(e => {
-      if (e.id === id) {
-        const updated = { ...e, ...updates, updatedAt: new Date().toISOString() };
-        updatedTarget = updated;
-        return updated;
-      }
-      return e;
-    }));
-    if (isSupabaseConfigured && currentStore?.id && updatedTarget) {
-      (async () => {
-        try {
-          if (ensureStoreFnRef.current) await ensureStoreFnRef.current();
-          await svcDB.expenses.upsert(currentStore.id, updatedTarget);
-        } catch (err) {
-          console.error('[Supabase expenses.upsert]', err?.message || err);
-          notifySyncEvent('error', { entity: 'expenses', action: 'update', id, message: err?.message });
-        }
-      })();
+    const curExpenses = expensesRef.current || [];
+    const target = curExpenses.find(e => e.id === id);
+    if (!target) return null;
+
+    const updatedTarget = { ...target, ...updates, updatedAt: new Date().toISOString() };
+    if ('category' in updates) {
+      updatedTarget.category =
+        addStoreCategory(updates.category) ||
+        target.category ||
+        storeCategories[0] ||
+        storeConfig.categories?.[0] ||
+        'Umumiy';
     }
-    logActivity(userName, `Xarajat tahrirlandi`, `${Number(updatedTarget?.amount || 0).toLocaleString()} so'm`, 'Xarajat');
+    if ('paymentType' in updatedTarget) {
+      updatedTarget.paymentType = normalizePaymentMethodLabel(updatedTarget.paymentType);
+    }
+    if ('discountPercent' in updates) {
+      updatedTarget.discountPercent = normalizeDiscountPercent(updates.discountPercent);
+    }
+    setAndPersistEntity('expenses', curExpenses.map(e => (e.id === id ? updatedTarget : e)));
+
+    const syncRes = await dispatchCloudOp({
+      storeId: updatedTarget.storeId || currentStoreRef.current?.id,
+      entity: 'expenses',
+      action: 'upsert',
+      recordId: id,
+      payload: { record: updatedTarget }
+    });
+
+    const oldPay = normalizePaymentMethodLabel(target.paymentType || 'Naqd');
+    const newPay = normalizePaymentMethodLabel(updatedTarget.paymentType || 'Naqd');
+    const expChanges = [];
+    if ((target.name || '') !== (updatedTarget.name || '')) {
+      expChanges.push({ field: 'name', label: 'Xarajat kategoriyasi', before: target.name || '—', after: updatedTarget.name || '—' });
+    }
+    if (Number(target.amount) !== Number(updatedTarget.amount)) {
+      const diff = Number(updatedTarget.amount) - Number(target.amount);
+      expChanges.push({
+        field: 'amount',
+        label: 'Xarajat summasi',
+        before: formatMoneyUZS(target.amount),
+        after: formatMoneyUZS(updatedTarget.amount),
+        diff: `${diff >= 0 ? '+' : '−'}${formatMoneyUZS(Math.abs(diff))}`
+      });
+    }
+    if (oldPay !== newPay) {
+      expChanges.push({ field: 'paymentType', label: 'To‘lov usuli', before: oldPay, after: newPay });
+    }
+    if ((target.date || '') !== (updatedTarget.date || '')) {
+      expChanges.push({ field: 'date', label: 'Sana', before: target.date || '—', after: updatedTarget.date || '—' });
+    }
+    if ((target.note || '') !== (updatedTarget.note || '')) {
+      expChanges.push({ field: 'note', label: 'Izoh', before: target.note || '—', after: updatedTarget.note || '—' });
+    }
+
+    logActivity(
+      userName,
+      `Xarajat tahrirlandi: ${updatedTarget.name || target.name}`,
+      expChanges.length > 0 ? expChanges.map(c => `${c.label}: ${c.before} → ${c.after}`).join(' | ') : `Summa: ${formatMoneyUZS(updatedTarget.amount)} (${newPay})`,
+      'Xarajat',
+      {
+        actionType: 'update',
+        entityType: 'expense',
+        entityId: id,
+        entityName: updatedTarget.name || target.name,
+        status: 'Bajarildi',
+        paymentType: newPay,
+        totals: { finalTotal: Number(updatedTarget.amount) || 0 },
+        before: { name: target.name, amount: Number(target.amount) || 0, paymentType: oldPay, date: target.date, note: target.note || '' },
+        after: { name: updatedTarget.name, amount: Number(updatedTarget.amount) || 0, paymentType: newPay, date: updatedTarget.date, note: updatedTarget.note || '' },
+        changes: expChanges
+      }
+    );
+
+    return { ...updatedTarget, _syncStatus: syncRes.synced ? 'synced' : 'queued' };
   };
 
-  const deleteExpense = (id) => {
+  const deleteExpense = async (id) => {
     const userName = currentUserName || 'Foydalanuvchi';
-    const e = expenses.find(item => item.id === id);
-    if (e) {
-      logActivity(userName, `Xarajat o'chirildi: ${e.name}`, `${e.amount.toLocaleString()} so'm`, 'Xarajat');
-      setExpenses(prev => prev.filter(item => item.id !== id));
-      if (isSupabaseConfigured && currentStore?.id) {
-        (async () => {
-          try {
-            if (ensureStoreFnRef.current) await ensureStoreFnRef.current();
-            await svcDB.expenses.delete(currentStore.id, id);
-          } catch (err) {
-            console.error('[Supabase expenses.delete]', err?.message || err);
-            notifySyncEvent('error', { entity: 'expenses', action: 'delete', id, message: err?.message });
-          }
-        })();
+    const curExpenses = expensesRef.current || [];
+    const e = curExpenses.find(item => item.id === id);
+    if (!e) return { synced: true };
+
+    setAndPersistEntity('expenses', curExpenses.filter(item => item.id !== id));
+
+    const delRes = await dispatchCloudOp({
+      storeId: e.storeId || currentStoreRef.current?.id,
+      entity: 'expenses',
+      action: 'delete',
+      recordId: id,
+      payload: { id }
+    });
+
+    const payLabel = normalizePaymentMethodLabel(e.paymentType || 'Naqd');
+    logActivity(
+      userName,
+      `Xarajat o‘chirildi: ${e.name}`,
+      `Summa: ${formatMoneyUZS(e.amount)} | To‘lov: ${payLabel} | Sana: ${e.date || '—'}`,
+      'Xarajat',
+      {
+        actionType: 'delete',
+        entityType: 'expense',
+        entityId: id,
+        entityName: e.name,
+        status: 'O‘chirilgan',
+        paymentType: payLabel,
+        totals: { finalTotal: Number(e.amount) || 0 },
+        before: { name: e.name, amount: Number(e.amount) || 0, paymentType: payLabel, date: e.date, note: e.note || '' }
       }
+    );
+
+    return delRes;
+  };
+
+  // Product Promotions (Mahsulot bog'lash va bonus aksiyalar) Actions
+  const addPromotion = async (promoDraft) => {
+    const userName = currentUserName || 'Foydalanuvchi';
+    const latestProducts = productsRef.current || [];
+    const validated = validatePromotionDraft(promoDraft || {});
+    if (!validated.ok) {
+      throw new Error(validated.error || "Aksiya ma'lumotlari noto‘g‘ri");
     }
+    const mainProd = latestProducts.find(p => p.id === validated.mainProductId);
+    const bonusProd = latestProducts.find(p => p.id === validated.bonusProductId);
+    if (!mainProd || !bonusProd) {
+      throw new Error('Tanlangan mahsulot joriy do‘kon omborida topilmadi.');
+    }
+
+    const sId = currentStoreRef.current?.id || activeStoreIdRef.current || '';
+    const nowIso = new Date().toISOString();
+    const newPromo = {
+      id: promoDraft?.id || generateUUIDv4(),
+      storeId: sId,
+      mainProductId: validated.mainProductId,
+      mainProductName: mainProd.name,
+      bonusProductId: validated.bonusProductId,
+      bonusProductName: bonusProd.name,
+      mainQty: validated.mainQty,
+      bonusQty: validated.bonusQty,
+      promoType: validated.promoType,
+      isActive: promoDraft?.isActive !== false,
+      createdById: activeUserIdRef.current || '',
+      createdByName: userName,
+      createdAt: nowIso,
+      updatedAt: nowIso
+    };
+
+    const prevPromos = promotionsRef.current || [];
+    setAndPersistEntity('promotions', [newPromo, ...prevPromos]);
+
+    let syncRes;
+    try {
+      syncRes = await dispatchCloudOp({
+        storeId: newPromo.storeId,
+        entity: 'promotions',
+        action: 'upsert',
+        recordId: newPromo.id,
+        payload: { record: newPromo }
+      });
+    } catch (err) {
+      setAndPersistEntity('promotions', prevPromos);
+      throw err;
+    }
+
+    logActivity(
+      userName,
+      `Bonus aksiya yaratildi (${newPromo.promoType}): ${mainProd.name} + ${bonusProd.name}`,
+      `Asosiy: ${mainProd.name} (${newPromo.mainQty} ${mainProd.unit || 'dona'}) | Bonus: ${bonusProd.name} (${newPromo.bonusQty} ${bonusProd.unit || 'dona'}) | Holat: ${newPromo.isActive ? 'Faol' : 'Pauza qilindi'}`,
+      'Aksiya',
+      {
+        actionType: 'promotion',
+        entityType: 'promotion',
+        entityId: newPromo.id,
+        entityName: `${mainProd.name} + ${bonusProd.name} (${newPromo.promoType})`,
+        status: newPromo.isActive ? 'Faol' : 'Pauza',
+        after: {
+          promoType: newPromo.promoType,
+          mainProduct: mainProd.name,
+          mainQty: newPromo.mainQty,
+          bonusProduct: bonusProd.name,
+          bonusQty: newPromo.bonusQty,
+          isActive: newPromo.isActive
+        }
+      }
+    );
+
+    return { ...newPromo, _syncStatus: syncRes.synced ? 'synced' : 'queued' };
+  };
+
+  const updatePromotion = async (id, updates) => {
+    const userName = currentUserName || 'Foydalanuvchi';
+    const curPromos = promotionsRef.current || [];
+    const target = curPromos.find(p => p.id === id);
+    if (!target) return null;
+
+    const latestProducts = productsRef.current || [];
+    const merged = { ...target, ...updates };
+    const validated = validatePromotionDraft(merged);
+    if (!validated.ok) {
+      throw new Error(validated.error || "Aksiya ma'lumotlari noto‘g‘ri");
+    }
+
+    const mainProd = latestProducts.find(p => p.id === validated.mainProductId);
+    const bonusProd = latestProducts.find(p => p.id === validated.bonusProductId);
+    const mainName = mainProd?.name || target.mainProductName || 'Mahsulot';
+    const bonusName = bonusProd?.name || target.bonusProductName || 'Bonus mahsulot';
+
+    const updatedTarget = {
+      ...merged,
+      mainProductId: validated.mainProductId,
+      mainProductName: mainName,
+      bonusProductId: validated.bonusProductId,
+      bonusProductName: bonusName,
+      mainQty: validated.mainQty,
+      bonusQty: validated.bonusQty,
+      promoType: validated.promoType,
+      updatedAt: new Date().toISOString()
+    };
+
+    setAndPersistEntity('promotions', curPromos.map(p => (p.id === id ? updatedTarget : p)));
+
+    let syncRes;
+    try {
+      syncRes = await dispatchCloudOp({
+        storeId: updatedTarget.storeId || currentStoreRef.current?.id,
+        entity: 'promotions',
+        action: 'upsert',
+        recordId: id,
+        payload: { record: updatedTarget }
+      });
+    } catch (err) {
+      setAndPersistEntity('promotions', curPromos);
+      throw err;
+    }
+
+    const oldActive = target.isActive !== false;
+    const newActive = updatedTarget.isActive !== false;
+    const promoChanges = [];
+    if (oldActive !== newActive) {
+      promoChanges.push({ field: 'isActive', label: 'Aksiya holati', before: oldActive ? 'Faol' : 'Pauza', after: newActive ? 'Faol' : 'Pauza' });
+    }
+    if (target.promoType !== updatedTarget.promoType) {
+      promoChanges.push({ field: 'promoType', label: 'Aksiya turi', before: target.promoType, after: updatedTarget.promoType });
+    }
+    const actionLabel = oldActive !== newActive
+      ? (newActive ? `Bonus aksiya faollashtirildi (${updatedTarget.promoType})` : `Bonus aksiya pauza qilindi (${updatedTarget.promoType})`)
+      : `Bonus aksiya tahrirlandi (${updatedTarget.promoType})`;
+
+    logActivity(
+      userName,
+      `${actionLabel}: ${mainName} + ${bonusName}`,
+      `Asosiy: ${mainName} (${updatedTarget.mainQty}) + Bonus: ${bonusName} (${updatedTarget.bonusQty}) | Holat: ${newActive ? 'Faol' : 'Pauza'}`,
+      'Aksiya',
+      {
+        actionType: 'promotion',
+        entityType: 'promotion',
+        entityId: id,
+        entityName: `${mainName} + ${bonusName} (${updatedTarget.promoType})`,
+        status: newActive ? 'Faol' : 'Pauza',
+        before: { promoType: target.promoType, isActive: oldActive },
+        after: { promoType: updatedTarget.promoType, isActive: newActive },
+        changes: promoChanges
+      }
+    );
+
+    return { ...updatedTarget, _syncStatus: syncRes.synced ? 'synced' : 'queued' };
+  };
+
+  const deletePromotion = async (id) => {
+    const userName = currentUserName || 'Foydalanuvchi';
+    const curPromos = promotionsRef.current || [];
+    const target = curPromos.find(p => p.id === id);
+    if (!target) return { synced: true };
+
+    const latestProducts = productsRef.current || [];
+    const mainName = latestProducts.find(p => p.id === target.mainProductId)?.name || target.mainProductName || 'Mahsulot';
+    const bonusName = latestProducts.find(p => p.id === target.bonusProductId)?.name || target.bonusProductName || 'Bonus mahsulot';
+
+    setAndPersistEntity('promotions', curPromos.filter(p => p.id !== id));
+
+    let delRes;
+    try {
+      delRes = await dispatchCloudOp({
+        storeId: target.storeId || currentStoreRef.current?.id,
+        entity: 'promotions',
+        action: 'delete',
+        recordId: id,
+        payload: { id }
+      });
+    } catch (err) {
+      setAndPersistEntity('promotions', curPromos);
+      throw err;
+    }
+
+    logActivity(
+      userName,
+      `Bonus aksiya o‘chirildi (${target.promoType}): ${mainName} + ${bonusName}`,
+      `Aksiya olib tashlandi: ${mainName} (${target.mainQty}) + ${bonusName} (${target.bonusQty})`,
+      'Aksiya',
+      {
+        actionType: 'delete',
+        entityType: 'promotion',
+        entityId: id,
+        entityName: `${mainName} + ${bonusName} (${target.promoType})`,
+        status: 'O‘chirilgan',
+        before: { promoType: target.promoType, mainProduct: mainName, mainQty: target.mainQty, bonusProduct: bonusName, bonusQty: target.bonusQty }
+      }
+    );
+
+    return delRes;
   };
 
   // Orders Actions
-  const addOrder = (orderData, userName) => {
+  const addOrder = async (orderData, userName) => {
     userName = currentUserName || userName || 'Foydalanuvchi';
     const newOrder = {
       id: 'ORD-' + Math.floor(1000 + Math.random() * 9000),
@@ -2184,93 +3765,133 @@ export const StoreProvider = ({ children }) => {
       date: getLocalDateString(),
       qty: orderData.qty || '10 dona',
       total: Number(orderData.total) || 0,
-      status: orderData.status || 'Hali yo‘lda',
+      status: normalizeOrderStatus(orderData.status),
       expectedArrivalDate: orderData.expectedArrivalDate || null,
-      storeId: currentStore?.id || activeStoreId || ''
+      storeId: currentStoreRef.current?.id || activeStoreIdRef.current || '',
+      updatedAt: new Date().toISOString()
     };
 
-    setOrders(prev => [newOrder, ...prev]);
-    // Dual-write: Supabase async
-    if (isSupabaseConfigured && newOrder.storeId) {
-      (async () => {
-        try {
-          if (ensureStoreFnRef.current) await ensureStoreFnRef.current();
-          await svcDB.orders.upsert(newOrder.storeId, newOrder);
-        } catch (err) {
-          console.error('[Supabase orders.upsert]', err?.message || err);
-          notifySyncEvent('error', { entity: 'orders', action: 'insert', id: newOrder.id, message: err?.message });
-        }
-      })();
-    }
-    logActivity(userName, `Yangi buyurtma yaratildi: ${newOrder.id}`, `${newOrder.product}: ${newOrder.total.toLocaleString()} so‘m`, 'Buyurtma');
-    return newOrder;
+    setAndPersistEntity('orders', prev => [newOrder, ...prev]);
+
+    const syncRes = await dispatchCloudOp({
+      storeId: newOrder.storeId,
+      entity: 'orders',
+      action: 'upsert',
+      recordId: newOrder.id,
+      payload: { record: newOrder }
+    });
+
+    logActivity(
+      userName,
+      `Yangi buyurtma yaratildi: ${newOrder.id}`,
+      `${newOrder.product} (${newOrder.qty}) — ${formatMoneyUZS(newOrder.total)} | Yetkazib beruvchi: ${newOrder.supplier || '—'}`,
+      'Buyurtma',
+      {
+        actionType: 'create',
+        entityType: 'order',
+        entityId: newOrder.id,
+        entityName: `${newOrder.id} (${newOrder.product})`,
+        status: newOrder.status,
+        totals: { finalTotal: newOrder.total },
+        after: { product: newOrder.product, qty: newOrder.qty, total: newOrder.total, supplier: newOrder.supplier, status: newOrder.status }
+      }
+    );
+
+    return { ...newOrder, _syncStatus: syncRes.synced ? 'synced' : 'queued' };
   };
 
-  const updateOrderStatus = (id, newStatus, userName) => {
+  const updateOrderStatus = async (id, newStatus, userName) => {
     userName = currentUserName || userName || 'Foydalanuvchi';
-    setOrders(prev => prev.map(o => {
-      if (o.id === id) {
-        const updated = { ...o, status: newStatus, updatedAt: new Date().toISOString() };
-        logActivity(userName, `${o.id} buyurtma holati o‘zgartirildi`, `${o.status} → ${newStatus}`, 'Buyurtma');
-        return updated;
-      }
-      return o;
-    }));
+    const canonicalStatus = normalizeOrderStatus(newStatus);
+    const curOrders = ordersRef.current || [];
+    const target = curOrders.find(o => o.id === id);
+    if (!target) return null;
 
-    if (isSupabaseConfigured && currentStore?.id) {
-      (async () => {
-        try {
-          if (ensureStoreFnRef.current) await ensureStoreFnRef.current();
-          await svcDB.orders.updateStatus(currentStore.id, id, newStatus);
-        } catch (err) {
-          console.error('[Supabase updateOrderStatus]', err?.message || err);
-          notifySyncEvent('error', { entity: 'orders', action: 'updateStatus', id, message: err?.message });
-        }
-      })();
-    }
+    const updatedOrder = { ...target, status: canonicalStatus, updatedAt: new Date().toISOString() };
+    setAndPersistEntity('orders', curOrders.map(o => (o.id === id ? updatedOrder : o)));
 
     // Sync to storefront orders in localStorage if applicable
     try {
       const rawStoreOrders = localStorage.getItem('savatchi_orders');
       if (rawStoreOrders) {
         const parsed = JSON.parse(rawStoreOrders);
-        const mapped = parsed.map(o => o.id === id ? { ...o, status: newStatus } : o);
+        const mapped = parsed.map(o => o.id === id ? { ...o, status: canonicalStatus } : o);
         localStorage.setItem('savatchi_orders', JSON.stringify(mapped));
-        window.dispatchEvent(new CustomEvent('savatchi_order_status_updated', { detail: { id, status: newStatus } }));
+        window.dispatchEvent(new CustomEvent('savatchi_order_status_updated', { detail: { id, status: canonicalStatus } }));
       }
     } catch (e) {}
+
+    const syncRes = await dispatchCloudOp({
+      storeId: target.storeId || currentStoreRef.current?.id,
+      entity: 'orders',
+      action: 'updateStatus',
+      recordId: id,
+      payload: { status: canonicalStatus }
+    });
+
+    logActivity(
+      userName,
+      `Buyurtma holati o‘zgartirildi: ${target.id}`,
+      `${target.product || target.id}: ${normalizeOrderStatus(target.status)} → ${canonicalStatus}`,
+      'Buyurtma',
+      {
+        actionType: 'status',
+        entityType: 'order',
+        entityId: id,
+        entityName: `${target.id} (${target.product || ''})`,
+        status: canonicalStatus,
+        before: { status: normalizeOrderStatus(target.status) },
+        after: { status: canonicalStatus },
+        changes: [{ field: 'status', label: 'Buyurtma holati', before: target.status, after: newStatus }]
+      }
+    );
+
+    return { ...updatedOrder, _syncStatus: syncRes.synced ? 'synced' : 'queued' };
   };
 
-  const deleteOrder = (id, userName) => {
+  const deleteOrder = async (id, userName) => {
     userName = currentUserName || userName || 'Foydalanuvchi';
-    const o = orders.find(item => item.id === id);
-    if (o) {
-      logActivity(userName, `Buyurtma o‘chirildi: ${o.id}`, `${o.product}`, 'Buyurtma');
-      setOrders(prev => prev.filter(item => item.id !== id));
+    const curOrders = ordersRef.current || [];
+    const o = curOrders.find(item => item.id === id);
+    if (!o) return { synced: true };
 
-      if (isSupabaseConfigured && currentStore?.id) {
-        (async () => {
-          try {
-            if (ensureStoreFnRef.current) await ensureStoreFnRef.current();
-            await svcDB.orders.delete(currentStore.id, id);
-          } catch (err) {
-            console.error('[Supabase deleteOrder]', err?.message || err);
-            notifySyncEvent('error', { entity: 'orders', action: 'delete', id, message: err?.message });
-          }
-        })();
+    setAndPersistEntity('orders', curOrders.filter(item => item.id !== id));
+
+    // Sync deletion to storefront orders in localStorage if applicable
+    try {
+      const rawStoreOrders = localStorage.getItem('savatchi_orders');
+      if (rawStoreOrders) {
+        const parsed = JSON.parse(rawStoreOrders);
+        const filtered = parsed.filter(item => item.id !== id);
+        localStorage.setItem('savatchi_orders', JSON.stringify(filtered));
+        window.dispatchEvent(new CustomEvent('savatchi_order_deleted', { detail: { id } }));
       }
+    } catch (e) {}
 
-      // Sync deletion to storefront orders in localStorage if applicable
-      try {
-        const rawStoreOrders = localStorage.getItem('savatchi_orders');
-        if (rawStoreOrders) {
-          const parsed = JSON.parse(rawStoreOrders);
-          const filtered = parsed.filter(item => item.id !== id);
-          localStorage.setItem('savatchi_orders', JSON.stringify(filtered));
-          window.dispatchEvent(new CustomEvent('savatchi_order_deleted', { detail: { id } }));
-        }
-      } catch (e) {}
-    }
+    const delRes = await dispatchCloudOp({
+      storeId: o.storeId || currentStoreRef.current?.id,
+      entity: 'orders',
+      action: 'delete',
+      recordId: id,
+      payload: { id }
+    });
+
+    logActivity(
+      userName,
+      `Buyurtma o‘chirildi: ${o.id}`,
+      `${o.product} — ${formatMoneyUZS(o.total)} (${o.status})`,
+      'Buyurtma',
+      {
+        actionType: 'delete',
+        entityType: 'order',
+        entityId: id,
+        entityName: `${o.id} (${o.product || ''})`,
+        status: 'O‘chirilgan',
+        before: { product: o.product, qty: o.qty, total: Number(o.total) || 0, status: o.status }
+      }
+    );
+
+    return delRes;
   };
   const cleanAndFixOrders = (userName) => {
     userName = currentUserName || userName || 'Foydalanuvchi';
@@ -2344,8 +3965,21 @@ export const StoreProvider = ({ children }) => {
       storeId: currentStore?.id || activeStoreId || ''
     };
 
-    setEmployees(prev => [...prev, newEmp]);
-    logActivity(userName, `Yangi xodim qo‘shildi: ${newEmp.name}`, `Lavozim: ${newEmp.role}`, 'Xodimlar');
+    setAndPersistEntity('employees', prev => [...prev, newEmp]);
+    logActivity(
+      userName,
+      `Yangi xodim qo‘shildi: ${newEmp.name}`,
+      `Lavozim: ${newEmp.role} | Email: ${newEmp.email || '—'}`,
+      'Xodimlar',
+      {
+        actionType: 'staff',
+        entityType: 'employee',
+        entityId: newEmp.id,
+        entityName: newEmp.name,
+        status: 'Faol',
+        after: { name: newEmp.name, role: newEmp.role, email: newEmp.email || '', status: 'Faol' }
+      }
+    );
 
     // Faol xodim qo'shilgach, do'kon egasining roli "Do‘kon egasi" bo'ladi
     if (isOwner && authUser?.id) {
@@ -2409,7 +4043,21 @@ export const StoreProvider = ({ children }) => {
       }
     }
 
-    logActivity(userName, `Xodim o‘chirildi: ${emp.name}`, `Egasining barcha do‘konlaridan olib tashlandi`, 'Xodimlar');
+    logActivity(
+      userName,
+      `Xodim do‘kondan chiqarildi: ${emp.name}`,
+      `Oldingi lavozim: ${emp.role || 'Xodim'} | Holat: Egasining barcha do‘konlaridan olib tashlandi`,
+      'Xodimlar',
+      {
+        actionType: 'staff',
+        entityType: 'employee',
+        entityId: id,
+        entityName: emp.name,
+        status: 'O‘chirilgan',
+        before: { name: emp.name, role: emp.role || 'Xodim', email: emp.email || '', status: emp.status || 'Faol' },
+        after: { status: 'Do‘kondan chiqarildi' }
+      }
+    );
 
     const filtered = employees.filter(e => e.id !== id && !isEmployeeMatch(e, emp));
     setEmployees(filtered);
@@ -2519,35 +4167,67 @@ export const StoreProvider = ({ children }) => {
     }
   };
 
-  const updateEmployeeRole = (id, newRole, userName) => {
+  const updateEmployeeRole = async (id, newRole, userName) => {
     userName = currentUserName || userName || 'Foydalanuvchi';
     const roleText = (newRole || '').trim();
     if (!roleText) {
       throw new Error("Rol nomi bo‘sh bo‘lishi mumkin emas!");
     }
 
-    setEmployees(prev => {
-      const updated = prev.map(e => e.id === id ? { ...e, role: roleText } : e);
-      try {
-        if (currentStore?.id && currentUserId) {
-          localStorage.setItem(getEmployeesKey(currentUserId, currentStore.id), JSON.stringify(updated));
-        }
-      } catch (err) {}
-      return updated;
-    });
+    const curEmps = employeesRef.current || [];
+    const targetEmp = curEmps.find(e => e.id === id);
+    if (!targetEmp) return null;
 
-    logActivity(userName, `Xodim roli yangilandi`, `Yangi rol: ${roleText}`, 'Xodimlar');
+    const oldRole = targetEmp.role || 'Xodim';
+    const updatedEmp = { ...targetEmp, role: roleText, updatedAt: new Date().toISOString() };
+    const updatedList = curEmps.map(e => (e.id === id ? updatedEmp : e));
+    setAndPersistEntity('employees', updatedList);
+
+    let syncRes;
+    try {
+      syncRes = await dispatchCloudOp({
+        storeId: targetEmp.storeId || currentStoreRef.current?.id,
+        entity: 'employees',
+        action: 'updateRole',
+        recordId: id,
+        payload: { employee: targetEmp, newRole: roleText }
+      });
+    } catch (err) {
+      setAndPersistEntity('employees', curEmps);
+      throw err;
+    }
+
+    logActivity(
+      userName,
+      `Xodim roli o‘zgartirildi: ${targetEmp.name}`,
+      `Oldingi rol: ${oldRole} → Yangi rol: ${roleText}`,
+      'Xodimlar',
+      {
+        actionType: 'staff',
+        entityType: 'employee',
+        entityId: id,
+        entityName: targetEmp.name,
+        status: 'Faol',
+        before: { role: oldRole },
+        after: { role: roleText },
+        changes: [{ field: 'role', label: 'Xodim roli / huquqi', before: oldRole, after: roleText }]
+      }
+    );
+
+    return { ...updatedEmp, _syncStatus: syncRes.synced ? 'synced' : 'queued' };
   };
 
   // Rentals Actions (Faqat ruxsat berilgan 4 ta do'kon turi uchun)
-  const addRental = (rentalData, userName) => {
+  const addRental = async (rentalData, userName) => {
     userName = currentUserName || userName || 'Foydalanuvchi';
-    const currentType = currentStore?.type || storeConfig.id;
+    const targetStore = currentStoreRef.current;
+    const currentType = targetStore?.type || storeConfig.id;
     if (!isRentalSupportedStoreType(currentType)) {
       throw new Error("Ushbu do‘kon turida ijara (arenda) xizmati mavjud emas.");
     }
 
-    const targetProduct = products.find(p => p.id === rentalData.productId);
+    const latestProducts = productsRef.current || [];
+    const targetProduct = latestProducts.find(p => p.id === rentalData.productId);
     if (!targetProduct) {
       throw new Error("Ijaraga beriladigan mahsulot ombordan topilmadi.");
     }
@@ -2568,11 +4248,12 @@ export const StoreProvider = ({ children }) => {
 
     const paidNum = Math.min(feeNum, Math.max(0, Number(rentalData.paidAmount) || 0));
     const remainingNum = Math.max(0, feeNum - paidNum);
+    const nowIso = new Date().toISOString();
 
     const newRental = {
-      id: 'rnt-' + Date.now(),
-      storeId: currentStore.id,
-      storeType: currentStore.type,
+      id: 'rnt-' + Date.now() + '-' + Math.floor(Math.random() * 100),
+      storeId: targetStore.id,
+      storeType: targetStore.type,
       customerId: rentalData.customerId || ('cust-' + Date.now()),
       customerName: (rentalData.customerName || '').trim() || 'Noma\'lum mijoz',
       customerPhone: (rentalData.customerPhone || '').trim() || '+998 90 000 00 00',
@@ -2588,8 +4269,9 @@ export const StoreProvider = ({ children }) => {
       remainingAmount: remainingNum,
       status: 'Faol',
       notes: (rentalData.notes || '').trim(),
-      createdAt: new Date().toISOString(),
-      userId: currentUserId,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      userId: activeUserIdRef.current,
       creatorName: userName,
       payments: paidNum > 0 ? [
         {
@@ -2603,36 +4285,69 @@ export const StoreProvider = ({ children }) => {
       ] : []
     };
 
-    // Ombordan band qilish (ijaraga ketgan miqdor zaxiradan kamaytiriladi)
-    adjustStock(targetProduct.id, -requestedQty, userName);
+    // Ombordan band qilish (ijaraga ketgan miqdor zaxiradan atomik kamaytiriladi)
+    const oldStock = Number(targetProduct.stock) || 0;
+    const newStock = Math.max(0, oldStock - requestedQty);
+    const prodStatus = resolveProductStatus({ ...targetProduct, stock: newStock }, targetProduct.storeType || targetStore?.type || storeType);
+    const nextProducts = latestProducts.map(p =>
+      p.id === targetProduct.id ? { ...p, stock: newStock, status: prodStatus, updatedAt: nowIso } : p
+    );
+    setAndPersistEntity('products', nextProducts);
+    setAndPersistEntity('rentals', prev => [newRental, ...prev]);
 
-    setRentals(prev => [newRental, ...prev]);
-    // Dual-write: Supabase async
-    if (isSupabaseConfigured && newRental.storeId) {
-      (async () => {
-        try {
-          if (ensureStoreFnRef.current) await ensureStoreFnRef.current();
-          await svcDB.rentals.upsert(newRental.storeId, newRental);
-        } catch (err) {
-          console.error('[Supabase rentals.upsert]', err?.message || err);
-          notifySyncEvent('error', { entity: 'rentals', action: 'insert', id: newRental.id, message: err?.message });
-        }
-      })();
-    }
+    const syncRes = await dispatchCloudOp({
+      storeId: newRental.storeId,
+      entity: 'rentals',
+      action: 'upsert',
+      recordId: newRental.id,
+      payload: {
+        record: newRental,
+        stockUpdates: [{
+          id: targetProduct.id,
+          delta: -requestedQty,
+          newStock,
+          status: prodStatus,
+          storeType: targetProduct.storeType || targetStore?.type || storeType,
+          product: targetProduct,
+          opId: `rental_create:${newRental.id}:${targetProduct.id}`
+        }]
+      }
+    });
 
+    const rentalPayType = normalizePaymentMethodLabel(rentalData.paymentType || 'Naqd');
     logActivity(
       userName,
-      `Yangi ijara berildi`,
-      `${newRental.productName} (${newRental.qty} ${newRental.unit}) — ${newRental.customerName}`,
-      'Ijara'
+      `Yangi ijara berildi: ${newRental.productName}`,
+      `Mijoz: ${newRental.customerName} | Miqdor: ${newRental.qty} ${newRental.unit} | Haqi: ${formatMoneyUZS(newRental.rentalFee)} | To‘landi: ${formatMoneyUZS(newRental.paidAmount)} | Qoldiq: ${formatMoneyUZS(newRental.remainingAmount)}`,
+      'Ijara',
+      {
+        actionType: 'create',
+        entityType: 'rental',
+        entityId: newRental.id,
+        entityName: `${newRental.productName} (${newRental.customerName})`,
+        status: newRental.status,
+        ...(paidNum > 0 ? { paymentType: rentalPayType } : {}),
+        totals: { finalTotal: feeNum, paidAmount: paidNum, remainingAmount: remainingNum },
+        changes: [
+          {
+            field: 'stock',
+            label: `Ombor zaxirasi (${targetProduct.name})`,
+            before: `${formatNumberUZS(oldStock)} ${targetProduct.unit || 'dona'}`,
+            after: `${formatNumberUZS(newStock)} ${targetProduct.unit || 'dona'}`,
+            diff: `−${formatNumberUZS(requestedQty)} ${targetProduct.unit || 'dona'}`
+          }
+        ],
+        after: { productName: newRental.productName, qty: newRental.qty, customerName: newRental.customerName, rentalFee: feeNum, paidAmount: paidNum, remainingAmount: remainingNum, status: 'Faol' }
+      }
     );
 
-    return newRental;
+    return { ...newRental, _syncStatus: syncRes.synced ? 'synced' : 'queued' };
   };
 
-  const updateRentalStatus = (id, newStatus, userName) => {
+  const updateRentalStatus = async (id, newStatus, userName) => {
     userName = currentUserName || userName || 'Foydalanuvchi';
-    const rental = rentals.find(r => r.id === id);
+    const curRentals = rentalsRef.current || [];
+    const rental = curRentals.find(r => r.id === id);
     if (!rental) {
       throw new Error("Ijara yozuvi topilmadi.");
     }
@@ -2640,58 +4355,117 @@ export const StoreProvider = ({ children }) => {
     if (rental.status === newStatus) return rental;
 
     const oldStatus = rental.status;
-    const targetProduct = products.find(p => p.id === rental.productId);
+    const latestProducts = productsRef.current || [];
+    const targetProduct = latestProducts.find(p => p.id === rental.productId);
+    const nowIso = new Date().toISOString();
+    const stockUpdates = [];
+    const rentalChanges = [{ field: 'status', label: 'Ijara holati', before: oldStatus, after: newStatus }];
 
     if (newStatus === 'Qaytarilgan' && oldStatus !== 'Qaytarilgan') {
       if (targetProduct) {
-        adjustStock(targetProduct.id, rental.qty, userName);
+        const oldStock = Number(targetProduct.stock) || 0;
+        const newStock = Math.max(0, oldStock + (Number(rental.qty) || 0));
+        const prodStatus = resolveProductStatus({ ...targetProduct, stock: newStock }, targetProduct.storeType || currentStoreRef.current?.type || storeType);
+        setAndPersistEntity('products', latestProducts.map(p =>
+          p.id === targetProduct.id ? { ...p, stock: newStock, status: prodStatus, updatedAt: nowIso } : p
+        ));
+        stockUpdates.push({
+          id: targetProduct.id,
+          delta: Number(rental.qty) || 0,
+          newStock,
+          status: prodStatus,
+          storeType: targetProduct.storeType || currentStoreRef.current?.type || storeType,
+          product: targetProduct,
+          opId: `rental_return:${id}:${nowIso}:${targetProduct.id}`
+        });
+        rentalChanges.push({
+          field: 'stock',
+          label: `Omborga qaytarildi (${targetProduct.name})`,
+          before: `${formatNumberUZS(oldStock)} ${targetProduct.unit || 'dona'}`,
+          after: `${formatNumberUZS(newStock)} ${targetProduct.unit || 'dona'}`,
+          diff: `+${formatNumberUZS(rental.qty)} ${targetProduct.unit || 'dona'}`
+        });
       }
     } else if (oldStatus === 'Qaytarilgan' && (newStatus === 'Faol' || newStatus === 'Muddati o‘tgan')) {
       if (!targetProduct || (Number(targetProduct.stock) || 0) < rental.qty) {
         throw new Error(`Omborda yetarli mahsulot mavjud emas! (Mavjud: ${targetProduct?.stock || 0})`);
       }
-      adjustStock(targetProduct.id, -rental.qty, userName);
+      const oldStock = Number(targetProduct.stock) || 0;
+      const newStock = Math.max(0, oldStock - (Number(rental.qty) || 0));
+      const resolvedTargetType = targetProduct.storeType || currentStoreRef.current?.type || storeType;
+      const prodStatus = resolveProductStatus({ ...targetProduct, stock: newStock }, resolvedTargetType);
+      setAndPersistEntity('products', latestProducts.map(p =>
+        p.id === targetProduct.id ? { ...p, stock: newStock, status: prodStatus, updatedAt: nowIso } : p
+      ));
+      stockUpdates.push({
+        id: targetProduct.id,
+        delta: -(Number(rental.qty) || 0),
+        newStock,
+        status: prodStatus,
+        storeType: resolvedTargetType,
+        product: targetProduct,
+        opId: `rental_reopen:${id}:${nowIso}:${targetProduct.id}`
+      });
+      rentalChanges.push({
+        field: 'stock',
+        label: `Ombordan ajratildi (${targetProduct.name})`,
+        before: `${formatNumberUZS(oldStock)} ${targetProduct.unit || 'dona'}`,
+        after: `${formatNumberUZS(newStock)} ${targetProduct.unit || 'dona'}`,
+        diff: `−${formatNumberUZS(rental.qty)} ${targetProduct.unit || 'dona'}`
+      });
     }
 
     const updatedRental = {
       ...rental,
       status: newStatus,
       returnedDate: newStatus === 'Qaytarilgan' ? getLocalDateString() : null,
-      updatedAt: new Date().toISOString()
+      updatedAt: nowIso
     };
 
-    setRentals(prev => prev.map(r => r.id === id ? updatedRental : r));
+    setAndPersistEntity('rentals', curRentals.map(r => (r.id === id ? updatedRental : r)));
 
-    if (isSupabaseConfigured && currentStore?.id) {
-      (async () => {
-        try {
-          if (ensureStoreFnRef.current) await ensureStoreFnRef.current();
-          await svcDB.rentals.updateStatus(currentStore.id, id, newStatus, updatedRental.returnedDate);
-        } catch (err) {
-          console.error('[Supabase updateRentalStatus]', err?.message || err);
-          notifySyncEvent('error', { entity: 'rentals', action: 'updateStatus', id, message: err?.message });
-        }
-      })();
-    }
+    const syncRes = await dispatchCloudOp({
+      storeId: rental.storeId || currentStoreRef.current?.id,
+      entity: 'rentals',
+      action: 'updateStatus',
+      recordId: id,
+      payload: {
+        status: newStatus,
+        returnedDate: updatedRental.returnedDate,
+        record: updatedRental,
+        stockUpdates
+      }
+    });
 
     logActivity(
       userName,
-      `Ijara holati o‘zgartirildi`,
-      `${rental.productName} (${rental.customerName}): ${oldStatus} → ${newStatus}`,
-      'Ijara'
+      `Ijara holati o‘zgartirildi: ${rental.productName}`,
+      `${rental.customerName}: ${oldStatus} → ${newStatus}`,
+      'Ijara',
+      {
+        actionType: 'status',
+        entityType: 'rental',
+        entityId: id,
+        entityName: `${rental.productName} (${rental.customerName})`,
+        status: newStatus,
+        before: { status: oldStatus },
+        after: { status: newStatus },
+        changes: rentalChanges
+      }
     );
 
-    return updatedRental;
+    return { ...updatedRental, _syncStatus: syncRes.synced ? 'synced' : 'queued' };
   };
 
-  const addRentalPayment = (id, amount, paymentType = 'Naqd', userName) => {
+  const addRentalPayment = async (id, amount, paymentType = 'Naqd', userName) => {
     userName = currentUserName || userName || 'Foydalanuvchi';
     const payNum = Number(amount);
     if (isNaN(payNum) || payNum <= 0) {
       throw new Error("To‘lov summasi 0 dan katta bo‘lishi kerak.");
     }
 
-    const rental = rentals.find(r => r.id === id);
+    const curRentals = rentalsRef.current || [];
+    const rental = curRentals.find(r => r.id === id);
     if (!rental) {
       throw new Error("Ijara topilmadi.");
     }
@@ -2700,8 +4474,11 @@ export const StoreProvider = ({ children }) => {
       throw new Error("Ushbu ijara bo‘yicha to‘lov allaqachon to‘liq yopilgan.");
     }
 
+    const payLabel = normalizePaymentMethodLabel(paymentType || 'Naqd');
     const actualPay = Math.min(payNum, rental.remainingAmount);
-    const newPaidAmount = rental.paidAmount + actualPay;
+    const oldPaid = Number(rental.paidAmount) || 0;
+    const oldRemaining = Number(rental.remainingAmount) || 0;
+    const newPaidAmount = oldPaid + actualPay;
     const newRemainingAmount = Math.max(0, rental.rentalFee - newPaidAmount);
 
     const newPaymentRecord = {
@@ -2709,7 +4486,7 @@ export const StoreProvider = ({ children }) => {
       amount: actualPay,
       date: getLocalDateString(),
       time: new Date().toLocaleTimeString('uz-UZ', { hour: '2-digit', minute: '2-digit' }),
-      type: paymentType || 'Naqd',
+      type: payLabel,
       recordedBy: userName
     };
 
@@ -2721,60 +4498,111 @@ export const StoreProvider = ({ children }) => {
       updatedAt: new Date().toISOString()
     };
 
-    setRentals(prev => prev.map(r => r.id === id ? updatedRental : r));
+    setAndPersistEntity('rentals', curRentals.map(r => (r.id === id ? updatedRental : r)));
 
-    if (isSupabaseConfigured && currentStore?.id) {
-      (async () => {
-        try {
-          if (ensureStoreFnRef.current) await ensureStoreFnRef.current();
-          await svcDB.rentals.upsert(currentStore.id, updatedRental);
-        } catch (err) {
-          console.error('[Supabase addRentalPayment]', err?.message || err);
-          notifySyncEvent('error', { entity: 'rentals', action: 'addPayment', id, message: err?.message });
-        }
-      })();
-    }
+    const syncRes = await dispatchCloudOp({
+      storeId: rental.storeId || currentStoreRef.current?.id,
+      entity: 'rentals',
+      action: 'upsert',
+      recordId: id,
+      payload: { record: updatedRental }
+    });
 
     logActivity(
       userName,
-      `Ijara to‘lovi qabul qilindi`,
-      `${rental.customerName}: ${actualPay.toLocaleString()} so‘m (${paymentType})`,
-      'Ijara'
+      `Ijara to‘lovi qabul qilindi: ${rental.customerName}`,
+      `Summa: ${formatMoneyUZS(actualPay)} (${payLabel}) | Qoldiq: ${formatMoneyUZS(oldRemaining)} → ${formatMoneyUZS(newRemainingAmount)}`,
+      'Ijara',
+      {
+        actionType: 'payment',
+        entityType: 'rental',
+        entityId: id,
+        entityName: `${rental.productName} (${rental.customerName})`,
+        status: newRemainingAmount === 0 ? 'To‘liq yopildi' : rental.status,
+        paymentType: payLabel,
+        totals: { paidAmount: actualPay, remainingAmount: newRemainingAmount },
+        before: { paidAmount: oldPaid, remainingAmount: oldRemaining },
+        after: { paidAmount: newPaidAmount, remainingAmount: newRemainingAmount },
+        changes: [
+          { field: 'remainingAmount', label: 'Ijara qoldig‘i', before: formatMoneyUZS(oldRemaining), after: formatMoneyUZS(newRemainingAmount), diff: `−${formatMoneyUZS(actualPay)}` }
+        ]
+      }
     );
 
-    return updatedRental;
+    return { ...updatedRental, _syncStatus: syncRes.synced ? 'synced' : 'queued' };
   };
 
-  const deleteRental = (id, userName) => {
+  const deleteRental = async (id, userName) => {
     userName = currentUserName || userName || 'Foydalanuvchi';
-    const rental = rentals.find(r => r.id === id);
-    if (rental) {
-      if (rental.status !== 'Qaytarilgan') {
-        const prod = products.find(p => p.id === rental.productId);
-        if (prod) {
-          adjustStock(prod.id, rental.qty, userName);
-        }
-      }
-      setRentals(prev => prev.filter(r => r.id !== id));
+    const curRentals = rentalsRef.current || [];
+    const rental = curRentals.find(r => r.id === id);
+    if (!rental) return { synced: true };
 
-      if (isSupabaseConfigured && currentStore?.id) {
-        (async () => {
-          try {
-            if (ensureStoreFnRef.current) await ensureStoreFnRef.current();
-            await svcDB.rentals.delete(currentStore.id, id);
-          } catch (err) {
-            console.error('[Supabase deleteRental]', err?.message || err);
-            notifySyncEvent('error', { entity: 'rentals', action: 'delete', id, message: err?.message });
-          }
-        })();
+    const stockUpdates = [];
+    const rentalDelChanges = [];
+    const nowIso = new Date().toISOString();
+    if (rental.status !== 'Qaytarilgan') {
+      const latestProducts = productsRef.current || [];
+      const prod = latestProducts.find(p => p.id === rental.productId);
+      if (prod) {
+        const oldStock = Number(prod.stock) || 0;
+        const newStock = Math.max(0, oldStock + (Number(rental.qty) || 0));
+        const prodStatus = resolveProductStatus({ ...prod, stock: newStock }, prod.storeType || currentStoreRef.current?.type || storeType);
+        setAndPersistEntity('products', latestProducts.map(p =>
+          p.id === prod.id ? { ...p, stock: newStock, status: prodStatus, updatedAt: nowIso } : p
+        ));
+        stockUpdates.push({
+          id: prod.id,
+          delta: Number(rental.qty) || 0,
+          newStock,
+          status: prodStatus,
+          storeType: prod.storeType || currentStoreRef.current?.type || storeType,
+          product: prod,
+          opId: `rental_delete:${id}:${prod.id}`
+        });
+        rentalDelChanges.push({
+          field: 'stock',
+          label: `Omborga qaytarildi (${prod.name})`,
+          before: `${formatNumberUZS(oldStock)} ${prod.unit || 'dona'}`,
+          after: `${formatNumberUZS(newStock)} ${prod.unit || 'dona'}`,
+          diff: `+${formatNumberUZS(rental.qty)} ${prod.unit || 'dona'}`
+        });
       }
-
-      logActivity(userName, `Ijara yozuvi o‘chirildi`, `${rental.productName} — ${rental.customerName}`, 'Ijara');
     }
+
+    setAndPersistEntity('rentals', curRentals.filter(r => r.id !== id));
+
+    const delRes = await dispatchCloudOp({
+      storeId: rental.storeId || currentStoreRef.current?.id,
+      entity: 'rentals',
+      action: 'delete',
+      recordId: id,
+      payload: { id, stockUpdates }
+    });
+
+    logActivity(
+      userName,
+      `Ijara yozuvi o‘chirildi: ${rental.productName}`,
+      `Mijoz: ${rental.customerName} | Summa: ${formatMoneyUZS(rental.rentalFee)} | Holat: ${rental.status}`,
+      'Ijara',
+      {
+        actionType: 'delete',
+        entityType: 'rental',
+        entityId: id,
+        entityName: `${rental.productName} (${rental.customerName})`,
+        status: 'O‘chirilgan',
+        before: { productName: rental.productName, customerName: rental.customerName, rentalFee: rental.rentalFee, paidAmount: rental.paidAmount, status: rental.status },
+        changes: rentalDelChanges
+      }
+    );
+
+    return delRes;
   };
   // ─── Installments Actions ──────────────────────────────────────────────────
-  const addInstallmentContract = (contractData, userName) => {
+  const addInstallmentContract = async (contractData, userName) => {
     userName = currentUserName || userName || 'Foydalanuvchi';
+    const latestProducts = productsRef.current || [];
+    const targetStore = currentStoreRef.current;
 
     const items = contractData.items || [];
     if (!items.length) {
@@ -2783,7 +4611,7 @@ export const StoreProvider = ({ children }) => {
 
     // Omborda zaxirani tekshirish
     for (const item of items) {
-      const prod = products.find(p => p.id === item.productId);
+      const prod = latestProducts.find(p => p.id === item.productId);
       if (!prod) {
         throw new Error(`"${item.name || 'Mahsulot'}" omborda topilmadi.`);
       }
@@ -2809,6 +4637,7 @@ export const StoreProvider = ({ children }) => {
 
     const contractId = `INS-${Date.now().toString().slice(-6)}`;
     const contractNumber = `SH-${Date.now().toString().slice(-4)}`;
+    const nowIso = new Date().toISOString();
 
     const payments = [];
     if (summary.downPayment > 0) {
@@ -2820,16 +4649,16 @@ export const StoreProvider = ({ children }) => {
         paymentMethod: contractData.paymentMethod || 'Naqd',
         note: 'Boshlang‘ich to‘lov',
         collectedBy: userName,
-        collectedById: currentUserId,
-        createdAt: new Date().toISOString()
+        collectedById: activeUserIdRef.current,
+        createdAt: nowIso
       });
     }
 
     const newContract = {
       id: contractId,
       contractNumber: contractData.contractNumber || contractNumber,
-      storeId: currentStore.id,
-      storeType: currentStore.type,
+      storeId: targetStore.id,
+      storeType: targetStore.type,
       customerId: contractData.customerId || `cust-${Date.now()}`,
       customerName: (contractData.customerName || '').trim(),
       customerPhone: (contractData.customerPhone || '').trim(),
@@ -2864,28 +4693,59 @@ export const StoreProvider = ({ children }) => {
       notes: contractData.notes || '',
       status: 'active',
       createdByName: userName,
-      createdById: currentUserId,
+      createdById: activeUserIdRef.current,
       createdAt: getLocalDateString(),
-      updatedAt: new Date().toISOString()
+      updatedAt: nowIso
     };
 
     newContract.status = computeContractStatus(newContract);
 
-    // Ombordan mahsulot miqdorini bir marta kamaytirish va tannarxni hisoblash
+    // Ombordan mahsulot miqdorini agregatsiya bilan bir marta kamaytirish va tannarxni hisoblash
     let contractCost = 0;
     let hasAllCosts = true;
+    const itemDeductMap = new Map();
     for (const item of items) {
-      adjustStock(item.productId, -Number(item.qty), userName);
-      const pr = products.find(p => p.id === item.productId);
+      const q = Number(item.qty) || 1;
+      itemDeductMap.set(item.productId, (itemDeductMap.get(item.productId) || 0) + q);
+      const pr = latestProducts.find(p => p.id === item.productId);
       if (pr && pr.costPrice !== undefined && pr.costPrice !== null && !isNaN(Number(pr.costPrice))) {
-        contractCost += Number(pr.costPrice) * (Number(item.qty) || 1);
+        contractCost += Number(pr.costPrice) * q;
       } else {
         hasAllCosts = false;
       }
     }
 
-    // Tovar shartnomasi bo'yicha tovar realizatsiyasi tushumi, tovarlar soni va tannarx 1 marta hisobga olinadi
-    addSale({
+    const stockUpdates = [];
+    const installmentStockChanges = [];
+    const updatedProductsList = latestProducts.map(p => {
+      const deductQty = itemDeductMap.get(p.id);
+      if (!deductQty) return p;
+      const oldStock = Number(p.stock) || 0;
+      const newStock = Math.max(0, oldStock - deductQty);
+      const resolvedTargetType = p.storeType || targetStore?.type || storeType;
+      const prodStatus = resolveProductStatus({ ...p, stock: newStock }, resolvedTargetType);
+      stockUpdates.push({
+        id: p.id,
+        delta: -deductQty,
+        newStock,
+        status: prodStatus,
+        storeType: resolvedTargetType,
+        product: p,
+        opId: `inst_create:${newContract.id}:${p.id}`
+      });
+      installmentStockChanges.push({
+        field: 'stock',
+        label: `Ombor zaxirasi (${p.name})`,
+        before: `${formatNumberUZS(oldStock)} ${p.unit || 'dona'}`,
+        after: `${formatNumberUZS(newStock)} ${p.unit || 'dona'}`,
+        diff: `−${formatNumberUZS(deductQty)} ${p.unit || 'dona'}`
+      });
+      return { ...p, stock: newStock, status: prodStatus, updatedAt: nowIso };
+    });
+    setAndPersistEntity('products', updatedProductsList);
+
+    const createdContractSale = await addSale({
+      id: `s-${Date.now()}-ic`,
       productName: `Muddatli savdo: ${newContract.contractNumber} (${newContract.customerName})`,
       qty: 1,
       price: summary.totalAmount,
@@ -2895,12 +4755,16 @@ export const StoreProvider = ({ children }) => {
       saleType: 'installment_contract',
       isDebtCollection: false,
       contractId: newContract.id,
-      seller: userName
+      seller: userName,
+      skipStockDeduction: true,
+      skipCloudDispatch: true,
+      skipActivityLog: true
     }, userName);
 
-    // Boshlang'ich to'lov bo'lsa KASSA KIRIMI (Debt Collection) sifatida yozish (tovar savdosi emas!)
+    const relatedSales = [];
     if (summary.downPayment > 0) {
-      addSale({
+      const dpSale = await addSale({
+        id: `s-${Date.now()}-dp`,
         productName: `Muddatli to‘lov qabuli (Boshlang‘ich): ${newContract.contractNumber} (${newContract.customerName})`,
         qty: 0,
         price: summary.downPayment,
@@ -2910,37 +4774,56 @@ export const StoreProvider = ({ children }) => {
         saleType: 'installment_payment',
         isDebtCollection: true,
         contractId: newContract.id,
-        seller: userName
+        seller: userName,
+        skipStockDeduction: true,
+        skipCloudDispatch: true,
+        skipActivityLog: true
       }, userName);
+      relatedSales.push(dpSale);
     }
 
-    setInstallments(prev => [newContract, ...prev]);
-    // Dual-write: Supabase async
-    if (isSupabaseConfigured && newContract.storeId) {
-      (async () => {
-        try {
-          if (ensureStoreFnRef.current) await ensureStoreFnRef.current();
-          await svcDB.installmentContracts.upsert(newContract.storeId, newContract);
-        } catch (err) {
-          console.error('[Supabase installments.upsert]', err?.message || err);
-          notifySyncEvent('error', { entity: 'installments', action: 'insert', id: newContract.id, message: err?.message });
-        }
-      })();
-    }
+    setAndPersistEntity('installments', prev => [newContract, ...prev]);
 
+    const syncRes = await dispatchCloudOp({
+      storeId: newContract.storeId,
+      entity: 'installments',
+      action: 'upsert',
+      recordId: newContract.id,
+      payload: {
+        record: newContract,
+        initialSale: createdContractSale,
+        relatedSales,
+        stockUpdates
+      }
+    });
+
+    const dpPayLabel = normalizePaymentMethodLabel(contractData.paymentMethod || 'Naqd');
     logActivity(
       userName,
-      `Yangi muddatli savdo: ${newContract.contractNumber}`,
-      `${newContract.customerName}: ${newContract.totalAmount.toLocaleString()} so‘m (Qoldiq: ${newContract.remainingAmount.toLocaleString()} so‘m)`,
-      'Muddatli to‘lov'
+      `Yangi muddatli to‘lov shartnomasi: ${newContract.contractNumber}`,
+      `Mijoz: ${newContract.customerName} | Mahsulotlar: ${newContract.productsSummary} | Jami: ${formatMoneyUZS(newContract.totalAmount)} | Boshlang‘ich: ${formatMoneyUZS(newContract.downPayment)} | Qoldiq: ${formatMoneyUZS(newContract.remainingAmount)}`,
+      'Muddatli to‘lov',
+      {
+        actionType: 'create',
+        entityType: 'installment',
+        entityId: newContract.id,
+        entityName: `${newContract.contractNumber} — ${newContract.customerName}`,
+        status: newContract.status,
+        ...(summary.downPayment > 0 ? { paymentType: dpPayLabel } : {}),
+        items: newContract.items,
+        totals: { finalTotal: newContract.totalAmount, paidAmount: newContract.downPayment, remainingAmount: newContract.remainingAmount },
+        changes: installmentStockChanges,
+        after: { contractNumber: newContract.contractNumber, customerName: newContract.customerName, totalAmount: newContract.totalAmount, downPayment: newContract.downPayment, remainingAmount: newContract.remainingAmount, status: newContract.status }
+      }
     );
 
-    return newContract;
+    return { ...newContract, _syncStatus: syncRes.synced ? 'synced' : 'queued' };
   };
 
-  const addInstallmentPayment = (contractId, paymentData, userName) => {
+  const addInstallmentPayment = async (contractId, paymentData, userName) => {
     userName = currentUserName || userName || 'Foydalanuvchi';
-    const contract = installments.find(c => c.id === contractId);
+    const curContracts = installmentsRef.current || [];
+    const contract = curContracts.find(c => c.id === contractId);
     if (!contract) {
       throw new Error("Shartnoma topilmadi.");
     }
@@ -2951,10 +4834,14 @@ export const StoreProvider = ({ children }) => {
       throw new Error("Shartnoma bo‘yicha to‘lov to‘liq yopilgan.");
     }
 
+    const oldRemaining = Number(contract.remainingAmount) || 0;
+    const oldPaid = Number(contract.totalPaid) || 0;
+    const oldStatus = contract.status;
+
     const { updatedContract, newPayment } = applyPaymentToContract(contract, {
       ...paymentData,
       collectedBy: userName,
-      collectedById: currentUserId
+      collectedById: activeUserIdRef.current
     });
 
     if (!newPayment) {
@@ -2962,10 +4849,10 @@ export const StoreProvider = ({ children }) => {
     }
 
     updatedContract.updatedAt = new Date().toISOString();
-    setInstallments(prev => prev.map(c => c.id === contractId ? updatedContract : c));
+    setAndPersistEntity('installments', curContracts.map(c => (c.id === contractId ? updatedContract : c)));
 
-    // Pul tushumi sifatida savdo tizimiga yozish
-    addSale({
+    const paymentSale = await addSale({
+      id: `s-${Date.now()}-ip`,
       productName: `Muddatli to‘lov qabuli: ${contract.contractNumber} (${contract.customerName})`,
       qty: 0,
       price: newPayment.amount,
@@ -2975,50 +4862,105 @@ export const StoreProvider = ({ children }) => {
       saleType: 'installment_payment',
       isDebtCollection: true,
       contractId: contract.id,
-      seller: userName
+      seller: userName,
+      skipStockDeduction: true,
+      skipCloudDispatch: true,
+      skipActivityLog: true
     }, userName);
 
-    if (isSupabaseConfigured && currentStore?.id) {
-      (async () => {
-        try {
-          if (ensureStoreFnRef.current) await ensureStoreFnRef.current();
-          await svcDB.installmentContracts.addPayment(currentStore.id, contractId, {
-            amount: newPayment.amount,
-            paymentMethod: newPayment.paymentMethod,
-            date: newPayment.date,
-            collectedBy: userName,
-            collectedById: currentUserId,
-            updatedContract
-          });
-        } catch (err) {
-          console.error('[Supabase addInstallmentPayment]', err?.message || err);
-          notifySyncEvent('error', { entity: 'installments', action: 'addPayment', id: contractId, message: err?.message });
-        }
-      })();
-    }
+    const paymentUuid = generateUUIDv4();
+    const syncRes = await dispatchCloudOp({
+      storeId: updatedContract.storeId || currentStoreRef.current?.id,
+      entity: 'installments',
+      action: 'addPayment',
+      recordId: paymentUuid,
+      coalesce: false,
+      payload: {
+        contractId,
+        paymentUuid,
+        amount: newPayment.amount,
+        paymentMethod: newPayment.paymentMethod,
+        date: newPayment.date,
+        collectedBy: userName,
+        collectedById: activeUserIdRef.current,
+        updatedContract,
+        paymentSale
+      }
+    });
 
+    const insPayLabel = normalizePaymentMethodLabel(newPayment.paymentMethod || 'Naqd');
     logActivity(
       userName,
-      `Muddatli to‘lov qabul qilindi`,
-      `${contract.customerName} (${contract.contractNumber}): ${newPayment.amount.toLocaleString()} so‘m (${newPayment.paymentMethod})`,
-      'Muddatli to‘lov'
+      `Muddatli to‘lov qabul qilindi: ${contract.contractNumber}`,
+      `Mijoz: ${contract.customerName} | To‘landi: ${formatMoneyUZS(newPayment.amount)} (${insPayLabel}) | Qoldiq: ${formatMoneyUZS(oldRemaining)} → ${formatMoneyUZS(updatedContract.remainingAmount)}`,
+      'Muddatli to‘lov',
+      {
+        actionType: 'payment',
+        entityType: 'installment',
+        entityId: contract.id,
+        entityName: `${contract.contractNumber} — ${contract.customerName}`,
+        status: updatedContract.status,
+        paymentType: insPayLabel,
+        totals: { paidAmount: newPayment.amount, remainingAmount: updatedContract.remainingAmount },
+        before: { totalPaid: oldPaid, remainingAmount: oldRemaining, status: oldStatus },
+        after: { totalPaid: updatedContract.totalPaid, remainingAmount: updatedContract.remainingAmount, status: updatedContract.status },
+        changes: [
+          { field: 'remainingAmount', label: 'Shartnoma qoldig‘i', before: formatMoneyUZS(oldRemaining), after: formatMoneyUZS(updatedContract.remainingAmount), diff: `−${formatMoneyUZS(newPayment.amount)}` },
+          ...(oldStatus !== updatedContract.status ? [{ field: 'status', label: 'Holat', before: oldStatus, after: updatedContract.status }] : [])
+        ]
+      }
     );
 
-    return updatedContract;
+    return { ...updatedContract, _syncStatus: syncRes.synced ? 'synced' : 'queued' };
   };
 
-  const cancelInstallmentContract = (contractId, reason, returnToStock = false, userName) => {
+  const cancelInstallmentContract = async (contractId, reason, returnToStock = false, userName) => {
     userName = currentUserName || userName || 'Foydalanuvchi';
-    const contract = installments.find(c => c.id === contractId);
+    const curContracts = installmentsRef.current || [];
+    const contract = curContracts.find(c => c.id === contractId);
     if (!contract) {
       throw new Error("Shartnoma topilmadi.");
     }
 
+    const oldStatus = contract.status;
+    const nowIso = new Date().toISOString();
+    const stockUpdates = [];
+    const cancelChanges = [{ field: 'status', label: 'Shartnoma holati', before: oldStatus, after: 'cancelled' }];
     if (returnToStock && Array.isArray(contract.items)) {
+      const returnMap = new Map();
       for (const item of contract.items) {
         if (item.productId) {
-          adjustStock(item.productId, Number(item.qty) || 1, userName);
+          returnMap.set(item.productId, (returnMap.get(item.productId) || 0) + (Number(item.qty) || 1));
         }
+      }
+      if (returnMap.size > 0) {
+        const latestProducts = productsRef.current || [];
+        const nextProducts = latestProducts.map(p => {
+          const addQty = returnMap.get(p.id);
+          if (!addQty) return p;
+          const oldStock = Number(p.stock) || 0;
+          const newStock = oldStock + addQty;
+          const resolvedTargetType = p.storeType || currentStoreRef.current?.type || storeType;
+          const prodStatus = resolveProductStatus({ ...p, stock: newStock }, resolvedTargetType);
+          stockUpdates.push({
+            id: p.id,
+            delta: addQty,
+            newStock,
+            status: prodStatus,
+            storeType: resolvedTargetType,
+            product: p,
+            opId: `inst_cancel:${contractId}:${nowIso}:${p.id}`
+          });
+          cancelChanges.push({
+            field: 'stock',
+            label: `Omborga qaytarildi (${p.name})`,
+            before: `${formatNumberUZS(oldStock)} ${p.unit || 'dona'}`,
+            after: `${formatNumberUZS(newStock)} ${p.unit || 'dona'}`,
+            diff: `+${formatNumberUZS(addQty)} ${p.unit || 'dona'}`
+          });
+          return { ...p, stock: newStock, status: prodStatus, updatedAt: nowIso };
+        });
+        setAndPersistEntity('products', nextProducts);
       }
     }
 
@@ -3027,45 +4969,67 @@ export const StoreProvider = ({ children }) => {
       status: 'cancelled',
       cancelReason: reason || 'Sabab ko‘rsatilmadi',
       returnedToStock: !!returnToStock,
-      cancelledAt: new Date().toISOString(),
+      cancelledAt: nowIso,
       cancelledByName: userName,
-      cancelledById: currentUserId,
-      updatedAt: new Date().toISOString()
+      cancelledById: activeUserIdRef.current,
+      updatedAt: nowIso
     };
 
-    setInstallments(prev => prev.map(c => c.id === contractId ? updatedContract : c));
+    setAndPersistEntity('installments', curContracts.map(c => (c.id === contractId ? updatedContract : c)));
 
-    setSales(prev => prev.map(s => {
+    // Bog'liq savdo va boshlang'ich to'lov yozuvlarini ham cloudga qaytarilgan holatda sinxronlaymiz (F5 da saqlanishi uchun)
+    const curSales = salesRef.current || [];
+    const updatedSales = [];
+    const nextSales = curSales.map(s => {
       if (s.contractId === contractId) {
-        return { ...s, isReturned: true, status: 'Bekor qilingan' };
+        const updSale = { ...s, isReturned: true, status: 'Bekor qilingan', updatedAt: nowIso };
+        updatedSales.push(updSale);
+        return updSale;
       }
       return s;
-    }));
-
-    if (isSupabaseConfigured && currentStore?.id) {
-      (async () => {
-        try {
-          if (ensureStoreFnRef.current) await ensureStoreFnRef.current();
-          await svcDB.installmentContracts.upsert(currentStore.id, updatedContract);
-        } catch (err) {
-          console.error('[Supabase cancelInstallmentContract]', err?.message || err);
-          notifySyncEvent('error', { entity: 'installments', action: 'cancel', id: contractId, message: err?.message });
-        }
-      })();
+    });
+    if (updatedSales.length > 0) {
+      setAndPersistEntity('sales', nextSales);
     }
+
+    const syncRes = await dispatchCloudOp({
+      storeId: updatedContract.storeId || currentStoreRef.current?.id,
+      entity: 'installments',
+      action: 'cancel',
+      recordId: contractId,
+      coalesce: false,
+      payload: {
+        updatedContract,
+        updatedSales,
+        stockUpdates
+      }
+    });
 
     logActivity(
       userName,
-      `Shartnoma bekor qilindi`,
-      `${contract.contractNumber} — ${contract.customerName} (Sabab: ${reason || 'Ko‘rsatilmadi'}${returnToStock ? ', Mahsulotlar omborga qaytarildi' : ''})`,
-      'Muddatli to‘lov'
+      `Muddatli shartnoma bekor qilindi: ${contract.contractNumber}`,
+      `Mijoz: ${contract.customerName} | Sabab: ${reason || 'Ko‘rsatilmadi'}${returnToStock ? ' | Mahsulotlar omborga qaytarildi' : ''}`,
+      'Muddatli to‘lov',
+      {
+        actionType: 'cancel',
+        entityType: 'installment',
+        entityId: contractId,
+        entityName: `${contract.contractNumber} — ${contract.customerName}`,
+        status: 'Bekor qilingan',
+        reason: reason || 'Sabab ko‘rsatilmadi',
+        before: { status: oldStatus, returnedToStock: false },
+        after: { status: 'cancelled', returnedToStock: !!returnToStock },
+        changes: cancelChanges
+      }
     );
 
-    return updatedContract;
+    return { ...updatedContract, _syncStatus: syncRes.synced ? 'synced' : 'queued' };
   };
-  const restoreInstallmentContract = (contractId, userName) => {
+
+  const restoreInstallmentContract = async (contractId, userName) => {
     userName = currentUserName || userName || 'Foydalanuvchi';
-    const contract = installments.find(c => c.id === contractId);
+    const curContracts = installmentsRef.current || [];
+    const contract = curContracts.find(c => c.id === contractId);
     if (!contract) {
       throw new Error("Shartnoma topilmadi.");
     }
@@ -3074,40 +5038,66 @@ export const StoreProvider = ({ children }) => {
     }
 
     const wasReturnedToStock = !!contract.returnedToStock;
+    const latestProducts = productsRef.current || [];
+    const nowIso = new Date().toISOString();
+    const stockUpdates = [];
+    const restoreChanges = [];
 
-    // 1. Agar bekor qilishda mahsulotlar omborga qaytarilgan bo'lsa, omborda yetarli qoldiq borligini tekshirish
     if (wasReturnedToStock && Array.isArray(contract.items)) {
+      const deductMap = new Map();
       for (const item of contract.items) {
         if (item.productId) {
-          const prod = products.find(p => p.id === item.productId);
           const reqQty = Number(item.qty) || 1;
-          const currentStock = prod ? (Number(prod.stock) || 0) : 0;
-          if (!prod || currentStock < reqQty) {
-            throw new Error(
-              `Omborda mahsulot yetarli emas: "${item.name}" mahsulotidan omborda ${currentStock} ta qolgan, shartnomani tiklash uchun esa ${reqQty} ta zarur. Qayta tiklash bekor qilindi.`
-            );
-          }
+          deductMap.set(item.productId, (deductMap.get(item.productId) || 0) + reqQty);
+        }
+      }
+      for (const [prodId, reqQty] of deductMap.entries()) {
+        const prod = latestProducts.find(p => p.id === prodId);
+        const currentStock = prod ? (Number(prod.stock) || 0) : 0;
+        if (!prod || currentStock < reqQty) {
+          const itemLabel = contract.items.find(i => i.productId === prodId)?.name || prod?.name || 'Mahsulot';
+          throw new Error(
+            `Omborda mahsulot yetarli emas: "${itemLabel}" mahsulotidan omborda ${currentStock} ta qolgan, shartnomani tiklash uchun esa ${reqQty} ta zarur. Qayta tiklash bekor qilindi.`
+          );
         }
       }
 
-      // Ombordagi qoldiq to'liq tekshirilgach, shartnomadagi mahsulotlarning aynan o'sha miqdori ombordan ayriladi
-      for (const item of contract.items) {
-        if (item.productId) {
-          const reqQty = Number(item.qty) || 1;
-          adjustStock(item.productId, -reqQty, userName);
-        }
-      }
+      const nextProducts = latestProducts.map(p => {
+        const deductQty = deductMap.get(p.id);
+        if (!deductQty) return p;
+        const oldStock = Number(p.stock) || 0;
+        const newStock = roundStockQty(Math.max(0, oldStock - deductQty));
+        const resolvedTargetType = p.storeType || currentStoreRef.current?.type || storeType;
+        const prodStatus = resolveProductStatus({ ...p, stock: newStock }, resolvedTargetType);
+        stockUpdates.push({
+          id: p.id,
+          delta: -deductQty,
+          newStock,
+          status: prodStatus,
+          storeType: resolvedTargetType,
+          product: p,
+          opId: `inst_restore:${contractId}:${nowIso}:${p.id}`
+        });
+        restoreChanges.push({
+          field: 'stock',
+          label: `Ombordan ajratildi (${p.name})`,
+          before: `${formatNumberUZS(oldStock)} ${p.unit || 'dona'}`,
+          after: `${formatNumberUZS(newStock)} ${p.unit || 'dona'}`,
+          diff: `−${formatNumberUZS(deductQty)} ${p.unit || 'dona'}`
+        });
+        return { ...p, stock: newStock, status: prodStatus, updatedAt: nowIso };
+      });
+      setAndPersistEntity('products', nextProducts);
     }
 
-    // 2. Shartnomani tegishli holatga qaytarish (mahsulotlar, to'lovlar, qarz va jadval to'liq saqlanadi)
     const baseContract = {
       ...contract,
       status: 'active',
       returnedToStock: false,
-      restoredAt: new Date().toISOString(),
+      restoredAt: nowIso,
       restoredByName: userName,
-      restoredById: currentUserId,
-      updatedAt: new Date().toISOString()
+      restoredById: activeUserIdRef.current,
+      updatedAt: nowIso
     };
 
     const properStatus = computeContractStatus(baseContract, getLocalDateString());
@@ -3115,77 +5105,191 @@ export const StoreProvider = ({ children }) => {
       ...baseContract,
       status: properStatus
     };
+    restoreChanges.unshift({ field: 'status', label: 'Shartnoma holati', before: 'cancelled', after: properStatus });
 
-    setInstallments(prev => prev.map(c => c.id === contractId ? restoredContract : c));
+    setAndPersistEntity('installments', curContracts.map(c => (c.id === contractId ? restoredContract : c)));
 
-    // Shartnomaga oid savdo va to'lovlarni qayta faollashtirish
-    setSales(prev => prev.map(s => {
+    const curSales = salesRef.current || [];
+    const updatedSales = [];
+    const nextSales = curSales.map(s => {
       if (s.contractId === contractId) {
-        const copy = { ...s };
+        const copy = { ...s, updatedAt: nowIso };
         delete copy.isReturned;
         delete copy.status;
+        updatedSales.push(copy);
         return copy;
       }
       return s;
-    }));
-
-    if (isSupabaseConfigured && currentStore?.id) {
-      (async () => {
-        try {
-          if (ensureStoreFnRef.current) await ensureStoreFnRef.current();
-          await svcDB.installmentContracts.upsert(currentStore.id, restoredContract);
-        } catch (err) {
-          console.error('[Supabase restoreInstallmentContract]', err?.message || err);
-          notifySyncEvent('error', { entity: 'installments', action: 'restore', id: contractId, message: err?.message });
-        }
-      })();
+    });
+    if (updatedSales.length > 0) {
+      setAndPersistEntity('sales', nextSales);
     }
+
+    const syncRes = await dispatchCloudOp({
+      storeId: restoredContract.storeId || currentStoreRef.current?.id,
+      entity: 'installments',
+      action: 'restore',
+      recordId: contractId,
+      coalesce: false,
+      payload: {
+        restoredContract,
+        updatedSales,
+        stockUpdates
+      }
+    });
 
     logActivity(
       userName,
-      `Shartnoma qayta tiklandi`,
-      `${contract.contractNumber} — ${contract.customerName} (${properStatus.toUpperCase()}${wasReturnedToStock ? ', Mahsulotlar ombordan ajratildi' : ''})`,
-      'Muddatli to‘lov'
+      `Muddatli shartnoma qayta tiklandi: ${contract.contractNumber}`,
+      `Mijoz: ${contract.customerName} | Holat: Bekor qilingan → ${properStatus.toUpperCase()}${wasReturnedToStock ? ' | Mahsulotlar ombordan qayta ajratildi' : ''}`,
+      'Muddatli to‘lov',
+      {
+        actionType: 'restore',
+        entityType: 'installment',
+        entityId: contractId,
+        entityName: `${contract.contractNumber} — ${contract.customerName}`,
+        status: properStatus,
+        before: { status: 'cancelled' },
+        after: { status: properStatus },
+        changes: restoreChanges
+      }
     );
 
-    return restoredContract;
+    return { ...restoredContract, _syncStatus: syncRes.synced ? 'synced' : 'queued' };
   };
 
-  const deleteInstallmentContract = (contractId, userName) => {
+  const deleteInstallmentContract = async (contractId, userName) => {
     userName = currentUserName || userName || 'Foydalanuvchi';
-    const contract = installments.find(c => c.id === contractId);
-    if (contract) {
-      setInstallments(prev => prev.filter(c => c.id !== contractId));
-      if (isSupabaseConfigured && currentStore?.id) {
-        (async () => {
-          try {
-            if (ensureStoreFnRef.current) await ensureStoreFnRef.current();
-            await svcDB.installmentContracts.delete(currentStore.id, contractId);
-          } catch (err) {
-            console.error('[Supabase deleteInstallmentContract]', err?.message || err);
-            notifySyncEvent('error', { entity: 'installments', action: 'delete', id: contractId, message: err?.message });
-          }
-        })();
+    const curContracts = installmentsRef.current || [];
+    const contract = curContracts.find(c => c.id === contractId);
+    if (!contract) return { synced: true };
+
+    setAndPersistEntity('installments', curContracts.filter(c => c.id !== contractId));
+
+    const delRes = await dispatchCloudOp({
+      storeId: contract.storeId || currentStoreRef.current?.id,
+      entity: 'installments',
+      action: 'delete',
+      recordId: contractId,
+      payload: { id: contractId }
+    });
+
+    logActivity(
+      userName,
+      `Muddatli to‘lov yozuvi o‘chirildi: ${contract.contractNumber}`,
+      `Mijoz: ${contract.customerName} | Jami: ${formatMoneyUZS(contract.totalAmount)} | To‘langan: ${formatMoneyUZS(contract.totalPaid)}`,
+      'Muddatli to‘lov',
+      {
+        actionType: 'delete',
+        entityType: 'installment',
+        entityId: contractId,
+        entityName: `${contract.contractNumber} — ${contract.customerName}`,
+        status: 'O‘chirilgan',
+        before: { contractNumber: contract.contractNumber, customerName: contract.customerName, totalAmount: contract.totalAmount, totalPaid: contract.totalPaid, status: contract.status }
       }
-      logActivity(
-        userName,
-        `Muddatli to‘lov yozuvi o‘chirildi`,
-        `${contract.contractNumber} — ${contract.customerName}`,
-        'Muddatli to‘lov'
-      );
-    }
+    );
+
+    return delRes;
   };
 
-  // Sync Action
-  const syncNow = () => {
+  // F5 / PWA qayta ochilgandan so'ng Undo muddati tugagan elementni o'chirish uchun yagona kirish nuqtasi
+  const commitPendingDelete = useCallback(async (entityType, itemId) => {
+    if (!itemId) return { synced: true };
+    try {
+      switch (entityType) {
+        case 'products': return await deleteProduct(itemId);
+        case 'sales': return await cancelSale(itemId);
+        case 'debts': return await deleteDebt(itemId);
+        case 'employees': return await deleteEmployee(itemId);
+        case 'orders': return await deleteOrder(itemId);
+        case 'rentals': return await deleteRental(itemId);
+        case 'installments': return await deleteInstallmentContract(itemId);
+        case 'expenses': return await deleteExpense(itemId);
+        case 'promotions': return await deletePromotion(itemId);
+        default: return { synced: true };
+      }
+    } finally {
+      setItemPendingDelete(itemId, false);
+    }
+  }, [setItemPendingDelete]);
+
+  // ToastContext dan F5 keyingi Undo cancel/commit xabarlarini tinglash
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleUndoCancel = (e) => {
+      const { itemId } = e.detail || {};
+      if (itemId) setItemPendingDelete(itemId, false);
+    };
+    const handleUndoCommit = (e) => {
+      const { entityType, itemId, resolve, reject } = e.detail || {};
+      commitPendingDelete(entityType, itemId)
+        .then((res) => { if (typeof resolve === 'function') resolve(res); })
+        .catch((err) => {
+          setItemPendingDelete(itemId, false);
+          if (typeof reject === 'function') reject(err);
+        });
+    };
+    window.addEventListener('savatchi_undo_cancel_item', handleUndoCancel);
+    window.addEventListener('savatchi_undo_commit_item', handleUndoCommit);
+    return () => {
+      window.removeEventListener('savatchi_undo_cancel_item', handleUndoCancel);
+      window.removeEventListener('savatchi_undo_commit_item', handleUndoCommit);
+    };
+  }, [commitPendingDelete, setItemPendingDelete]);
+
+  // Sync Action (Outbox ni yuborish + Cloud dan yangilash)
+  const syncNow = useCallback(async () => {
+    const sId = activeStoreIdRef.current;
+    const uid = activeUserIdRef.current;
     setIsSyncing(true);
-    setTimeout(() => {
-      setIsSyncing(false);
-      const now = new Date();
-      setLastSyncTime(`${now.getDate()}-avgust ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`);
+    try {
+      const hasJwt = await hasValidCloudJwtSession();
+      if (!hasJwt) {
+        notifySyncEvent('offline-queued', {
+          entity: 'sync',
+          action: 'syncNow',
+          message: 'Internet yoki faol bulut sessiyasi mavjud emas — lokal ma\'lumotlar saqlandi'
+        });
+        setLastSyncTime(formatSyncTimeLabel());
+        return;
+      }
+
+      await flushOutboxQueue({ silent: false });
+      if (sId) {
+        const storeVerified = await verifyStoreMembershipInCloud(sId);
+        if (!storeVerified) {
+          setLastSyncTime(formatSyncTimeLabel());
+          return;
+        }
+        const cloud = await loadStoreData(sId);
+        if (activeStoreIdRef.current === sId && activeUserIdRef.current === uid) {
+          const apply = (entity, list, sortFn = null) => {
+            if (!Array.isArray(list)) return;
+            const reconciled = reconcileEntityWithCloud(uid, sId, entity, list, ENTITY_STORAGE_META[entity].ref.current);
+            if (sortFn) reconciled.sort(sortFn);
+            ENTITY_STORAGE_META[entity].ref.current = reconciled;
+            ENTITY_STORAGE_META[entity].setter(reconciled);
+            writeEntityToStorage(entity, currentStoreRef.current || sId, reconciled, true);
+          };
+          apply('products', cloud.products);
+          apply('sales', cloud.sales);
+          apply('debts', cloud.debts);
+          apply('orders', cloud.orders);
+          apply('rentals', cloud.rentals);
+          apply('installments', cloud.installments);
+          apply('expenses', cloud.expenses);
+          apply('promotions', cloud.promotions);
+          apply('activities', cloud.activities, (a, b) => (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0));
+        }
+      }
+      setLastSyncTime(formatSyncTimeLabel());
       logActivity(currentUserName, `Ma'lumotlar sinxronlandi`, `Bulut serveri bilan muvaffaqiyatli bog‘landi`, 'Sinxron');
-    }, 1000);
-  };
+    } catch (err) {
+      notifySyncEvent('error', { entity: 'sync', action: 'syncNow', message: err?.message });
+    } finally {
+      setIsSyncing(false);
+    }
+  }, [currentUserName, flushOutboxQueue, hasValidCloudJwtSession, verifyStoreMembershipInCloud, writeEntityToStorage]);
 
   // Stats calculation
   const activeDebtsList = debts.filter(d => !d.isPaid && (Number(d.amount) || 0) > 0);
@@ -3198,8 +5302,8 @@ export const StoreProvider = ({ children }) => {
   // Mahsulotlar soni: mahsulot pozitsiyalari/turlari soni (har bir mahsulot nomi/pozitsiyasi = 1 ta mahsulot)
   const totalInventoryCount = products.length;
   const totalInventoryValue = products.reduce((sum, p) => sum + ((Number(p.stock) || 0) * (Number(p.price) || 0)), 0);
-  const pendingOrdersCount = orders.filter(o => o.status === 'Hali yo‘lda').length;
-  const deliveredOrdersCount = orders.filter(o => o.status === 'Yetkazildi').length;
+  const pendingOrdersCount = orders.filter(o => isOrderOnTheWay(o.status)).length;
+  const deliveredOrdersCount = orders.filter(o => isOrderDelivered(o.status)).length;
 
   // === ROLE COMPUTATION: isOwner / isEmployee / unassigned ===
   const OWNER_ROLES = ["Do'kon egasi", 'Magazin egasi', 'Admin', 'Do‘kon egasi'];
@@ -3284,71 +5388,112 @@ export const StoreProvider = ({ children }) => {
   }, [authUser, isOwner, isEmployee]);
 
   // 3.6 Cloud Store Persistence & Assurance
-  const ensureCurrentStoreInCloud = useCallback(async () => {
-    if (!isSupabaseConfigured || !currentStore?.id || !currentUserId || !isValidUUID(currentUserId)) {
+  const ensureCurrentStoreInCloud = useCallback(async (storeOverride = null) => {
+    const targetStore = storeOverride || currentStoreRef.current;
+    const uid = activeUserIdRef.current;
+    if (!isSupabaseConfigured || !targetStore?.id || !uid || !isValidUUID(uid) || authUser?.isOfflineFallback) {
       return false;
     }
     // Only owner should ensure/upsert store in Cloud!
-    // Employee MUST NEVER create or modify store ownership in Cloud!
-    if (!isOwner || isEmployee) {
+    if (!isOwner || isEmployee || targetStore?.isEmployeeStore || targetStore?.role === 'Xodim') {
       return false;
     }
-    const storeId = currentStore.id;
-    if (ensuredStoreIdsRef.current.has(storeId)) {
-      return true;
-    }
-    try {
-      const ok = await svcDB.stores.ensureStore(currentStore, currentUserId);
-      if (ok) {
-        ensuredStoreIdsRef.current.add(storeId);
-      }
-      return ok;
-    } catch (err) {
-      console.warn('[StoreContext] ensureCurrentStoreInCloud xatosi:', err?.message || err);
-      return false;
-    }
-  }, [currentStore, currentUserId, isOwner, isEmployee]);
+    const hasJwt = await hasValidCloudJwtSession();
+    if (!hasJwt) return false;
+    return await ensureStoreExistsBeforeWrite(targetStore.id);
+  }, [isOwner, isEmployee, authUser?.isOfflineFallback, hasValidCloudJwtSession, ensureStoreExistsBeforeWrite]);
 
   ensureStoreFnRef.current = ensureCurrentStoreInCloud;
 
   // Auto-ensure Owner's active store in Supabase Cloud
   useEffect(() => {
-    if (isOwner && !isEmployee && currentStore?.id && currentUserId && isValidUUID(currentUserId)) {
-      ensureCurrentStoreInCloud();
+    if (isOwner && !isEmployee && currentStore?.id && currentUserId && isValidUUID(currentUserId) && !authUser?.isOfflineFallback) {
+      ensureCurrentStoreInCloud().catch(() => {});
     }
-  }, [currentStore?.id, currentUserId, isOwner, isEmployee, ensureCurrentStoreInCloud]);
+  }, [currentStore?.id, currentUserId, isOwner, isEmployee, authUser?.isOfflineFallback, ensureCurrentStoreInCloud]);
 
-  // Restore Owner OR Employee stores from Cloud if LocalStorage is empty on new login/device
+  // Restore & Reconcile Owner OR Employee stores from Cloud (yangi qurilma / boshqa qurilmada yaratilgan do'konlar)
   useEffect(() => {
-    if (!isSupabaseConfigured || !currentUserId || !isValidUUID(currentUserId)) return;
-    if (userStores && userStores.length > 0) return;
+    if (!isSupabaseConfigured || !currentUserId || !isValidUUID(currentUserId) || authUser?.isOfflineFallback) {
+      setStoresHydrated(true);
+      return;
+    }
 
     let cancelled = false;
     (async () => {
       try {
+        const hasJwt = await hasValidCloudJwtSession();
+        if (cancelled || !hasJwt) return;
+
         if (!isEmployee) {
           const cloudStores = await svcDB.stores.readOwnerStores(currentUserId);
-          if (!cancelled && cloudStores && cloudStores.length > 0) {
-            const mapped = cloudStores.map(cs => ({
-              id: cs.id,
-              name: cs.name,
-              type: cs.store_type || cs.type || 'food',
-              emoji: cs.emoji || '🏪',
-              ownerId: cs.owner_id || currentUserId,
-              ownerEmail: authUser?.email || '',
-              createdAt: cs.created_at || new Date().toISOString()
-            }));
-            setUserStores(mapped);
+          if (!cancelled && Array.isArray(cloudStores) && cloudStores.length > 0) {
+            const mapped = cloudStores.map(cs => {
+              const sType = cs.type || cs.store_type || 'food';
+              const cfg = getStoreTypeById(sType);
+              return {
+                id: cs.id,
+                name: cs.name,
+                type: sType,
+                emoji: cs.emoji || cfg?.emoji || '🏪',
+                ownerId: cs.ownerId || cs.owner_id || currentUserId,
+                ownerEmail: cs.ownerEmail || authUser?.email || '',
+                createdAt: cs.createdAt || cs.created_at || new Date().toISOString()
+              };
+            });
+
+            // Lokal saqlangan do'konlar bilan Cloud do'konlarini birlashtirish (hech qaysini yo'qotmasdan)
+            const curLocal = userStoresRef.current || [];
+            const mergedMap = new Map(mapped.map(s => [s.id, s]));
+            for (const lsItem of curLocal) {
+              if (!mergedMap.has(lsItem.id)) {
+                mergedMap.set(lsItem.id, lsItem);
+              }
+            }
+            const mergedStores = Array.from(mergedMap.values());
             userStoresHydratedUserRef.current = currentUserId;
+            setUserStores(mergedStores);
             try {
-              localStorage.setItem(getUserStoresKey(currentUserId), JSON.stringify(mapped));
+              localStorage.setItem(getUserStoresKey(currentUserId), JSON.stringify(mergedStores));
             } catch (e) {}
-            if (!selectedStoreId && mapped[0]?.id) {
-              setSelectedStoreId(mapped[0].id);
+
+            // Authoritative ref bilan joriy store tanlovini tekshirish (stale closure oldini olish)
+            const curSelected = selectedStoreIdRef.current;
+            const curValid = Boolean(curSelected && mergedStores.some(s => s.id === curSelected || s.type === curSelected));
+            if (!curValid && mergedStores[0]?.id) {
+              let savedLocal = null;
+              try { savedLocal = localStorage.getItem(getActiveStoreKey(currentUserId)); } catch (e) {}
+              let nextActiveId = loadActiveStoreIdFromStorage(currentUserId, mergedStores, currentUserEmail);
+              if ((!savedLocal || !mergedStores.some(s => s.id === savedLocal)) && supabase) {
+                try {
+                  const { data: profRow } = await supabase
+                    .from('profiles')
+                    .select('active_store_id')
+                    .eq('id', currentUserId)
+                    .maybeSingle();
+                  if (!cancelled && profRow?.active_store_id && mergedStores.some(s => s.id === profRow.active_store_id)) {
+                    nextActiveId = profRow.active_store_id;
+                  }
+                } catch (e) {}
+              }
+              if (!cancelled && activeUserIdRef.current === currentUserId) {
+                const latestSelected = selectedStoreIdRef.current;
+                const latestValid = Boolean(latestSelected && mergedStores.some(s => s.id === latestSelected || s.type === latestSelected));
+                if (!latestValid && nextActiveId) {
+                  selectedStoreIdRef.current = nextActiveId;
+                  activeStoreIdRef.current = nextActiveId;
+                  setSelectedStoreId(nextActiveId);
+                  try {
+                    localStorage.setItem(getActiveStoreKey(currentUserId), nextActiveId);
+                  } catch (e) {}
+                }
+              }
             }
             return;
           }
         }
+
+        if (userStoresRef.current && userStoresRef.current.length > 0) return;
 
         // Agar foydalanuvchi boshqa qurilmadan Xodim sifatida kirgan bo'lsa (localStorage bo'sh),
         // serverdagi faol store_employees bog'lanishidan do'konni tiklash
@@ -3383,11 +5528,12 @@ export const StoreProvider = ({ children }) => {
         } catch (e) {}
 
         if (cancelled) return;
+        const empType = storeMeta?.type || 'food';
         const empStoreObj = {
           id: targetStoreId,
           name: storeMeta?.name || 'Savatchi Do‘koni',
-          type: storeMeta?.type || 'food',
-          emoji: '🏪',
+          type: empType,
+          emoji: getStoreTypeById(empType)?.emoji || '🏪',
           ownerId: storeMeta?.ownerId || myMembership.owner_id,
           ownerEmail: storeMeta?.ownerEmail || '',
           role: myMembership.role || 'Xodim',
@@ -3399,14 +5545,17 @@ export const StoreProvider = ({ children }) => {
           localStorage.setItem(getUserStoresKey(currentUserId), JSON.stringify([empStoreObj]));
           localStorage.setItem(getActiveStoreKey(currentUserId), targetStoreId);
         } catch (e) {}
+        selectedStoreIdRef.current = targetStoreId;
         setSelectedStoreId(targetStoreId);
       } catch (err) {
         console.warn('[StoreContext] Cloud stores restore xatosi:', err?.message || err);
+      } finally {
+        if (!cancelled) setStoresHydrated(true);
       }
     })();
 
     return () => { cancelled = true; };
-  }, [currentUserId, currentUserEmail, userStores.length, isEmployee, selectedStoreId, authUser?.email]);
+  }, [currentUserId, currentUserEmail, isEmployee, authUser?.email, authUser?.isOfflineFallback, hasValidCloudJwtSession]);
 
   // 4. Faol xodimlar soni (do'kon egasi o'zi xodim hisoblanmaydi)
   const activeEmployees = useMemo(() => {
@@ -3424,6 +5573,10 @@ export const StoreProvider = ({ children }) => {
     }
     return authUser?.role || "Foydalanuvchi";
   }, [isOwner, isEmployee, activeEmployees.length, currentEmpRecord, authUser]);
+
+  isOwnerRef.current = isOwner;
+  isEmployeeRef.current = isEmployee;
+  userRoleRef.current = userRole;
 
   // Profil va tizimdagi rolni avtomatik va xavfsiz sinxronlash (Talab 1, 2, 5)
   useEffect(() => {
@@ -3553,7 +5706,10 @@ export const StoreProvider = ({ children }) => {
       setRentals([]);
       setInstallments([]);
       setExpenses([]);
+      setPromotions([]);
+      setCustomCategories([]);
 
+      selectedStoreIdRef.current = nextStoreId;
       setSelectedStoreId(nextStoreId);
       try {
         if (nextStoreId) {
@@ -3582,7 +5738,7 @@ export const StoreProvider = ({ children }) => {
 
   // Do'kon egasining jamoasini real-vaqtda sinxronlash (boshqa qurilmada xodim qabul qilsa yoki o'chirilsa)
   useEffect(() => {
-    if (!isSupabaseConfigured || !supabase || !isOwner || !currentUserId || !isValidUUID(currentUserId)) return;
+    if (!isSupabaseConfigured || !supabase || !isOwner || !currentUserId || !isValidUUID(currentUserId) || authUser?.isOfflineFallback) return;
 
     const refreshOwnerTeam = () => {
       fetchOwnerEmployeesCloud(currentUserId).then(({ ok, employees: cloudEmps }) => {
@@ -3595,97 +5751,118 @@ export const StoreProvider = ({ children }) => {
       }).catch(() => {});
     };
 
-    const empChannel = supabase
-      .channel(`owner_team_sync_${currentUserId}`)
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'store_employees',
-          filter: `owner_id=eq.${currentUserId}`
-        },
-        () => {
-          refreshOwnerTeam();
-        }
-      )
-      .subscribe();
+    let active = true;
+    let empChannel = null;
+    hasValidCloudJwtSession().then((hasJwt) => {
+      if (!active || !hasJwt) return;
+      empChannel = supabase
+        .channel(`owner_team_sync_${currentUserId}`)
+        .on(
+          'postgres_changes',
+          {
+            event: '*',
+            schema: 'public',
+            table: 'store_employees',
+            filter: `owner_id=eq.${currentUserId}`
+          },
+          () => {
+            refreshOwnerTeam();
+          }
+        )
+        .subscribe();
+    }).catch(() => {});
 
     return () => {
-      try { supabase.removeChannel(empChannel); } catch (e) {}
+      active = false;
+      if (empChannel) {
+        try { supabase.removeChannel(empChannel); } catch (e) {}
+      }
     };
-  }, [isOwner, currentUserId, currentStore?.id, currentStore?.ownerId, currentStore?.ownerEmail]);
+  }, [isOwner, currentUserId, authUser?.isOfflineFallback, hasValidCloudJwtSession, currentStore?.id, currentStore?.ownerId, currentStore?.ownerEmail]);
 
   // Barcha autentifikatsiya qilingan foydalanuvchilar uchun xodimlik takliflarini real-vaqtda sinxronlash
   useEffect(() => {
-    if (!isSupabaseConfigured || !supabase || !currentUserId || !isValidUUID(currentUserId)) return;
+    if (!isSupabaseConfigured || !supabase || !currentUserId || !isValidUUID(currentUserId) || authUser?.isOfflineFallback) return;
 
+    let active = true;
     let syncTimer = null;
+    let invChannel = null;
+
     const scheduleMailSync = () => {
       if (syncTimer) clearTimeout(syncTimer);
-      syncTimer = setTimeout(() => {
-        if (authUser) {
-          getUserMailMessagesAsync(authUser, { silent: false }).catch(() => {});
-        }
+      syncTimer = setTimeout(async () => {
+        if (!active || !authUserRef.current || authUserRef.current?.isOfflineFallback) return;
+        const hasJwt = await hasValidCloudJwtSession();
+        if (!active || !hasJwt) return;
+        getUserMailMessagesAsync(authUserRef.current, { silent: false }).catch(() => {});
       }, 150);
     };
 
-    const invChannel = supabase
-      .channel(`user_invitations_sync_${currentUserId}`)
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'staff_invitations'
-        },
-        (payload) => {
-          const newRow = payload.new && Object.keys(payload.new).length > 0 ? payload.new : null;
-          const oldRow = payload.old && Object.keys(payload.old).length > 0 ? payload.old : null;
-          const row = newRow || oldRow;
-          if (!row) return;
+    hasValidCloudJwtSession().then((hasJwt) => {
+      if (!active || !hasJwt) return;
+      invChannel = supabase
+        .channel(`user_invitations_sync_${currentUserId}`)
+        .on(
+          'postgres_changes',
+          {
+            event: '*',
+            schema: 'public',
+            table: 'staff_invitations'
+          },
+          (payload) => {
+            const newRow = payload.new && Object.keys(payload.new).length > 0 ? payload.new : null;
+            const oldRow = payload.old && Object.keys(payload.old).length > 0 ? payload.old : null;
+            const row = newRow || oldRow;
+            if (!row) return;
 
-          const normMe = (currentUserEmail || '').trim().toLowerCase();
-          const isRelevant =
-            (row.from_user_id && String(row.from_user_id) === String(currentUserId)) ||
-            (row.to_user_id && String(row.to_user_id) === String(currentUserId)) ||
-            (normMe && row.to_email && String(row.to_email).trim().toLowerCase() === normMe) ||
-            payload.eventType === 'DELETE';
+            const normMe = (currentUserEmail || '').trim().toLowerCase();
+            const isRelevant =
+              (row.from_user_id && String(row.from_user_id) === String(currentUserId)) ||
+              (row.to_user_id && String(row.to_user_id) === String(currentUserId)) ||
+              (normMe && row.to_email && String(row.to_email).trim().toLowerCase() === normMe) ||
+              payload.eventType === 'DELETE';
 
-          if (!isRelevant) return;
+            if (!isRelevant) return;
 
-          if (payload.eventType === 'DELETE' && row.id) {
-            removeInvitationFromLocalStorage(row.id);
-          } else if (newRow && newRow.id) {
-            syncSingleInvitationRowToLocalStorage(newRow, { silent: false });
+            if (payload.eventType === 'DELETE' && row.id) {
+              removeInvitationFromLocalStorage(row.id);
+            } else if (newRow && newRow.id) {
+              syncSingleInvitationRowToLocalStorage(newRow, { silent: false });
+            }
+            scheduleMailSync();
           }
-          scheduleMailSync();
-        }
-      )
-      .subscribe();
+        )
+        .subscribe();
+    }).catch(() => {});
 
     window.addEventListener('focus', scheduleMailSync);
 
     return () => {
+      active = false;
       if (syncTimer) clearTimeout(syncTimer);
       window.removeEventListener('focus', scheduleMailSync);
-      try { supabase.removeChannel(invChannel); } catch (e) {}
+      if (invChannel) {
+        try { supabase.removeChannel(invChannel); } catch (e) {}
+      }
     };
-  }, [currentUserId, currentUserEmail, authUser]);
+  }, [currentUserId, currentUserEmail, authUser?.isOfflineFallback, hasValidCloudJwtSession]);
 
   // Xodim akkauntida Do'kon egasining faol do'konini va ruxsatini real-vaqtda sinxronlash (Talab 1, 2, 3, 6, 7)
   useEffect(() => {
     if (!currentUserId || !isEmployee || !effectiveOwnerId) return;
 
     const verifyCloudMembershipNow = () => {
-      if (!isSupabaseConfigured || !isValidUUID(currentUserId) || !isValidUUID(effectiveOwnerId)) return;
-      verifyEmployeeMembershipCloud(currentUserId, currentUserEmail, effectiveOwnerId)
-        .then(({ ok, isMember }) => {
-          if (ok && !isMember) {
-            revokeEmployeeAccessForOwner(effectiveOwnerId, currentStore?.id ? [currentStore.id] : []);
-          }
-        })
-        .catch(() => {});
+      if (!isSupabaseConfigured || !isValidUUID(currentUserId) || !isValidUUID(effectiveOwnerId) || authUser?.isOfflineFallback) return;
+      hasValidCloudJwtSession().then((hasJwt) => {
+        if (!hasJwt) return;
+        verifyEmployeeMembershipCloud(currentUserId, currentUserEmail, effectiveOwnerId)
+          .then(({ ok, isMember }) => {
+            if (ok && !isMember) {
+              revokeEmployeeAccessForOwner(effectiveOwnerId, currentStore?.id ? [currentStore.id] : []);
+            }
+          })
+          .catch(() => {});
+      }).catch(() => {});
     };
 
     // Sahifaga kirganda / do'kon yuklanganda a'zolikni serverdan tekshirish
@@ -3719,6 +5896,7 @@ export const StoreProvider = ({ children }) => {
         salesPendingLoadRef.current = null;
 
         // 3. Faol do'konni yangisiga almashtirish
+        selectedStoreIdRef.current = newStoreId;
         setSelectedStoreId(newStoreId);
         try {
           localStorage.setItem(getActiveStoreKey(currentUserId), newStoreId);
@@ -3804,122 +5982,129 @@ export const StoreProvider = ({ children }) => {
     };
 
     // A. Serverdan joriy egasining faol do'konini olish (RPC + REST fallback)
+    let empCloudActive = true;
     let cleanupSupabase = null;
-    if (isSupabaseConfigured && supabase) {
-      supabase
-        .rpc('get_owner_active_store', { owner_uuid: effectiveOwnerId })
-        .then(({ data: rpcStoreId, error: rpcErr }) => {
-          if (!rpcErr && rpcStoreId && rpcStoreId !== selectedStoreId) {
-            handleOwnerActiveStoreChange(rpcStoreId);
-          } else if (rpcErr) {
-            // Fallback to direct profiles query if RPC fails
-            supabase
-              .from('profiles')
-              .select('active_store_id')
-              .eq('id', effectiveOwnerId)
-              .single()
-              .then(({ data, error }) => {
-                if (!error && data?.active_store_id && data.active_store_id !== selectedStoreId) {
-                  handleOwnerActiveStoreChange(data.active_store_id);
-                }
-              });
-          }
-        })
-        .catch(() => {});
+    if (isSupabaseConfigured && supabase && !authUser?.isOfflineFallback && isValidUUID(currentUserId)) {
+      hasValidCloudJwtSession().then((hasJwt) => {
+        if (!empCloudActive || !hasJwt) return;
 
-      // B. Supabase Realtime (Postgres Changes on profiles table)
-      const profileChannel = supabase
-        .channel(`profiles_sync_${effectiveOwnerId}`)
-        .on(
-          'postgres_changes',
-          {
-            event: 'UPDATE',
-            schema: 'public',
-            table: 'profiles',
-            filter: `id=eq.${effectiveOwnerId}`
-          },
-          (payload) => {
-            const updatedActiveStore = payload.new?.active_store_id;
-            if (updatedActiveStore) {
-              handleOwnerActiveStoreChange(updatedActiveStore);
+        supabase
+          .rpc('get_owner_active_store', { owner_uuid: effectiveOwnerId })
+          .then(({ data: rpcStoreId, error: rpcErr }) => {
+            if (!empCloudActive) return;
+            if (!rpcErr && rpcStoreId && rpcStoreId !== selectedStoreId) {
+              handleOwnerActiveStoreChange(rpcStoreId);
+            } else if (rpcErr) {
+              // Fallback to direct profiles query if RPC fails
+              supabase
+                .from('profiles')
+                .select('active_store_id')
+                .eq('id', effectiveOwnerId)
+                .single()
+                .then(({ data, error }) => {
+                  if (!empCloudActive) return;
+                  if (!error && data?.active_store_id && data.active_store_id !== selectedStoreId) {
+                    handleOwnerActiveStoreChange(data.active_store_id);
+                  }
+                });
             }
-          }
-        )
-        .subscribe();
+          })
+          .catch(() => {});
 
-      // C. Supabase Realtime (Broadcast event: active store switch & employee removal)
-      const broadcastChannel = supabase
-        .channel(`savatchi_owner_${effectiveOwnerId}`)
-        .on('broadcast', { event: 'ACTIVE_STORE_CHANGED' }, ({ payload }) => {
-          if (payload?.ownerId === effectiveOwnerId && payload?.storeId) {
-            handleOwnerActiveStoreChange(payload.storeId, payload.store);
-          }
-        })
-        .on('broadcast', { event: 'EMPLOYEE_REMOVED' }, ({ payload }) => {
-          if (matchesCurrentUserRemoval(payload)) {
-            revokeEmployeeAccessForOwner(effectiveOwnerId, payload.storeIds || []);
-          }
-        })
-        .subscribe();
+        // B. Supabase Realtime (Postgres Changes on profiles table)
+        const profileChannel = supabase
+          .channel(`profiles_sync_${effectiveOwnerId}`)
+          .on(
+            'postgres_changes',
+            {
+              event: 'UPDATE',
+              schema: 'public',
+              table: 'profiles',
+              filter: `id=eq.${effectiveOwnerId}`
+            },
+            (payload) => {
+              const updatedActiveStore = payload.new?.active_store_id;
+              if (updatedActiveStore) {
+                handleOwnerActiveStoreChange(updatedActiveStore);
+              }
+            }
+          )
+          .subscribe();
 
-      // C2. Supabase Realtime (store_employees / invitations / own profile role changes)
-      const empMembershipChannel = supabase
-        .channel(`emp_access_guard_${currentUserId}`)
-        .on(
-          'postgres_changes',
-          {
-            event: 'DELETE',
-            schema: 'public',
-            table: 'store_employees'
-          },
-          (payload) => {
-            const oldRow = payload.old || {};
-            const normMe = (currentUserEmail || '').trim().toLowerCase();
-            const isMe =
-              (oldRow.user_id && String(oldRow.user_id) === String(currentUserId)) ||
-              (normMe && oldRow.email && oldRow.email.trim().toLowerCase() === normMe);
-            if (isMe && (!oldRow.owner_id || String(oldRow.owner_id) === String(effectiveOwnerId))) {
-              verifyCloudMembershipNow();
+        // C. Supabase Realtime (Broadcast event: active store switch & employee removal)
+        const broadcastChannel = supabase
+          .channel(`savatchi_owner_${effectiveOwnerId}`)
+          .on('broadcast', { event: 'ACTIVE_STORE_CHANGED' }, ({ payload }) => {
+            if (payload?.ownerId === effectiveOwnerId && payload?.storeId) {
+              handleOwnerActiveStoreChange(payload.storeId, payload.store);
             }
-          }
-        )
-        .on(
-          'postgres_changes',
-          {
-            event: 'UPDATE',
-            schema: 'public',
-            table: 'staff_invitations',
-            filter: `to_user_id=eq.${currentUserId}`
-          },
-          (payload) => {
-            if (payload.new?.status === 'Bekor qilindi' && payload.new?.from_user_id === effectiveOwnerId) {
-              verifyCloudMembershipNow();
+          })
+          .on('broadcast', { event: 'EMPLOYEE_REMOVED' }, ({ payload }) => {
+            if (matchesCurrentUserRemoval(payload)) {
+              revokeEmployeeAccessForOwner(effectiveOwnerId, payload.storeIds || []);
             }
-          }
-        )
-        .on(
-          'postgres_changes',
-          {
-            event: 'UPDATE',
-            schema: 'public',
-            table: 'profiles',
-            filter: `id=eq.${currentUserId}`
-          },
-          (payload) => {
-            if (payload.new?.role === 'Foydalanuvchi') {
-              verifyCloudMembershipNow();
-            }
-          }
-        )
-        .subscribe();
+          })
+          .subscribe();
 
-      cleanupSupabase = () => {
-        try {
-          supabase.removeChannel(profileChannel);
-          supabase.removeChannel(broadcastChannel);
-          supabase.removeChannel(empMembershipChannel);
-        } catch (e) {}
-      };
+        // C2. Supabase Realtime (store_employees / invitations / own profile role changes)
+        const empMembershipChannel = supabase
+          .channel(`emp_access_guard_${currentUserId}`)
+          .on(
+            'postgres_changes',
+            {
+              event: 'DELETE',
+              schema: 'public',
+              table: 'store_employees'
+            },
+            (payload) => {
+              const oldRow = payload.old || {};
+              const normMe = (currentUserEmail || '').trim().toLowerCase();
+              const isMe =
+                (oldRow.user_id && String(oldRow.user_id) === String(currentUserId)) ||
+                (normMe && oldRow.email && oldRow.email.trim().toLowerCase() === normMe);
+              if (isMe && (!oldRow.owner_id || String(oldRow.owner_id) === String(effectiveOwnerId))) {
+                verifyCloudMembershipNow();
+              }
+            }
+          )
+          .on(
+            'postgres_changes',
+            {
+              event: 'UPDATE',
+              schema: 'public',
+              table: 'staff_invitations',
+              filter: `to_user_id=eq.${currentUserId}`
+            },
+            (payload) => {
+              if (payload.new?.status === 'Bekor qilindi' && payload.new?.from_user_id === effectiveOwnerId) {
+                verifyCloudMembershipNow();
+              }
+            }
+          )
+          .on(
+            'postgres_changes',
+            {
+              event: 'UPDATE',
+              schema: 'public',
+              table: 'profiles',
+              filter: `id=eq.${currentUserId}`
+            },
+            (payload) => {
+              if (payload.new?.role === 'Foydalanuvchi') {
+                verifyCloudMembershipNow();
+              }
+            }
+          )
+          .subscribe();
+
+        cleanupSupabase = () => {
+          try {
+            supabase.removeChannel(profileChannel);
+            supabase.removeChannel(broadcastChannel);
+            supabase.removeChannel(empMembershipChannel);
+          } catch (e) {}
+        };
+      }).catch(() => {});
     }
 
     // D. Mahalliy BroadcastChannel tinglovchisi (brauzer tablariaro sinxronlash)
@@ -3959,13 +6144,14 @@ export const StoreProvider = ({ children }) => {
     window.addEventListener('focus', verifyCloudMembershipNow);
 
     return () => {
+      empCloudActive = false;
       if (cleanupSupabase) cleanupSupabase();
       if (bc) bc.close();
       window.removeEventListener('savatchi_owner_active_store_changed', handleLocalEvent);
       window.removeEventListener('savatchi_owner_employee_removed', handleLocalRemovedEvent);
       window.removeEventListener('focus', verifyCloudMembershipNow);
     };
-  }, [currentUserId, currentUserEmail, isEmployee, effectiveOwnerId, selectedStoreId, userStores, currentStore?.id, revokeEmployeeAccessForOwner]);
+  }, [currentUserId, currentUserEmail, isEmployee, effectiveOwnerId, selectedStoreId, userStores, currentStore?.id, authUser?.isOfflineFallback, hasValidCloudJwtSession, revokeEmployeeAccessForOwner]);
 
   return (
     <StoreContext.Provider
@@ -3981,7 +6167,11 @@ export const StoreProvider = ({ children }) => {
         switchStore,
         setStoreType,
         createNewStore,
+        updateStoreName,
         isStoreType: (typeId) => storeType === typeId,
+        storeCategories,
+        addStoreCategory,
+        deleteStoreCategory,
         getStoreProductFields: () => getStoreProductFields(storeType),
         getStoreCategories: () => getStoreCategories(storeType),
         getStoreUnits: () => getStoreUnits(storeType),
@@ -4022,6 +6212,10 @@ export const StoreProvider = ({ children }) => {
         isSyncing,
         lastSyncTime,
         syncNow,
+        storesHydrated,
+        cloudHydrationStatus,
+        pendingSyncCount,
+        commitPendingDelete,
         searchTargetItem,
         setSearchTargetItem,
 
@@ -4050,6 +6244,12 @@ export const StoreProvider = ({ children }) => {
         addExpense,
         updateExpense,
         deleteExpense,
+
+        // Mahsulot bonus aksiyalari (Promotions)
+        promotions,
+        addPromotion,
+        updatePromotion,
+        deletePromotion,
 
         // Role & Permission Flags
         isOwner,

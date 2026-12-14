@@ -11,7 +11,8 @@ import {
   AlertCircle,
   Sparkles,
   User,
-  UserPlus
+  UserPlus,
+  X
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
@@ -35,8 +36,10 @@ export const Login = ({ onLoginSuccess }) => {
   const [rememberMe, setRememberMe] = useState(() => localStorage.getItem('savatchi_remember_me') !== 'false');
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState(null);
   const [successMsg, setSuccessMsg] = useState(null);
+  const isSubmitting = loading || submitting;
 
   const resetForm = () => {
     setPassword('');
@@ -67,12 +70,15 @@ export const Login = ({ onLoginSuccess }) => {
       return;
     }
 
+    setSubmitting(true);
     try {
       const user = await loginWithEmail(email, password, rememberMe);
       notifySuccess(t('loginSuccessTitle', 'Xush kelibsiz!'), `${user.displayName} — ${t('loginSuccessDesc', 'Tizimga muvaffaqiyatli kirdingiz.')}`);
       if (onLoginSuccess) onLoginSuccess(user);
     } catch (err) {
       setErrorMsg(err.message || t('invalidCredentialsError', 'Email yoki parol noto‘g‘ri'));
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -99,6 +105,7 @@ export const Login = ({ onLoginSuccess }) => {
       return;
     }
 
+    setSubmitting(true);
     try {
       const result = await registerWithEmail(email, password, displayName.trim(), rememberMe);
 
@@ -112,6 +119,8 @@ export const Login = ({ onLoginSuccess }) => {
       }
     } catch (err) {
       setErrorMsg(err.message || t('registerError', 'Ro‘yxatdan o‘tishda xatolik yuz berdi'));
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -187,9 +196,19 @@ export const Login = ({ onLoginSuccess }) => {
 
           {/* Error / Success Alerts */}
           {errorMsg && (
-            <div className="p-3.5 bg-rose-50 border border-rose-200 rounded-2xl text-rose-700 text-xs font-bold flex items-start space-x-2">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-              <span>{errorMsg}</span>
+            <div className="p-3.5 bg-rose-50 border border-rose-200 rounded-2xl text-rose-700 text-xs font-bold flex items-start justify-between gap-2">
+              <div className="flex items-start space-x-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{errorMsg}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setErrorMsg(null)}
+                aria-label="Xabarni yopish"
+                className="text-rose-400 hover:text-rose-700 shrink-0 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
             </div>
           )}
           {successMsg && (
@@ -264,11 +283,14 @@ export const Login = ({ onLoginSuccess }) => {
               {/* Kirish tugmasi */}
               <button
                 type="submit"
-                disabled={loading}
+                disabled={isSubmitting}
                 className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-extrabold text-sm shadow-lg shadow-blue-600/25 flex items-center justify-center space-x-2 transition-all cursor-pointer disabled:opacity-60 active:scale-[0.98]"
               >
-                {loading ? (
-                  <span>{t('loading', 'Yuklanmoqda...')}</span>
+                {isSubmitting ? (
+                  <>
+                    <span className="w-4 h-4 border-2 border-white/40 border-t-white rounded-full animate-spin" aria-hidden="true" />
+                    <span>{t('loading', 'Yuklanmoqda...')}</span>
+                  </>
                 ) : (
                   <>
                     <span>{t('btnLogin', 'Kirish')}</span>
@@ -415,11 +437,14 @@ export const Login = ({ onLoginSuccess }) => {
               {/* Ro'yxatdan o'tish tugmasi */}
               <button
                 type="submit"
-                disabled={loading}
+                disabled={isSubmitting}
                 className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-extrabold text-sm shadow-lg shadow-emerald-600/25 flex items-center justify-center space-x-2 transition-all cursor-pointer disabled:opacity-60 active:scale-[0.98]"
               >
-                {loading ? (
-                  <span>{t('loading', 'Yuklanmoqda...')}</span>
+                {isSubmitting ? (
+                  <>
+                    <span className="w-4 h-4 border-2 border-white/40 border-t-white rounded-full animate-spin" aria-hidden="true" />
+                    <span>{t('loading', 'Yuklanmoqda...')}</span>
+                  </>
                 ) : (
                   <>
                     <Sparkles className="w-4 h-4" />

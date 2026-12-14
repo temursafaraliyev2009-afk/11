@@ -1,27 +1,78 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { useLanguage } from '../context/LanguageContext';
-import { ShoppingCart, Plus, Minus, Trash2, Search, CheckCircle } from 'lucide-react';
-import { PRODUCTS } from '../data/products';
+import { useStore } from '../context/StoreContext';
+import { useToast } from '../context/ToastContext';
+import { ShoppingCart, Plus, Minus, Trash2, Search, CheckCircle, Gift, AlertCircle } from 'lucide-react';
+import { resolvePromotionsForPaidItems } from '../utils/promotionUtils';
+import { calculateProductDiscountPricing, formatProductNameWithDiscount } from '../utils/discountUtils';
+import {
+  isKgProductForGramSale,
+  parseGramWeightInput,
+  getMaxGramsForKgStock,
+  gramsToKg,
+  roundStockQty,
+  calculateWeightedProductPricing
+} from '../utils/weightUtils';
 
 export const SalesPage = () => {
   const { t, tProduct } = useLanguage();
+  const { products = [], promotions = [], addSale, currentStore, currentUserName, isItemPendingDelete } = useStore();
+  const storeType = currentStore?.type || 'food';
+  const { notifyError, notifySuccess } = useToast();
   const [cart, setCart] = useState([]);
   const [search, setSearch] = useState('');
+  const [paymentType, setPaymentType] = useState('Naqd');
   const [isSuccess, setIsSuccess] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const addToCart = (product) => {
+    const availStock = roundStockQty(product.stock);
+    if (availStock <= 0) {
+      notifyError('Zaxira tugagan', `"${product.name}" omborda qolmagan.`);
+      return;
+    }
     const existing = cart.find(item => item.id === product.id);
+    if (isKgProductForGramSale(product, storeType)) {
+      if (!existing) {
+        setCart([...cart, { ...product, isWeighted: true, weightGrams: '', qty: 0 }]);
+      }
+      return;
+    }
     if (existing) {
+      if (existing.qty >= availStock) {
+        notifyError('Cheklov', `"${product.name}" dan faqat ${availStock} ${product.unit || 'dona'} mavjud.`);
+        return;
+      }
       setCart(cart.map(item => item.id === product.id ? { ...item, qty: item.qty + 1 } : item));
     } else {
       setCart([...cart, { ...product, qty: 1 }]);
     }
   };
 
+  const updateCartWeight = (id, rawGrams) => {
+    setCart(cart.map(item => {
+      if (item.id !== id) return item;
+      if (rawGrams === '') {
+        return { ...item, weightGrams: '', qty: 0 };
+      }
+      const clean = String(rawGrams).trim();
+      if (!/^\d+$/.test(clean)) return item;
+      const maxG = getMaxGramsForKgStock(item.stock);
+      const numG = Number(clean);
+      const clamped = numG > maxG ? maxG : numG;
+      if (numG > maxG) {
+        notifyError('Cheklov', `"${item.name}" uchun maksimal ${maxG} gramm (${roundStockQty(item.stock)} kg) qolgan.`);
+      }
+      return { ...item, weightGrams: clamped, qty: gramsToKg(clamped) };
+    }));
+  };
+
   const updateQty = (id, delta) => {
     setCart(cart.map(item => {
       if (item.id === id) {
+        const availStock = Number(item.stock) || 0;
         const newQty = item.qty + delta;
+        if (delta > 0 && availStock > 0 && newQty > availStock) return item;
         return newQty > 0 ? { ...item, qty: newQty } : item;
       }
       return item;
@@ -32,18 +83,142 @@ export const SalesPage = () => {
     setCart(cart.filter(item => item.id !== id));
   };
 
-  const total = cart.reduce((sum, item) => sum + item.price * item.qty, 0);
+  const activePromotions = useMemo(() => {
+    const sId = currentStore?.id;
+    return (promotions || []).filter(
+      (pr) =>
+        pr &&
+        pr.isActive !== false &&
+        (!isItemPendingDelete || !isItemPendingDelete(pr.id)) &&
+        (!sId || !pr.storeId || pr.storeId === sId)
+    );
+  }, [promotions, currentStore?.id, isItemPendingDelete]);
 
-  const handleCheckout = () => {
-    if (cart.length === 0) return;
-    setIsSuccess(true);
-    setTimeout(() => {
-      setCart([]);
-      setIsSuccess(false);
-    }, 2000);
+  const cartPromoResult = useMemo(() => {
+    if (cart.length === 0 || activePromotions.length === 0) {
+      return { bonusAwards: [], mainSlotPromoMap: new Map(), warnings: [] };
+    }
+    return resolvePromotionsForPaidItems({
+      paidEntries: cart
+        .map((item, idx) => {
+          if (item.isWeighted) {
+            const wCheck = parseGramWeightInput(item.weightGrams);
+            if (!wCheck.ok) return null;
+            return { slotNumber: idx + 1, productId: item.id, qty: gramsToKg(wCheck.grams), isWeighted: true };
+          }
+          return { slotNumber: idx + 1, productId: item.id, qty: Number(item.qty) || 0 };
+        })
+        .filter(Boolean),
+      promotions: activePromotions,
+      products
+    });
+  }, [cart, activePromotions, products]);
+
+  const hasInvalidCartWeight = cart.some(item => item.isWeighted && !parseGramWeightInput(item.weightGrams).ok);
+
+  const total = cart.reduce((sum, item) => {
+    if (item.isWeighted) {
+      return sum + calculateWeightedProductPricing(item, item.weightGrams).finalTotal;
+    }
+    const pr = calculateProductDiscountPricing(item);
+    return sum + pr.discountedPrice * item.qty;
+  }, 0);
+
+  const handleCheckout = async () => {
+    if (cart.length === 0 || hasInvalidCartWeight || isSubmitting) return;
+    setIsSubmitting(true);
+    try {
+      const paidItemsPayload = cart.map((item, idx) => {
+        const slotNum = idx + 1;
+        const slotPromos = cartPromoResult.mainSlotPromoMap.get(slotNum);
+        if (item.isWeighted) {
+          const wp = calculateWeightedProductPricing(item, item.weightGrams);
+          return {
+            slotNumber: slotNum,
+            productId: item.id,
+            productName: item.name,
+            emoji: item.emoji || '📦',
+            unit: item.unit || 'kg',
+            qty: wp.kgQty,
+            isWeighted: true,
+            weightGrams: wp.grams,
+            pricePerKg: wp.pricePerKg,
+            discountedPricePerKg: wp.discountedPricePerKg,
+            price: wp.discountedPricePerKg,
+            total: wp.finalTotal,
+            originalPrice: wp.originalWeightTotal,
+            discountPercent: wp.discountPercent,
+            discountAmount: wp.discountAmount,
+            discountedPrice: wp.finalTotal,
+            costPrice: item.costPrice !== undefined ? item.costPrice : null,
+            isBonus: false,
+            ...(slotPromos && slotPromos.length > 0
+              ? { isPromoMain: true, promoTypes: [...new Set(slotPromos.map(p => p.promoType))] }
+              : {})
+          };
+        }
+        const pr = calculateProductDiscountPricing(item);
+        return {
+          slotNumber: slotNum,
+          productId: item.id,
+          productName: item.name,
+          emoji: item.emoji || '📦',
+          unit: item.unit || 'dona',
+          qty: item.qty,
+          price: pr.discountedPrice,
+          total: pr.discountedPrice * item.qty,
+          originalPrice: pr.originalPrice,
+          discountPercent: pr.discountPercent,
+          discountAmount: pr.discountAmount,
+          discountedPrice: pr.discountedPrice,
+          costPrice: item.costPrice !== undefined ? item.costPrice : null,
+          isBonus: false,
+          ...(slotPromos && slotPromos.length > 0
+            ? { isPromoMain: true, promoTypes: [...new Set(slotPromos.map(p => p.promoType))] }
+            : {})
+        };
+      });
+      const bonusItemsPayload = (cartPromoResult.bonusAwards || []).map((award, bIdx) => ({
+        slotNumber: paidItemsPayload.length + bIdx + 1,
+        productId: award.bonusProductId,
+        productName: award.bonusProductName,
+        emoji: award.bonusProductEmoji || '🎁',
+        unit: award.bonusProductUnit || 'dona',
+        qty: award.bonusQty,
+        price: 0,
+        total: 0,
+        costPrice: 0,
+        costStatus: 'not_applicable',
+        isBonus: true,
+        promoId: award.promoId,
+        promoType: award.promoType,
+        promoLabel: award.promoLabel,
+        sourceSlotNumbers: award.sourceSlotNumbers
+      }));
+      const itemsPayload = [...paidItemsPayload, ...bonusItemsPayload];
+      const res = await addSale({
+        items: itemsPayload,
+        bonusItems: bonusItemsPayload,
+        paymentType,
+        total,
+        seller: currentUserName
+      }, currentUserName);
+      setIsSuccess(true);
+      if (res?._syncStatus !== 'queued') {
+        notifySuccess(t('checkoutSuccess', "To'lov Bajarildi!"), `${total.toLocaleString()} so‘m savdo saqlandi.`);
+      }
+      setTimeout(() => {
+        setCart([]);
+        setIsSuccess(false);
+      }, 1500);
+    } catch (err) {
+      notifyError('Xatolik', err?.message || 'Savdoni yakunlashda xatolik yuz berdi.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
-  const filtered = PRODUCTS.filter(p => p.name.toLowerCase().includes(search.toLowerCase()));
+  const filtered = (products || []).filter(p => (p.name || '').toLowerCase().includes(search.toLowerCase()));
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 pb-12 font-sans select-none">
@@ -70,19 +245,43 @@ export const SalesPage = () => {
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-          {filtered.map(p => (
+          {filtered.map(p => {
+            const pr = calculateProductDiscountPricing(p);
+            return (
             <div
               key={p.id}
               onClick={() => addToCart(p)}
-              className="bg-white p-3 rounded-2xl border border-slate-100 shadow-sm hover:shadow-md transition-all cursor-pointer flex flex-col justify-between group"
+              className="relative overflow-hidden bg-white p-3 rounded-2xl border border-slate-100 shadow-sm hover:shadow-md transition-all cursor-pointer flex flex-col justify-between group"
             >
-              <img src={p.image} alt={p.name} className="w-full h-24 object-cover rounded-xl mb-2 group-hover:scale-105 transition-transform" />
+              {pr.hasDiscount && (
+                <span className="absolute top-0 left-0 z-10 px-2 py-0.5 bg-rose-600 text-white text-[10px] font-black rounded-br-lg shadow-xs pointer-events-none">
+                  −{pr.discountPercent}%
+                </span>
+              )}
+              {(p.imageUrl || p.image) ? (
+                <img src={p.imageUrl || p.image} alt={p.name} className="w-full h-24 object-cover rounded-xl mb-2 group-hover:scale-105 transition-transform" />
+              ) : (
+                <div className="w-full h-24 rounded-xl mb-2 bg-slate-50 flex items-center justify-center text-3xl group-hover:scale-105 transition-transform">
+                  {p.emoji || '📦'}
+                </div>
+              )}
               <div>
-                <div className="text-xs font-bold text-slate-900 line-clamp-1">{tProduct(p.name)}</div>
-                <div className="text-xs font-black text-blue-600 mt-1">{p.price.toLocaleString()} {t('sum', "so'm")}</div>
+                <div className="text-xs font-bold text-slate-900 line-clamp-1">
+                  {formatProductNameWithDiscount(tProduct(p.name), pr.discountPercent)}
+                </div>
+                <div className="flex items-center justify-between mt-1 gap-1">
+                  <div className="flex items-baseline gap-1 min-w-0">
+                    <span className="text-xs font-black text-blue-600">{pr.discountedPrice.toLocaleString()} {t('sum', "so'm")}</span>
+                    {pr.hasDiscount && (
+                      <span className="text-[10px] text-slate-400 line-through">{pr.originalPrice.toLocaleString()}</span>
+                    )}
+                  </div>
+                  <span className="text-[10px] font-bold text-slate-400 shrink-0">{p.stock || 0} {p.unit || 'dona'}</span>
+                </div>
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       </div>
 
@@ -99,31 +298,122 @@ export const SalesPage = () => {
                 {t('emptyCartPos', "Savat hozircha bo'sh")}
               </div>
             ) : (
-              cart.map(item => (
-                <div key={item.id} className="flex items-center justify-between text-xs border-b border-slate-50 pb-2">
-                  <div>
-                    <div className="font-bold text-slate-800">{tProduct(item.name)}</div>
-                    <div className="text-[11px] text-slate-400">{item.price.toLocaleString()} {t('sum', "so'm")}</div>
+              cart.map((item, idx) => {
+                const isMainPromo = cartPromoResult.mainSlotPromoMap.has(idx + 1);
+                const pr = calculateProductDiscountPricing(item);
+                const wp = item.isWeighted ? calculateWeightedProductPricing(item, item.weightGrams) : null;
+                return (
+                  <div
+                    key={item.id}
+                    className={`flex items-center justify-between text-xs pb-2 px-2 py-1.5 rounded-xl border ${
+                      isMainPromo ? 'border-rose-300 bg-rose-50/60' : 'border-transparent border-b-slate-50'
+                    }`}
+                  >
+                    <div>
+                      <div className="font-bold text-slate-800 flex items-center gap-1.5">
+                        <span>{formatProductNameWithDiscount(tProduct(item.name), pr.discountPercent)}</span>
+                        {isMainPromo && (
+                          <span className="text-[9px] font-black px-1.5 py-0.5 rounded bg-rose-600 text-white">
+                            Aksiya
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[11px] text-slate-500 flex items-baseline gap-1.5">
+                        {item.isWeighted ? (
+                          <>
+                            <span className="font-bold text-slate-800">{(wp?.finalTotal || 0).toLocaleString()} {t('sum', "so'm")}</span>
+                            {wp?.hasDiscount && (
+                              <span className="text-[10px] text-slate-400 line-through">{(wp?.originalWeightTotal || 0).toLocaleString()}</span>
+                            )}
+                          </>
+                        ) : (
+                          <>
+                            <span className="font-bold text-slate-800">{pr.discountedPrice.toLocaleString()} {t('sum', "so'm")}</span>
+                            {pr.hasDiscount && (
+                              <span className="text-[10px] text-slate-400 line-through">{pr.originalPrice.toLocaleString()}</span>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex items-center space-x-2">
+                      {item.isWeighted ? (
+                        <>
+                          <input
+                            type="number"
+                            min={1}
+                            step="1"
+                            placeholder="500"
+                            data-testid={`seller-cart-weight-${item.id}`}
+                            value={item.weightGrams}
+                            onChange={(e) => updateCartWeight(item.id, e.target.value)}
+                            className="w-16 px-1.5 py-1 text-center bg-slate-50 border border-slate-200 rounded-lg font-bold text-slate-900"
+                          />
+                          <span className="text-[11px] font-bold text-slate-500">gramm</span>
+                        </>
+                      ) : (
+                        <>
+                          <button onClick={() => updateQty(item.id, -1)} className="p-1 bg-slate-100 rounded-md">
+                            <Minus className="w-3 h-3 text-slate-600" />
+                          </button>
+                          <span className="font-bold text-slate-900 w-4 text-center">{item.qty}</span>
+                          <button onClick={() => updateQty(item.id, 1)} className="p-1 bg-slate-100 rounded-md">
+                            <Plus className="w-3 h-3 text-slate-600" />
+                          </button>
+                        </>
+                      )}
+                      <button onClick={() => removeItem(item.id)} className="p-1 text-rose-500 hover:bg-rose-50 rounded-md">
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
-                  <div className="flex items-center space-x-2">
-                    <button onClick={() => updateQty(item.id, -1)} className="p-1 bg-slate-100 rounded-md">
-                      <Minus className="w-3 h-3 text-slate-600" />
-                    </button>
-                    <span className="font-bold text-slate-900 w-4 text-center">{item.qty}</span>
-                    <button onClick={() => updateQty(item.id, 1)} className="p-1 bg-slate-100 rounded-md">
-                      <Plus className="w-3 h-3 text-slate-600" />
-                    </button>
-                    <button onClick={() => removeItem(item.id)} className="p-1 text-rose-500 hover:bg-rose-50 rounded-md">
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-              ))
+                );
+              })
             )}
           </div>
+
+          {cartPromoResult.warnings.length > 0 && (
+            <div className="mt-2 p-2 rounded-xl border border-amber-200 bg-amber-50 text-amber-800 text-[11px] font-bold flex items-start gap-1.5">
+              <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-600" />
+              <div className="space-y-0.5">
+                {cartPromoResult.warnings.map((w, i) => (
+                  <div key={i}>{typeof w === 'string' ? w : w.message}</div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {cartPromoResult.bonusAwards.length > 0 && (
+            <div className="mt-2.5 p-2.5 rounded-xl border border-emerald-300 bg-emerald-50/90 space-y-1">
+              <div className="flex items-center gap-1 text-[11px] font-extrabold text-emerald-800">
+                <Gift className="w-3.5 h-3.5 text-emerald-600" />
+                <span>Bonus mahsulotlar</span>
+              </div>
+              {cartPromoResult.bonusAwards.map((b, i) => (
+                <div key={`${b.promoId}-${i}`} className="flex items-center justify-between text-[11px] font-bold text-emerald-900">
+                  <span>🎁 {b.bonusProductName} ({b.bonusQty} {b.bonusProductUnit || 'dona'})</span>
+                  <span className="text-emerald-700">{b.promoType} · 0 so‘m</span>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
         <div className="border-t border-slate-100 pt-4 space-y-3">
+          <div className="flex items-center gap-2">
+            {['Naqd', 'Karta', "Pul o'tkazmasi"].map(pm => (
+              <button
+                key={pm}
+                type="button"
+                onClick={() => setPaymentType(pm)}
+                className={`flex-1 py-1.5 px-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                  paymentType === pm ? 'bg-blue-50 text-blue-700 border-blue-200' : 'bg-slate-50 text-slate-500 border-slate-200'
+                }`}
+              >
+                {pm}
+              </button>
+            ))}
+          </div>
           <div className="flex items-center justify-between text-sm">
             <span className="font-bold text-slate-500">{t('totalAmountLabel', 'Jami Summa:')}</span>
             <span className="text-lg font-black text-emerald-600">{total.toLocaleString()} {t('sum', "so'm")}</span>
@@ -131,11 +421,11 @@ export const SalesPage = () => {
 
           <button
             onClick={handleCheckout}
-            disabled={cart.length === 0}
+            disabled={cart.length === 0 || hasInvalidCartWeight || isSubmitting}
             className={`w-full font-bold py-3 rounded-2xl shadow-lg transition-all flex items-center justify-center space-x-2 ${
               isSuccess
                 ? 'bg-emerald-600 text-white'
-                : cart.length === 0
+                : cart.length === 0 || hasInvalidCartWeight || isSubmitting
                 ? 'bg-slate-200 text-slate-400 cursor-not-allowed'
                 : 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white hover:opacity-95'
             }`}

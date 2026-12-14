@@ -38,3 +38,8 @@ scratch/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Deployment & Supabase local cache (never commit)
+.vercel/
+backups/
+supabase/.temp/

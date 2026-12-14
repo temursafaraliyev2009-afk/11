@@ -2,6 +2,13 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { registerSystemAccount, syncProfileToCloud, findAccountByIdentifier, updateUserRoleInSystem } from '../services/accountService';
+import {
+  executeStrictSupabaseEmailLogin,
+  executeStrictSupabaseEmailSignUp,
+  resolveOfflineFallbackSession,
+  saveVerifiedOfflineAuthProof,
+  clearVerifiedOfflineAuthProof
+} from '../utils/authLoginHelper';
 
 const AuthContext = createContext();
 
@@ -48,13 +55,13 @@ export const AuthProvider = ({ children }) => {
 
   // Supabase session'ni boshlang'ich yuklash
   useEffect(() => {
-    // Joriy session'ni olish
-    supabase.auth.getSession().then(({ data: { session } }) => {
+    supabase.auth.getSession().then(({ data: { session }, error: sessionErr }) => {
       const rememberMe = localStorage.getItem('savatchi_remember_me') !== 'false';
       const sessionActive = sessionStorage.getItem('savatchi_session_active');
 
       // Agar "Meni eslab qol" belgilanmagan bo'lsa va yangi brauzer sessiyasi ochilgan bo'lsa
       if (!rememberMe && !sessionActive && session) {
+        clearVerifiedOfflineAuthProof();
         supabase.auth.signOut().then(() => {
           setUser(null);
           setLoading(false);
@@ -64,53 +71,83 @@ export const AuthProvider = ({ children }) => {
 
       if (session?.user) {
         sessionStorage.setItem('savatchi_session_active', 'true');
-        setUser(formatUser(session.user));
+        const formatted = formatUser(session.user);
+        if (rememberMe) {
+          saveVerifiedOfflineAuthProof({
+            userId: session.user.id,
+            email: formatted.email || session.user.email,
+            role: formatted.role,
+            displayName: formatted.displayName
+          });
+        }
+        setUser(formatted);
         reconcileRoleFromCloud(session.user);
         setLoading(false);
         return;
       }
 
-      // Supabase session yo'q bo'lsa, mahalliy fallback: "Meni eslab qol" va saqlangan email orqali tiklash
-      if (rememberMe) {
-        const savedEmail = localStorage.getItem('savatchi_saved_email');
-        if (savedEmail) {
-          try {
-            const localAcc = findAccountByIdentifier(savedEmail);
-            if (localAcc) {
-              const restoredUser = {
-                id: localAcc.id || localAcc.uid,
-                uid: localAcc.uid || localAcc.id,
-                email: localAcc.email,
-                displayName: localAcc.displayName,
-                firstName: localAcc.firstName || '',
-                lastName: localAcc.lastName || '',
-                role: localAcc.role || 'Foydalanuvchi',
-                loginType: 'email',
-                isProfileComplete: true,
-                loginTime: new Date().toISOString()
-              };
-              sessionStorage.setItem('savatchi_session_active', 'true');
-              setUser(restoredUser);
-              setLoading(false);
-              return;
-            }
-          } catch (e) { }
-        }
+      // Faqat haqiqiy oflayn holatda va oldin tasdiqlangan auth proof mavjud bo'lgandagina tiklash
+      const offlineRestored = resolveOfflineFallbackSession({
+        isConfigured: isSupabaseConfigured,
+        hasSession: false,
+        rememberMe,
+        isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
+        getSessionError: sessionErr,
+        findAccountByIdentifier
+      });
+      if (offlineRestored) {
+        sessionStorage.setItem('savatchi_session_active', 'true');
+        setUser({ ...offlineRestored, isOfflineFallback: true });
+      } else if (isSupabaseConfigured && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+        clearVerifiedOfflineAuthProof();
       }
 
+      setLoading(false);
+    }).catch((sessionErr) => {
+      const rememberMe = localStorage.getItem('savatchi_remember_me') !== 'false';
+      const offlineRestored = resolveOfflineFallbackSession({
+        isConfigured: isSupabaseConfigured,
+        hasSession: false,
+        rememberMe,
+        isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
+        getSessionError: sessionErr,
+        findAccountByIdentifier
+      });
+      if (offlineRestored) {
+        sessionStorage.setItem('savatchi_session_active', 'true');
+        setUser({ ...offlineRestored, isOfflineFallback: true });
+      }
       setLoading(false);
     });
 
     // Auth holati o'zgarganda eshitish
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
       (event, session) => {
+        const rememberMe = localStorage.getItem('savatchi_remember_me') !== 'false';
+        const sessionActive = sessionStorage.getItem('savatchi_session_active');
+        if (!rememberMe && !sessionActive && event === 'INITIAL_SESSION' && session) {
+          clearVerifiedOfflineAuthProof();
+          supabase.auth.signOut().catch(() => {});
+          setUser(null);
+          return;
+        }
         if (session?.user) {
           sessionStorage.setItem('savatchi_session_active', 'true');
-          setUser(formatUser(session.user));
+          const formatted = formatUser(session.user);
+          if (rememberMe) {
+            saveVerifiedOfflineAuthProof({
+              userId: session.user.id,
+              email: formatted.email || session.user.email,
+              role: formatted.role,
+              displayName: formatted.displayName
+            });
+          }
+          setUser(formatted);
           if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') {
             reconcileRoleFromCloud(session.user);
           }
-        } else {
+        } else if (event === 'SIGNED_OUT') {
+          clearVerifiedOfflineAuthProof();
           setUser(null);
         }
       }
@@ -274,100 +311,50 @@ export const AuthProvider = ({ children }) => {
 
   /**
    * Email va parol bilan KIRISH (sign in)
+   * Supabase Auth muvaffaqiyatsiz bo'lsa lokal fallback orqali parolsiz kirish QAT'IYAN TAQIQLANGAN.
    */
   const loginWithEmail = async (email, password, rememberMe = true) => {
-    setLoading(true);
     try {
-      const { data, error } = await supabase.auth.signInWithPassword({
-        email: email.trim().toLowerCase(),
-        password
+      const { user: signedInUser } = await executeStrictSupabaseEmailLogin({
+        supabaseClient: supabase,
+        isConfigured: isSupabaseConfigured,
+        email,
+        password,
+        rememberMe
       });
 
-      if (error) {
-        // Fallback agar mahalliy tizimda ro'yxatdan o'tgan akkaunt mavjud bo'lsa
-        const localAcc = findAccountByIdentifier(email);
-        if (localAcc) {
-          const fallbackUser = {
-            id: localAcc.id || localAcc.uid,
-            uid: localAcc.uid || localAcc.id,
-            email: localAcc.email,
-            displayName: localAcc.displayName,
-            firstName: localAcc.firstName || '',
-            lastName: localAcc.lastName || '',
-            role: localAcc.role || 'Foydalanuvchi',
-            loginType: 'email',
-            isProfileComplete: true,
-            loginTime: new Date().toISOString()
-          };
-          if (rememberMe) {
-            localStorage.setItem('savatchi_remember_me', 'true');
-            localStorage.setItem('savatchi_saved_email', email.trim().toLowerCase());
-          }
-          sessionStorage.setItem('savatchi_session_active', 'true');
-          setUser(fallbackUser);
-          return fallbackUser;
-        }
-
-        // Xatolik xabarlarini o'zbekchaga tarjima qilish
-        if (error.message.includes('Invalid login credentials')) {
-          throw new Error("Email yoki parol noto'g'ri!");
-        }
-        if (error.message.includes('Email not confirmed')) {
-          throw new Error("Email tasdiqlanmagan. Iltimos, Supabase dashboard'da email confirmationni o'chiring.");
-        }
-        throw new Error(error.message);
-      }
-
-      // "Meni eslab qol" holatini saqlash (parol HECH QACHON saqlanmaydi)
-      if (rememberMe) {
-        localStorage.setItem('savatchi_remember_me', 'true');
-        localStorage.setItem('savatchi_saved_email', email.trim().toLowerCase());
-      } else {
-        localStorage.setItem('savatchi_remember_me', 'false');
-        localStorage.removeItem('savatchi_saved_email');
-      }
-      sessionStorage.setItem('savatchi_session_active', 'true');
-
-      const formattedUser = formatUser(data.user);
+      const formattedUser = formatUser(signedInUser);
       setUser(formattedUser);
-      reconcileRoleFromCloud(data.user);
+      reconcileRoleFromCloud(signedInUser);
       return formattedUser;
-    } finally {
-      setLoading(false);
+    } catch (err) {
+      setUser(null);
+      throw err;
     }
   };
 
   /**
    * Email va parol bilan RO'YXATDAN O'TISH (sign up)
-   * Email tasdiqlashsiz — to'g'ridan-to'g'ri tizimga kirish
+   * Supabase xatolarida soxta lokal akkaunt YARATILMAYDI.
    */
   const registerWithEmail = async (email, password, displayName = '', rememberMe = true) => {
-    setLoading(true);
-    try {
-      const { data, error } = await supabase.auth.signUp({
-        email: email.trim().toLowerCase(),
-        password,
-        options: {
-          data: {
-            display_name: displayName || email.split('@')[0],
-            role: 'Foydalanuvchi'
-          },
-          // Email tasdiqsiz ro'yxatdan o'tish
-          emailRedirectTo: undefined
-        }
-      });
+    const signUpRes = await executeStrictSupabaseEmailSignUp({
+      supabaseClient: supabase,
+      isConfigured: isSupabaseConfigured,
+      email,
+      password,
+      displayName,
+      rememberMe
+    });
 
-      if (error) {
-        if (error.message.includes('User already registered')) {
-          throw new Error("Bu email allaqachon ro'yxatdan o'tgan. Kirish sahifasiga o'ting.");
-        }
-        // Resilient fallback agar Supabase rate-limiting yoki tarmoq xatosi bo'lsa
-        const userEmail = email.trim().toLowerCase();
+    const signedUser = signUpRes.user;
+    if (signedUser) {
+      try {
+        const userEmail = (email || signedUser.email || '').trim().toLowerCase();
         const userDisplayName = displayName || userEmail.split('@')[0] || 'Foydalanuvchi';
-        const fallbackId = 'usr-' + Date.now() + '-' + Math.floor(Math.random() * 10000);
         const newAcc = {
-          id: fallbackId,
-          uid: fallbackId,
+          id: signedUser.id,
+          uid: signedUser.id,
           email: userEmail,
           displayName: userDisplayName,
           firstName: userDisplayName.split(' ')[0] || '',
@@ -376,63 +363,25 @@ export const AuthProvider = ({ children }) => {
           createdAt: new Date().toISOString()
         };
         registerSystemAccount(newAcc);
-        saveStoredProfile(fallbackId, userEmail, newAcc);
-        if (rememberMe) {
-          localStorage.setItem('savatchi_remember_me', 'true');
-          localStorage.setItem('savatchi_saved_email', userEmail);
-        }
-        sessionStorage.setItem('savatchi_session_active', 'true');
-        setUser(newAcc);
-        return { user: newAcc, needsConfirmation: false };
-      }
-
-      if (rememberMe) {
-        localStorage.setItem('savatchi_remember_me', 'true');
-        localStorage.setItem('savatchi_saved_email', email.trim().toLowerCase());
-      } else {
-        localStorage.setItem('savatchi_remember_me', 'false');
-        localStorage.removeItem('savatchi_saved_email');
-      }
-      sessionStorage.setItem('savatchi_session_active', 'true');
-
-      // Yangi ro'yxatdan o'tgan foydalanuvchini darhol tizim akkauntlari ro'yxatiga qayd etish
-      if (data.user) {
-        try {
-          const userEmail = (email || data.user.email || '').trim().toLowerCase();
-          const userDisplayName = displayName || userEmail.split('@')[0] || 'Foydalanuvchi';
-          const newAcc = {
-            id: data.user.id,
-            uid: data.user.id,
-            email: userEmail,
-            displayName: userDisplayName,
-            firstName: userDisplayName.split(' ')[0] || '',
-            lastName: userDisplayName.split(' ').slice(1).join(' ') || '',
-            role: 'Foydalanuvchi',
-            createdAt: new Date().toISOString()
-          };
-          registerSystemAccount(newAcc);
-          saveStoredProfile(data.user.id, userEmail, newAcc);
-        } catch (e) { }
-      }
-
-      // Agar session darhol berilsa (email confirm o'chirilgan bo'lsa)
-      if (data.user && data.session) {
-        const formattedUser = formatUser(data.user);
-        setUser(formattedUser);
-        return { user: formattedUser, needsConfirmation: false };
-      }
-
-      // Agar session berilmasa (email confirm kerak bo'lsa)
-      if (data.user && !data.session) {
-        return { user: null, needsConfirmation: true };
-      }
-
-      const formattedUser = formatUser(data.user);
-      setUser(formattedUser);
-      return { user: formattedUser, needsConfirmation: false };
-    } finally {
-      setLoading(false);
+        saveStoredProfile(signedUser.id, userEmail, newAcc);
+      } catch (e) { }
     }
+
+    if (signUpRes.needsConfirmation || !signUpRes.session) {
+      return { user: null, needsConfirmation: true };
+    }
+
+    const formattedUser = formatUser(signedUser);
+    if (rememberMe) {
+      saveVerifiedOfflineAuthProof({
+        userId: signedUser.id,
+        email: formattedUser.email || signedUser.email,
+        role: formattedUser.role,
+        displayName: formattedUser.displayName
+      });
+    }
+    setUser(formattedUser);
+    return { user: formattedUser, needsConfirmation: false };
   };
 
   /**
@@ -444,6 +393,7 @@ export const AuthProvider = ({ children }) => {
       await supabase.auth.signOut();
       localStorage.removeItem('savatchi_remember_me');
       localStorage.removeItem('savatchi_saved_email');
+      clearVerifiedOfflineAuthProof();
       sessionStorage.removeItem('savatchi_session_active');
       try {
         sessionStorage.clear();

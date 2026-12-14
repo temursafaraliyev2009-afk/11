@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { useLanguage } from '../context/LanguageContext';
+import { useToast } from '../context/ToastContext';
 import { getLocalDateString } from '../utils/dateUtils';
 
 // Default xarajat turlari ro'yxati
@@ -47,11 +48,45 @@ const DEFAULT_EXPENSE_TYPES = [
 ];
 
 const EXPENSE_TYPES_STORAGE_KEY = 'savatchi_expense_types_order';
+const getExpenseTypesStorageKey = (userId, storeId) =>
+  userId && storeId ? `savatchi_${userId}_expense_types_${storeId}` : EXPENSE_TYPES_STORAGE_KEY;
+
+const loadScopedExpenseTypes = (userId, storeId, loadedExpenses = []) => {
+  let baseList = [...DEFAULT_EXPENSE_TYPES];
+  try {
+    const scopedKey = getExpenseTypesStorageKey(userId, storeId);
+    const saved = localStorage.getItem(scopedKey) || localStorage.getItem(EXPENSE_TYPES_STORAGE_KEY);
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        baseList = [...parsed];
+      }
+    }
+  } catch {}
+  if (Array.isArray(loadedExpenses) && loadedExpenses.length > 0) {
+    loadedExpenses.forEach((exp) => {
+      const n = (exp?.name || '').trim();
+      if (n && !baseList.includes(n)) baseList.push(n);
+    });
+  }
+  return baseList;
+};
+
+const isTransferExpenseType = (type) =>
+  type === "Pul o'tkazmasi" ||
+  type === 'Pul o‘tkazmasi' ||
+  type === "Bank o'tkazmasi" ||
+  type === 'Bank o‘tkazmasi';
+
+const formatExpensePaymentLabel = (type) => {
+  if (isTransferExpenseType(type)) return "Pul o'tkazmasi";
+  return type || 'Naqd';
+};
 
 // To'lov usuli lucide ikonkalari
 const PaymentIcon = ({ type, className = 'w-4 h-4' }) => {
   if (type === 'Karta') return <CreditCard className={className} />;
-  if (type === "Bank o'tkazmasi") return <Building2 className={className} />;
+  if (isTransferExpenseType(type)) return <Building2 className={className} />;
   return <Banknote className={className} />;
 };
 
@@ -66,9 +101,11 @@ export const Expenses = () => {
     sales = [],
     products = [],
     currentStore,
+    currentUserId,
     isEmployee
   } = useStore();
   const { t } = useLanguage();
+  const { notifySuccess, notifyError, notifyDelete } = useToast();
 
   // State
   const [showForm, setShowForm] = useState(false);
@@ -78,24 +115,39 @@ export const Expenses = () => {
   const [currentPage, setCurrentPage] = useState(1);
   const [isSaving, setIsSaving] = useState(false);
 
-  // Xarajat turlari — localStorage dan yuklash, tartib saqlanadi
-  const [expenseTypes, setExpenseTypes] = useState(() => {
-    try {
-      const saved = localStorage.getItem(EXPENSE_TYPES_STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-    } catch {}
-    return [...DEFAULT_EXPENSE_TYPES];
-  });
+  const expenseTypesScopeKey = useMemo(
+    () => getExpenseTypesStorageKey(currentUserId, currentStore?.id),
+    [currentUserId, currentStore?.id]
+  );
 
-  // expenseTypes o'zgarganda localStorage ga saqlash
+  // Xarajat turlari — foydalanuvchi va do'kon kesimida localStorage dan yuklash, custom turlar saqlanadi
+  const [expenseTypes, setExpenseTypes] = useState(() =>
+    loadScopedExpenseTypes(currentUserId, currentStore?.id, expenses)
+  );
+
+  // Do'kon o'zgarganda yoki Bulutdan custom nomli xarajatlar kelganda ro'yxatni tiklash
+  useEffect(() => {
+    setExpenseTypes(loadScopedExpenseTypes(currentUserId, currentStore?.id, expenses));
+  }, [currentUserId, currentStore?.id]);
+
+  useEffect(() => {
+    if (!Array.isArray(expenses) || expenses.length === 0) return;
+    setExpenseTypes(prev => {
+      const missing = expenses
+        .map(e => (e?.name || '').trim())
+        .filter(n => n && !prev.includes(n));
+      return missing.length > 0 ? [...prev, ...missing] : prev;
+    });
+  }, [expenses]);
+
+  // expenseTypes o'zgarganda tegishli do'kon kalitiga saqlash
   useEffect(() => {
     try {
-      localStorage.setItem(EXPENSE_TYPES_STORAGE_KEY, JSON.stringify(expenseTypes));
+      const serialized = JSON.stringify(expenseTypes);
+      localStorage.setItem(expenseTypesScopeKey, serialized);
+      localStorage.setItem(EXPENSE_TYPES_STORAGE_KEY, serialized);
     } catch {}
-  }, [expenseTypes]);
+  }, [expenseTypes, expenseTypesScopeKey]);
 
   // Bugungi sana (forma uchun)
   const today = getLocalDateString();
@@ -132,7 +184,7 @@ export const Expenses = () => {
       name: expense.name || '',
       amount: String(expense.amount || ''),
       date: expense.date || today,
-      paymentType: expense.paymentType || 'Naqd',
+      paymentType: isTransferExpenseType(expense.paymentType) ? "Pul o'tkazmasi" : (expense.paymentType || 'Naqd'),
       note: expense.note || ''
     });
     setEditingExpense(expense);
@@ -141,7 +193,7 @@ export const Expenses = () => {
   }, [today]);
 
   // Handle form submit
-  const handleSubmit = useCallback((e) => {
+  const handleSubmit = useCallback(async (e) => {
     e.preventDefault();
     if (!isFormValid || isSaving) return;
     const name = formData.name.trim();
@@ -158,26 +210,39 @@ export const Expenses = () => {
       note: formData.note.trim()
     };
 
-    if (editingExpense) {
-      updateExpense(editingExpense.id, expenseData);
-    } else {
-      addExpense(expenseData);
-    }
+    try {
+      const res = editingExpense
+        ? await updateExpense(editingExpense.id, expenseData)
+        : await addExpense(expenseData);
 
-    // Yangi tur qo'shilgan bo'lsa ro'yxatga kiriting
-    if (name && !expenseTypes.includes(name)) {
-      setExpenseTypes(prev => [...prev, name]);
-    }
+      // Yangi tur qo'shilgan bo'lsa ro'yxatga kiriting
+      if (name && !expenseTypes.includes(name)) {
+        setExpenseTypes(prev => [...prev, name]);
+      }
 
-    resetForm();
-  }, [formData, editingExpense, today, addExpense, updateExpense, resetForm, isFormValid, isSaving, expenseTypes]);
+      if (res?._syncStatus !== 'queued') {
+        notifySuccess('Saqlandi!', editingExpense ? 'Xarajat yangilandi.' : 'Yangi xarajat kiritildi.');
+      }
+      resetForm();
+    } catch (err) {
+      setIsSaving(false);
+      notifyError('Xatolik', err?.message || 'Xarajatni saqlashda xatolik yuz berdi.');
+    }
+  }, [formData, editingExpense, today, addExpense, updateExpense, resetForm, isFormValid, isSaving, expenseTypes, notifySuccess, notifyError]);
 
   // Handle delete
-  const handleDelete = useCallback((id) => {
+  const handleDelete = useCallback(async (id) => {
     if (window.confirm("Ushbu xarajatni o'chirmoqchimisiz?")) {
-      deleteExpense(id);
+      try {
+        const res = await deleteExpense(id);
+        if (res?._syncStatus !== 'queued') {
+          notifyDelete('Xarajat o‘chirildi.', '');
+        }
+      } catch (err) {
+        notifyError('Xatolik', err?.message || 'Xarajatni o‘chirishda xatolik.');
+      }
     }
-  }, [deleteExpense]);
+  }, [deleteExpense, notifyDelete, notifyError]);
 
   // Xarajat turini yuqoriga ko'chirish
   const moveTypeUp = useCallback((index) => {
@@ -214,7 +279,11 @@ export const Expenses = () => {
 
     // Category filter
     if (filterCategory && filterCategory !== 'Barchasi') {
-      list = list.filter(e => (e.paymentType || 'Naqd') === filterCategory);
+      if (filterCategory === "Pul o'tkazmasi") {
+        list = list.filter(e => isTransferExpenseType(e.paymentType));
+      } else {
+        list = list.filter(e => (e.paymentType || 'Naqd') === filterCategory);
+      }
     }
 
     // Sort by date descending
@@ -249,7 +318,7 @@ export const Expenses = () => {
   }, [filteredExpenses, currentPage]);
 
   // Page reset on filter change
-  useMemo(() => { setCurrentPage(1); }, [searchQuery, filterCategory]);
+  useEffect(() => { setCurrentPage(1); }, [searchQuery, filterCategory]);
 
   // Unique expense names for suggestions (foydalanuvchi qo'shganlari)
   const uniqueNames = useMemo(() => {
@@ -274,7 +343,7 @@ export const Expenses = () => {
             <Wallet className="w-7 h-7 text-orange-500" />
             <span>Qo'shimcha xarajatlar</span>
           </h1>
-          <p className="text-xs text-slate-400 mt-1">
+          <p className="text-xs text-slate-600 dark:text-slate-300 mt-1">
             Do'koningiz uchun qo'shimcha xarajatlarni qo'shing va ularni boshqaring
           </p>
         </div>
@@ -294,13 +363,13 @@ export const Expenses = () => {
         {/* Jami xarajatlar */}
         <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-orange-200 transition-all flex items-center justify-between group">
           <div className="space-y-1">
-            <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 block">
+            <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
               Jami xarajatlar
             </span>
             <div className="text-2xl sm:text-[26px] font-black text-slate-900 tracking-tight">
-              {stats.total.toLocaleString()} <span className="text-sm font-bold text-slate-400">so'm</span>
+              {stats.total.toLocaleString()} <span className="text-sm font-bold text-slate-600 dark:text-slate-300">so'm</span>
             </div>
-            <div className="text-[11px] font-bold text-slate-400 mt-1">
+            <div className="text-[11px] font-bold text-slate-600 dark:text-slate-300 mt-1">
               Barcha vaqt bo'yicha
             </div>
           </div>
@@ -312,13 +381,13 @@ export const Expenses = () => {
         {/* O'rtacha xarajat */}
         <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-blue-200 transition-all flex items-center justify-between group">
           <div className="space-y-1">
-            <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 block">
+            <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
               O'rtacha xarajat
             </span>
             <div className="text-2xl sm:text-[26px] font-black text-blue-600 tracking-tight">
-              {stats.avg.toLocaleString()} <span className="text-sm font-bold text-blue-400">so'm</span>
+              {stats.avg.toLocaleString()} <span className="text-sm font-bold text-blue-700 dark:text-blue-300">so'm</span>
             </div>
-            <div className="text-[11px] font-bold text-slate-400 mt-1">
+            <div className="text-[11px] font-bold text-slate-600 dark:text-slate-300 mt-1">
               Har bir yozuv uchun
             </div>
           </div>
@@ -330,13 +399,13 @@ export const Expenses = () => {
         {/* Jami yozuvlar */}
         <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-emerald-200 transition-all flex items-center justify-between group">
           <div className="space-y-1">
-            <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 block">
+            <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
               Jami yozuvlar
             </span>
             <div className="text-2xl sm:text-[26px] font-black text-emerald-600 tracking-tight">
-              {stats.count} <span className="text-sm font-bold text-emerald-400">ta</span>
+              {stats.count} <span className="text-sm font-bold text-emerald-700 dark:text-emerald-300">ta</span>
             </div>
-            <div className="text-[11px] font-bold text-slate-400 mt-1">
+            <div className="text-[11px] font-bold text-slate-600 dark:text-slate-300 mt-1">
               Oylik
             </div>
           </div>
@@ -348,13 +417,13 @@ export const Expenses = () => {
         {/* Savdoga nisbati */}
         <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-purple-200 transition-all flex items-center justify-between group">
           <div className="space-y-1">
-            <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 block">
+            <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
               Savdoga nisbatan
             </span>
-            <div className="text-2xl sm:text-[26px] font-black text-purple-600 tracking-tight">
+            <div className="text-2xl sm:text-[26px] font-black text-purple-600 dark:text-purple-400 tracking-tight">
               {stats.salesRatio}%
             </div>
-            <div className="text-[11px] font-bold text-slate-400 mt-1">
+            <div className="text-[11px] font-bold text-slate-600 dark:text-slate-300 mt-1">
               <Percent className="w-3 h-3 inline" /> Xarajat / Tushum
             </div>
           </div>
@@ -390,7 +459,7 @@ export const Expenses = () => {
                 <option value="Barchasi">Barchasi</option>
                 <option value="Naqd">Naqd</option>
                 <option value="Karta">Karta</option>
-                <option value="Bank o'tkazmasi">Bank o'tkazmasi</option>
+                <option value="Pul o'tkazmasi">Pul o'tkazmasi</option>
               </select>
             </div>
           </div>
@@ -400,7 +469,7 @@ export const Expenses = () => {
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs sm:text-sm font-sans">
                 <thead>
-                  <tr className="bg-slate-50/90 text-slate-400 font-extrabold uppercase text-[11px] tracking-wider border-b border-slate-200/80">
+                  <tr className="bg-slate-50/90 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300 font-extrabold uppercase text-[11px] tracking-wider border-b border-slate-200/80 dark:border-slate-700/80">
                     <th className="py-4 px-5">Sana</th>
                     <th className="py-4 px-5">Xarajat turi</th>
                     <th className="py-4 px-5">Summa</th>
@@ -433,7 +502,7 @@ export const Expenses = () => {
                         <td className="py-4 px-5">
                           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold bg-slate-100 text-slate-700 border border-slate-200/80">
                             <PaymentIcon type={expense.paymentType} className="w-3.5 h-3.5" />
-                            {expense.paymentType || 'Naqd'}
+                            {formatExpensePaymentLabel(expense.paymentType)}
                           </span>
                         </td>
                         <td className="py-4 px-5 text-slate-500 text-xs max-w-[200px] truncate">
@@ -593,7 +662,7 @@ export const Expenses = () => {
                       className="w-full pr-12 pl-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-bold text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-400 transition-all"
                       required
                     />
-                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">so'm</span>
+                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-600 dark:text-slate-300">so'm</span>
                   </div>
                 </div>
 
@@ -626,7 +695,7 @@ export const Expenses = () => {
                   >
                     <option value="Naqd">Naqd</option>
                     <option value="Karta">Karta</option>
-                    <option value="Bank o'tkazmasi">Bank o'tkazmasi</option>
+                    <option value="Pul o'tkazmasi">Pul o'tkazmasi</option>
                   </select>
                 </div>
 

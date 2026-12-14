@@ -28,6 +28,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useStore } from '../context/StoreContext';
 import { useLanguage } from '../context/LanguageContext';
+import { normalizeOrderStatus } from '../utils/orderStatusUtils';
 import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
 import { SettingsModal } from './SettingsModal';
@@ -236,7 +237,7 @@ export const DashboardHeader = ({
           title: `${o.id}: ${prodStr || supplierStr || 'Buyurtma'}`,
           category: t('searchCategoryOrder', 'Buyurtma'),
           tab: 'orders',
-          description: `${totalStr} • ${o.status || 'Hali yo‘lda'}${supplierStr ? ` • ${supplierStr}` : ''}`,
+          description: `${totalStr} • ${normalizeOrderStatus(o.status)}${supplierStr ? ` • ${supplierStr}` : ''}`,
           item: o
         });
       }

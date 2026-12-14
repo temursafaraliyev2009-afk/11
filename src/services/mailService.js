@@ -15,6 +15,81 @@ export const getOwnerDeletedEmployeesKey = (ownerId) =>
 
 import { supabase, isSupabaseConfigured } from '../lib/supabase.js';
 import { isAccountStoreOwner, isStoreOwnerRole, updateUserRoleInSystem } from './accountService.js';
+import { activities as cloudActivitiesSvc } from './supabaseDataService.js';
+import { buildStructuredActivity } from '../utils/activityUtils.js';
+
+function recordInvitationActivity({
+  storeId,
+  storeName = '',
+  ownerId = null,
+  actorUserId = null,
+  actorUser = 'Foydalanuvchi',
+  actorRole = 'Egasi',
+  actorRoleType = 'Egasi',
+  actionType = 'staff',
+  action = '',
+  detail = '',
+  entityId = null,
+  entityName = '',
+  status = 'Bajarildi',
+  before = null,
+  after = null,
+  changes = null
+}) {
+  if (!storeId) return null;
+  const act = buildStructuredActivity({
+    storeId,
+    storeName,
+    userId: actorUserId || null,
+    user: actorUser,
+    actorRole,
+    actorRoleType,
+    category: 'Xodimlar',
+    actionType,
+    action,
+    detail,
+    entityType: 'staff_invitation',
+    entityId,
+    entityName,
+    status,
+    before,
+    after,
+    changes
+  });
+
+  try {
+    if (typeof localStorage !== 'undefined' && localStorage) {
+      const storageKey = ownerId
+        ? `savatchi_${String(ownerId).trim()}_activities_${storeId}`
+        : `savatchi_activities_${storeId}`;
+      const raw = localStorage.getItem(storageKey);
+      const list = raw ? JSON.parse(raw) : [];
+      const arr = Array.isArray(list) ? list : [];
+      if (!arr.some((x) => x && x.id === act.id)) {
+        arr.unshift(act);
+        localStorage.setItem(storageKey, JSON.stringify(arr));
+      }
+    }
+  } catch (e) {}
+
+  try {
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(new CustomEvent('savatchi_activity_logged', { detail: act }));
+    }
+  } catch (e) {}
+
+  try {
+    if (isSupabaseConfigured && supabase && typeof supabase.auth?.getSession === 'function') {
+      supabase.auth.getSession().then(({ data }) => {
+        if (data?.session?.user) {
+          cloudActivitiesSvc.insert(storeId, act).catch(() => {});
+        }
+      }).catch(() => {});
+    }
+  } catch (e) {}
+
+  return act;
+}
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const isValidUUID = (val) => typeof val === 'string' && UUID_REGEX.test(val.trim());
@@ -193,7 +268,7 @@ export const getAllMailMessages = () => {
 export const saveMailMessages = (messages, { silent = false } = {}) => {
   try {
     localStorage.setItem(MAIL_MESSAGES_KEY, JSON.stringify(messages));
-    if (!silent) {
+    if (!silent && typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
       window.dispatchEvent(new CustomEvent('savatchi_mail_updated', { detail: { messages } }));
     }
   } catch (e) {
@@ -321,7 +396,34 @@ export const saveStoreEmployeesToStorage = (storeId, employees) => {
 /**
  * Admin tomonidan yangi xodimlik taklifini yuborish
  */
-export const sendStaffInvitation = ({ storeId, storeName, storeType, fromUser, targetAccount, toAccount }) => {
+export const logSentInvitationActivity = (invitation, currentStore = null, actorUser = null) => {
+  if (!invitation?.storeId) return null;
+  const actorName = actorUser?.displayName || actorUser?.name || invitation.fromUser?.name || 'Do‘kon egasi';
+  const targetName = invitation.toUser?.name || invitation.toUser?.email || 'Xodim';
+  return recordInvitationActivity({
+    storeId: invitation.storeId,
+    storeName: currentStore?.name || invitation.storeName || '',
+    ownerId: currentStore?.ownerId || invitation.fromUser?.id || actorUser?.id || actorUser?.uid || null,
+    actorUserId: actorUser?.id || actorUser?.uid || invitation.fromUser?.id || null,
+    actorUser: actorName,
+    actorRole: 'Egasi',
+    actorRoleType: 'Egasi',
+    actionType: 'staff',
+    action: `Xodim taklifi yuborildi: ${targetName}`,
+    detail: `Qabul qiluvchi: ${targetName}${invitation.toUser?.email ? ` (${invitation.toUser.email})` : ''} | Boshlang‘ich rol: Xodim | Holat: Kutilmoqda`,
+    entityId: invitation.id,
+    entityName: targetName,
+    status: 'Kutilmoqda',
+    after: {
+      targetName,
+      targetEmail: invitation.toUser?.email || '',
+      initialRole: invitation.initialRole || 'Xodim',
+      status: 'Kutilmoqda'
+    }
+  });
+};
+
+export const sendStaffInvitation = ({ storeId, storeName, storeType, fromUser, targetAccount, toAccount, skipActivityLog = false }) => {
   const target = targetAccount || toAccount;
   if (!storeId || !target) {
     throw new Error("Do'kon yoki akkaunt ma'lumotlari to'liq emas.");
@@ -421,6 +523,10 @@ export const sendStaffInvitation = ({ storeId, storeName, storeType, fromUser, t
   try {
     syncInvitationToCloud(invitation, { id: storeId, name: storeName, type: storeType }).catch(() => {});
   } catch (e) {}
+
+  if (!skipActivityLog) {
+    logSentInvitationActivity(invitation, { id: storeId, name: storeName, ownerId: senderId }, fromUser);
+  }
 
   return invitation;
 };
@@ -684,11 +790,32 @@ export const acceptStaffInvitation = async (invitationId, currentUser) => {
   saveMailMessages(finalMessages);
 
   // Hodisa signali
-  window.dispatchEvent(
-    new CustomEvent('savatchi_invitation_accepted', {
-      detail: { invitation: updatedInvitation, newEmployee, storeId: resolvedStoreId }
-    })
-  );
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent('savatchi_invitation_accepted', {
+        detail: { invitation: updatedInvitation, newEmployee, storeId: resolvedStoreId }
+      })
+    );
+  }
+
+  recordInvitationActivity({
+    storeId: resolvedStoreId,
+    storeName: updatedInvitation.storeName || '',
+    ownerId: resolvedOwnerId || updatedInvitation.fromUser?.id || null,
+    actorUserId: currentUser?.id || currentUser?.uid || updatedInvitation.toUser?.id || null,
+    actorUser: newEmployee.name || updatedInvitation.toUser?.name || 'Xodim',
+    actorRole: 'Xodim',
+    actorRoleType: 'Xodim',
+    actionType: 'staff',
+    action: `Xodim taklifi qabul qilindi: ${newEmployee.name}`,
+    detail: `Do‘kon: ${updatedInvitation.storeName || ''} | Oldingi holat: Kutilmoqda → Yangi holat: Qabul qilindi | Biriktirilgan rol: ${newEmployee.role || 'Xodim'}`,
+    entityId: updatedInvitation.id,
+    entityName: newEmployee.name,
+    status: 'Qabul qilindi',
+    before: { status: 'Kutilmoqda' },
+    after: { status: 'Qabul qilindi', role: newEmployee.role || 'Xodim' },
+    changes: [{ field: 'status', label: 'Taklif holati', before: 'Kutilmoqda', after: 'Qabul qilindi' }]
+  });
 
   return { invitation: updatedInvitation, newEmployee };
 };
@@ -779,11 +906,32 @@ export const rejectStaffInvitation = async (invitationId, currentUser) => {
   saveMailMessages(finalMessages);
 
   // Hodisa signali
-  window.dispatchEvent(
-    new CustomEvent('savatchi_invitation_rejected', {
-      detail: { invitation: updatedInvitation, storeId: invitation.storeId }
-    })
-  );
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent('savatchi_invitation_rejected', {
+        detail: { invitation: updatedInvitation, storeId: invitation.storeId }
+      })
+    );
+  }
+
+  recordInvitationActivity({
+    storeId: updatedInvitation.storeId,
+    storeName: updatedInvitation.storeName || '',
+    ownerId: updatedInvitation.fromUser?.id || null,
+    actorUserId: currentUser?.id || currentUser?.uid || updatedInvitation.toUser?.id || null,
+    actorUser: currentUser?.displayName || updatedInvitation.toUser?.name || 'Foydalanuvchi',
+    actorRole: 'Xodim',
+    actorRoleType: 'Xodim',
+    actionType: 'staff',
+    action: `Xodim taklifi rad etildi: ${updatedInvitation.toUser?.name || updatedInvitation.toUser?.email || ''}`,
+    detail: `Oldingi holat: Kutilmoqda → Yangi holat: Rad etildi`,
+    entityId: updatedInvitation.id,
+    entityName: updatedInvitation.toUser?.name || updatedInvitation.toUser?.email || '',
+    status: 'Rad etildi',
+    before: { status: 'Kutilmoqda' },
+    after: { status: 'Rad etildi' },
+    changes: [{ field: 'status', label: 'Taklif holati', before: 'Kutilmoqda', after: 'Rad etildi' }]
+  });
 
   return updatedInvitation;
 };
@@ -977,11 +1125,39 @@ export const deletePendingStaffInvitation = async (invitationId, currentUser) =>
   }
   saveMailMessages(allMessages);
 
-  window.dispatchEvent(
-    new CustomEvent('savatchi_invitation_deleted', {
-      detail: { invitation: updatedInvitation, storeId: updatedInvitation.storeId }
-    })
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent('savatchi_invitation_deleted', {
+        detail: { invitation: updatedInvitation, storeId: updatedInvitation.storeId }
+      })
+    );
+  }
+
+  const actorIsOwner = Boolean(
+    currentUser &&
+    updatedInvitation.fromUser?.id &&
+    String(currentUser.id || currentUser.uid) === String(updatedInvitation.fromUser.id)
   );
+  const actorName = currentUser?.displayName || currentUser?.name || updatedInvitation.fromUser?.name || 'Foydalanuvchi';
+  const targetName = updatedInvitation.toUser?.name || updatedInvitation.toUser?.email || 'Xodim';
+  recordInvitationActivity({
+    storeId: updatedInvitation.storeId,
+    storeName: updatedInvitation.storeName || '',
+    ownerId: updatedInvitation.fromUser?.id || null,
+    actorUserId: currentUser?.id || currentUser?.uid || null,
+    actorUser: actorName,
+    actorRole: actorIsOwner ? 'Egasi' : 'Xodim',
+    actorRoleType: actorIsOwner ? 'Egasi' : 'Xodim',
+    actionType: 'staff',
+    action: `Xodim taklifi bekor qilindi: ${targetName}`,
+    detail: `Qabul qiluvchi: ${targetName} | Oldingi holat: Kutilmoqda → Yangi holat: Bekor qilindi`,
+    entityId: updatedInvitation.id,
+    entityName: targetName,
+    status: 'Bekor qilindi',
+    before: { status: 'Kutilmoqda', targetName },
+    after: { status: 'Bekor qilindi' },
+    changes: [{ field: 'status', label: 'Taklif holati', before: 'Kutilmoqda', after: 'Bekor qilindi' }]
+  });
 
   return updatedInvitation;
 };

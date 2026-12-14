@@ -18,7 +18,7 @@ import { useToast } from '../context/ToastContext';
 
 export const SettingsModal = ({ isOpen, onClose }) => {
   const { user, updateUserProfile } = useAuth();
-  const { currentStore, storeConfig, userRole } = useStore();
+  const { currentStore, storeConfig, userRole, updateStoreName } = useStore();
   const { t } = useLanguage();
   const { notifySuccess, notifyError } = useToast();
 
@@ -45,7 +45,7 @@ export const SettingsModal = ({ isOpen, onClose }) => {
       }
       setEmail(user.email || '');
       setPhone(user.phone || '');
-      setStoreName(user.storeName || currentStore?.name || storeConfig?.name || '');
+      setStoreName(currentStore?.name || user.storeName || storeConfig?.name || '');
       setRole(user.role || '');
       setPhotoURL(user.photoURL || '');
     }
@@ -69,7 +69,11 @@ export const SettingsModal = ({ isOpen, onClose }) => {
     setIsSaving(true);
     const fullName = `${firstName} ${lastName}`.trim();
     const finalRole = user.role !== undefined ? user.role : null;
+    const trimmedStoreName = storeName.trim();
     try {
+      if (updateStoreName && currentStore?.id && !currentStore?.isEmployeeStore && trimmedStoreName) {
+        await updateStoreName(trimmedStoreName, currentStore.id);
+      }
       if (updateUserProfile) {
         await updateUserProfile({
           firstName,
@@ -77,7 +81,7 @@ export const SettingsModal = ({ isOpen, onClose }) => {
           displayName: fullName,
           email,
           phone,
-          storeName,
+          storeName: trimmedStoreName || currentStore?.name || '',
           role: finalRole,
           photoURL
         });
@@ -119,7 +123,7 @@ export const SettingsModal = ({ isOpen, onClose }) => {
                 <h3 className="font-black text-slate-900 text-base leading-snug">
                   {t('profileDetails', 'Profil ma’lumotlari')}
                 </h3>
-                <p className="text-xs text-slate-400 font-medium">
+                <p className="text-xs text-slate-600 dark:text-slate-300 font-medium">
                   Foydalanuvchining shaxsiy akkaunt ma’lumotlari
                 </p>
               </div>
@@ -178,7 +182,7 @@ export const SettingsModal = ({ isOpen, onClose }) => {
                 <div className="font-black text-slate-900 text-sm truncate">
                   {firstName} {lastName}
                 </div>
-                <div className="text-xs text-slate-400 truncate mt-0.5">
+                <div className="text-xs text-slate-600 dark:text-slate-300 truncate mt-0.5">
                   {email}
                 </div>
                 <div className="flex items-center gap-2 mt-2">
@@ -282,7 +286,7 @@ export const SettingsModal = ({ isOpen, onClose }) => {
                     className="w-full pl-10 pr-3.5 py-3 bg-slate-100 border border-slate-200 rounded-2xl font-semibold text-slate-600 cursor-not-allowed select-none"
                   />
                 </div>
-                <p className="text-[10px] text-slate-400 mt-1">
+                <p className="text-[10px] text-slate-600 dark:text-slate-300 mt-1">
                   Do‘kon egasi va xodimlik rollari do‘kon boshqaruvi tizimi orqali avtomatik belgilanadi.
                 </p>
               </div>
