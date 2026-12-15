@@ -26,8 +26,8 @@ export const ProductModal = () => {
   const cartItem = cart.find(item => item.id === product.id);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 overflow-y-auto bg-slate-950/70 backdrop-blur-md animate-fade-in">
-      <div className="relative w-full max-w-3xl bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-gray-200 dark:border-gray-800 overflow-hidden flex flex-col md:flex-row">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 max-sm:p-2.5 overflow-y-auto bg-slate-950/70 backdrop-blur-md animate-fade-in">
+      <div className="relative w-full max-w-3xl bg-white dark:bg-slate-900 rounded-3xl max-sm:rounded-2xl max-sm:max-h-[92dvh] max-sm:overflow-y-auto shadow-2xl border border-gray-200 dark:border-gray-800 overflow-hidden flex flex-col md:flex-row">
         {/* Close button */}
         <button
           onClick={() => setSelectedProductModal(null)}
@@ -37,14 +37,14 @@ export const ProductModal = () => {
         </button>
 
         {/* Left Image */}
-        <div className="md:w-1/2 bg-gray-50 dark:bg-slate-800/40 p-6 flex flex-col justify-between relative">
+        <div className="md:w-1/2 bg-gray-50 dark:bg-slate-800/40 p-6 max-sm:p-3 flex flex-col justify-between relative">
           {product.badge && (
-            <span className={`absolute top-4 left-4 z-10 ${product.badgeColor || 'bg-emerald-600'} text-white text-xs font-bold px-3 py-1 rounded-full`}>
+            <span className={`absolute top-4 left-4 max-sm:top-2.5 max-sm:left-2.5 z-10 ${product.badgeColor || 'bg-emerald-600'} text-white text-xs max-sm:text-[10px] font-bold px-3 py-1 max-sm:px-2 max-sm:py-0.5 rounded-full`}>
               {product.badge}
             </span>
           )}
 
-          <div className="aspect-square rounded-2xl overflow-hidden shadow-inner my-auto">
+          <div className="aspect-square max-sm:aspect-[4/3] rounded-2xl max-sm:rounded-xl overflow-hidden shadow-inner my-auto">
             <img
               src={product.image}
               alt={tProduct(product.name)}
@@ -52,7 +52,7 @@ export const ProductModal = () => {
             />
           </div>
 
-          <div className="mt-4 flex items-center justify-between text-xs text-gray-500 dark:text-gray-400">
+          <div className="mt-4 max-sm:mt-2 flex items-center justify-between text-xs max-sm:text-[11px] text-gray-500 dark:text-gray-400">
             <div className="flex items-center space-x-1">
               <Truck className="w-4 h-4 text-emerald-500" />
               <span>{t('delivery', 'Yetkazish:')} {region.time}</span>
@@ -65,8 +65,8 @@ export const ProductModal = () => {
         </div>
 
         {/* Right Info */}
-        <div className="md:w-1/2 p-6 sm:p-8 flex flex-col justify-between space-y-6">
-          <div className="space-y-4">
+        <div className="md:w-1/2 p-6 sm:p-8 max-sm:p-3.5 flex flex-col justify-between space-y-6 max-sm:space-y-3">
+          <div className="space-y-4 max-sm:space-y-2.5">
             {/* Category & Rating */}
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold uppercase text-emerald-600 dark:text-emerald-400 tracking-wider">

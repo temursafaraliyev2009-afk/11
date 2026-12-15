@@ -74,6 +74,7 @@ import {
   readOutboxQueue,
   getPendingOutboxCount,
   reconcileEntityWithCloud,
+  hasPendingStockChangeForProduct,
   readPendingUndoDeletes,
   subscribeOutbox,
   getPendingTombstoneIds
@@ -81,7 +82,16 @@ import {
 import { isMigrationDone, markMigrationDone, migrateStoreDataToCloud } from '../utils/localToCloudMigration';
 import { validatePromotionDraft } from '../utils/promotionUtils';
 import { calculateProductDiscountPricing, normalizeDiscountPercent } from '../utils/discountUtils';
-import { roundStockQty } from '../utils/weightUtils';
+import {
+  roundStockQty,
+  isGramUnit,
+  isGramUnitProduct,
+  resolveProductUnitWeightGrams,
+  getProductTotalGrams,
+  applyGramUnitStockDelta,
+  formatGramUnitDualQty,
+  formatDecimalCommaUZ
+} from '../utils/weightUtils';
 import { getDefaultStockThresholds, resolveProductStatus } from '../utils/stockThresholdUtils';
 import { ORDER_STATUS, normalizeOrderStatus, isOrderOnTheWay, isOrderDelivered } from '../utils/orderStatusUtils';
 import {
@@ -696,6 +706,7 @@ export const StoreProvider = ({ children }) => {
 
   const [storesHydrated, setStoresHydrated] = useState(() => !isSupabaseConfigured || !currentUserId || !isValidUUID(currentUserId));
   const [cloudHydrationStatus, setCloudHydrationStatus] = useState('idle');
+  const [cloudErrors, setCloudErrors] = useState({});
   const [pendingSyncCount, setPendingSyncCount] = useState(() => getPendingOutboxCount(currentUserId, activeStoreId));
 
   // Sync state when currentUserId or currentUserEmail changes (account switch, new login, logout)
@@ -1360,6 +1371,7 @@ export const StoreProvider = ({ children }) => {
             newStock: op.payload?.newStock,
             status: op.payload?.status || null,
             storeType: op.payload?.storeType || null,
+            product: op.payload?.product || null,
             opId: op.opId
           });
         }
@@ -1628,6 +1640,7 @@ export const StoreProvider = ({ children }) => {
       entityPendingLoadRef.current = { scope: null, loaded: {} };
       ensuredStoreIdsRef.current.clear();
       setCloudHydrationStatus('idle');
+      setCloudErrors({});
       return;
     }
 
@@ -1638,7 +1651,7 @@ export const StoreProvider = ({ children }) => {
 
     // 1. Mahalliy xotiradan yuklash + Outbox dagi hali tasdiqlanmagan o'zgarishlarni qo'llash (F5 da yo'qolmasligi uchun)
     const rawProducts = getScopedStoreData(getProductsKey, PRODUCTS_KEY, sId, currentStore) || [];
-    const initialProducts = reconcileEntityWithCloud(currentUserId, sId, 'products', rawProducts, rawProducts);
+    const initialProducts = reconcileEntityWithCloud(currentUserId, sId, 'products', rawProducts, rawProducts, { source: 'local' });
     productsRef.current = initialProducts;
     setProducts(initialProducts);
 
@@ -1732,6 +1745,7 @@ export const StoreProvider = ({ children }) => {
     // ── SUPABASE CLOUD LOAD + OUTBOX FLUSH ──────────────────────────────────
     if (isSupabaseConfigured && sId && !authUser?.isOfflineFallback && isValidUUID(currentUserId)) {
       setCloudHydrationStatus('loading');
+      setCloudErrors({});
       (async () => {
         try {
           const hasJwt = await hasValidCloudJwtSession();
@@ -1808,16 +1822,19 @@ export const StoreProvider = ({ children }) => {
           applyCloudEntity('activities', cloud.activities, (a, b) => (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0));
 
           const hasCloudErrors = cloud.errors && Object.values(cloud.errors).some(Boolean);
+          setCloudErrors(cloud?.errors || {});
           setCloudHydrationStatus(hasCloudErrors ? 'error' : 'ready');
           setLastSyncTime(formatSyncTimeLabel());
         } catch (err) {
           if (!cancelled) {
+            setCloudErrors({ general: err?.message || 'Bulutdan ma’lumotlarni yuklashda xatolik yuz berdi' });
             setCloudHydrationStatus('error');
             console.warn('[StoreContext] Cloud ma\'lumotlarini yuklashda xato:', err?.message || err);
           }
         }
       })();
     } else {
+      setCloudErrors({});
       setCloudHydrationStatus('ready');
     }
 
@@ -1859,14 +1876,28 @@ export const StoreProvider = ({ children }) => {
         if (!meta) return;
 
         const curUid = activeUserIdRef.current;
+        let effectiveRow = row;
         // Agar shu yozuv bo'yicha mahalliy outboxda hali tasdiqlanmagan amal bo'lsa, Realtime uni ustiga yozmasin
         if (curUid) {
-          const hasPendingForRow = readOutboxQueue(curUid).some(
-            op => op.storeId === sId && op.entity === entity && String(op.recordId) === String(row.id) && !op.terminalError
-          );
-          if (hasPendingForRow) return;
           const tombstones = getPendingTombstoneIds(curUid, sId, entity);
           if (tombstones.has(String(row.id))) return;
+
+          if (entity === 'products') {
+            const pendingState = hasPendingStockChangeForProduct(curUid, sId, row.id);
+            if (pendingState.hasStockChange || pendingState.hasMetadataUpsert) {
+              // Hozir outbox serverga yuborilayotgan bo'lsa (echo) yoki delete kelsa lokal holatni ustidan bosmaymiz
+              if ((flushLockRef.current && pendingState.hasStockChange) || eventType === 'DELETE') return;
+              // Offline navbatdagi narx/nom yoki savdo/stock o'zgarishlarini serverdan kelgan yangi row ustiga qo'llaymiz
+              const reconciledRows = reconcileEntityWithCloud(curUid, sId, 'products', [row], meta.ref.current, { source: 'cloud' });
+              if (reconciledRows.length === 0) return;
+              effectiveRow = reconciledRows[0];
+            }
+          } else {
+            const hasPendingForRow = readOutboxQueue(curUid).some(
+              op => op.storeId === sId && op.entity === entity && String(op.recordId) === String(row.id) && !op.terminalError
+            );
+            if (hasPendingForRow) return;
+          }
         }
 
         const applyRT = (updater) => {
@@ -1877,13 +1908,21 @@ export const StoreProvider = ({ children }) => {
         };
 
         if (eventType === 'DELETE') {
-          applyRT(prev => prev.filter(item => item.id !== row.id));
+          applyRT(prev => prev.filter(item => item.id !== effectiveRow.id));
         } else {
           applyRT(prev => {
-            const idx = prev.findIndex(item => item.id === row.id);
+            const idx = prev.findIndex(item => item.id === effectiveRow.id);
             return idx >= 0
-              ? prev.map(item => (item.id === row.id ? { ...item, ...row } : item))
-              : [row, ...prev];
+              ? prev.map(item => {
+                  if (item.id !== effectiveRow.id) return item;
+                  const merged = { ...item, ...effectiveRow };
+                  // Serverdan kelgan yangi mahsulotda stockGrams olib tashlangan/o'zgargan bo'lsa eski lokal stockGrams qolib ketmasin
+                  if (entity === 'products' && !Object.prototype.hasOwnProperty.call(effectiveRow, 'stockGrams')) {
+                    delete merged.stockGrams;
+                  }
+                  return merged;
+                })
+              : [effectiveRow, ...prev];
           });
         }
       });
@@ -2451,6 +2490,13 @@ export const StoreProvider = ({ children }) => {
       minStock: lowStockThreshold,
       discountPercent: normalizeDiscountPercent(productData.discountPercent)
     };
+    if (isGramUnit(newProduct.unit)) {
+      newProduct.unitWeightGrams = resolveProductUnitWeightGrams(productData.unitWeightGrams);
+      newProduct.stockGrams = Math.max(0, Math.round((Number(newProduct.stock) || 0) * newProduct.unitWeightGrams * 1000) / 1000);
+    } else {
+      delete newProduct.unitWeightGrams;
+      delete newProduct.stockGrams;
+    }
     newProduct.status = resolveProductStatus(newProduct, resolvedStoreType);
 
     setAndPersistEntity('products', prev => [newProduct, ...prev]);
@@ -2464,10 +2510,17 @@ export const StoreProvider = ({ children }) => {
     });
 
     const discText = newProduct.discountPercent > 0 ? ` | Chegirma: −${newProduct.discountPercent}%` : '';
+    const isGramNewProd = isGramUnitProduct(newProduct);
+    const stockLogText = isGramNewProd
+      ? formatGramUnitDualQty(newProduct.stock, newProduct.stock * newProduct.unitWeightGrams)
+      : `${formatNumberUZS(newProduct.stock)} ${newProduct.unit}`;
+    const unitWeightLogText = isGramNewProd
+      ? ` | 1 dona og‘irligi: ${formatDecimalCommaUZ(newProduct.unitWeightGrams, 3)} gramm`
+      : '';
     logActivity(
       userName,
       `Yangi mahsulot qo‘shildi: ${newProduct.name}`,
-      `Narx: ${formatMoneyUZS(newProduct.price)} | Tannarx: ${formatMoneyUZS(newProduct.costPrice)} | Qoldiq: ${formatNumberUZS(newProduct.stock)} ${newProduct.unit} | Miqdor hisobi: Kam ≤ ${formatNumberUZS(newProduct.lowStockThreshold)}, Yetarli ≥ ${formatNumberUZS(newProduct.sufficientStockThreshold)}${discText}`,
+      `Narx: ${formatMoneyUZS(newProduct.price)} | Tannarx: ${formatMoneyUZS(newProduct.costPrice)} | Qoldiq: ${stockLogText}${unitWeightLogText} | Miqdor hisobi: Kam ≤ ${formatNumberUZS(newProduct.lowStockThreshold)}, Yetarli ≥ ${formatNumberUZS(newProduct.sufficientStockThreshold)}${discText}`,
       'Ombor',
       {
         actionType: 'create',
@@ -2479,6 +2532,7 @@ export const StoreProvider = ({ children }) => {
           name: newProduct.name,
           category: newProduct.category,
           unit: newProduct.unit,
+          ...(isGramNewProd ? { unitWeightGrams: newProduct.unitWeightGrams } : {}),
           price: newProduct.price,
           costPrice: newProduct.costPrice,
           stock: newProduct.stock,
@@ -2519,6 +2573,13 @@ export const StoreProvider = ({ children }) => {
     if ('sufficientStockThreshold' in updates && updates.sufficientStockThreshold !== undefined && updates.sufficientStockThreshold !== '' && Number.isFinite(Number(updates.sufficientStockThreshold))) {
       updatedTarget.sufficientStockThreshold = Math.max(0, Number(updates.sufficientStockThreshold));
     }
+    if (isGramUnit(updatedTarget.unit)) {
+      updatedTarget.unitWeightGrams = resolveProductUnitWeightGrams(
+        'unitWeightGrams' in updates ? updates.unitWeightGrams : updatedTarget.unitWeightGrams
+      );
+    } else {
+      delete updatedTarget.unitWeightGrams;
+    }
     updatedTarget.status = resolveProductStatus(updatedTarget, resolvedStoreType);
     const diffInfo = buildProductDiffDetails(target, updatedTarget, reason);
 
@@ -2531,12 +2592,30 @@ export const StoreProvider = ({ children }) => {
       roundStockQty(Number(updates.stock)) !== oldStock;
     const stockDelta = hasEditedStock ? Number((roundStockQty(Number(updates.stock)) - oldStock).toFixed(6)) : 0;
 
+    if (isGramUnit(updatedTarget.unit)) {
+      const nextStockNum = roundStockQty(Number(updatedTarget.stock) || 0);
+      const unitWeightChanged =
+        'unitWeightGrams' in updates &&
+        resolveProductUnitWeightGrams(target.unitWeightGrams) !== updatedTarget.unitWeightGrams;
+      if (hasEditedStock || unitWeightChanged || target.stockGrams === undefined || target.stockGrams === null) {
+        updatedTarget.stockGrams = Math.max(0, Math.round(nextStockNum * updatedTarget.unitWeightGrams * 1000) / 1000);
+      } else {
+        updatedTarget.stockGrams = getProductTotalGrams(target, updatedTarget.unitWeightGrams);
+      }
+    } else {
+      delete updatedTarget.stockGrams;
+    }
+
     setAndPersistEntity('products', curList.map(p => (p.id === id ? updatedTarget : p)));
 
+    const stockDeltaGrams = isGramUnit(updatedTarget.unit) && hasEditedStock
+      ? Number((updatedTarget.stockGrams - getProductTotalGrams(target, updatedTarget.unitWeightGrams)).toFixed(3))
+      : 0;
     const upsertPayload = {
       record: updatedTarget,
       preserveServerStock: true,
-      ...(hasEditedStock && stockDelta !== 0 ? { stockDelta } : {})
+      ...(hasEditedStock && stockDelta !== 0 ? { stockDelta } : {}),
+      ...(hasEditedStock && stockDeltaGrams !== 0 ? { stockDeltaGrams } : {})
     };
     const syncRes = await dispatchCloudOp({
       storeId: updatedTarget.storeId || currentStoreRef.current?.id,
@@ -2567,12 +2646,21 @@ export const StoreProvider = ({ children }) => {
     const target = curList.find(p => p.id === id);
     if (!target) return null;
 
+    const isGramTarget = isGramUnitProduct(target);
+    const targetUnitWeight = isGramTarget ? resolveProductUnitWeightGrams(target) : null;
+    const gramAdjust = isGramTarget ? applyGramUnitStockDelta(target, (Number(delta) || 0) * targetUnitWeight) : null;
     const oldStock = Number(target.stock) || 0;
-    const newStock = roundStockQty(Math.max(0, oldStock + delta));
+    const newStock = isGramTarget ? gramAdjust.newStock : roundStockQty(Math.max(0, oldStock + delta));
     const status = resolveProductStatus({ ...target, stock: newStock }, target.storeType || currentStoreRef.current?.type || storeType);
-    const updatedTarget = { ...target, stock: newStock, status, updatedAt: new Date().toISOString() };
+    const updatedTarget = {
+      ...target,
+      stock: newStock,
+      ...(isGramTarget ? { stockGrams: gramAdjust.newGrams } : {}),
+      status,
+      updatedAt: new Date().toISOString()
+    };
     const unit = target.unit || 'dona';
-    const actualDiff = Number((newStock - oldStock).toFixed(6));
+    const actualDiff = isGramTarget ? gramAdjust.stockDelta : Number((newStock - oldStock).toFixed(6));
 
     setAndPersistEntity('products', curList.map(p => (p.id === id ? updatedTarget : p)));
 
@@ -2583,14 +2671,24 @@ export const StoreProvider = ({ children }) => {
       recordId: id,
       payload: {
         delta: actualDiff,
+        ...(isGramTarget ? { deltaGrams: Number((gramAdjust.newGrams - gramAdjust.oldGrams).toFixed(3)), newStockGrams: gramAdjust.newGrams } : {}),
         newStock: updatedTarget.stock,
+        product: updatedTarget,
         status,
         storeType: target.storeType || currentStoreRef.current?.type || storeType
       }
     });
 
     const isIncrease = actualDiff >= 0;
-    const diffLabel = `${isIncrease ? '+' : '−'}${formatNumberUZS(Math.abs(actualDiff))} ${unit}`;
+    const oldStockDisplay = isGramTarget
+      ? formatGramUnitDualQty(oldStock, gramAdjust.oldGrams)
+      : `${formatNumberUZS(oldStock)} ${unit}`;
+    const newStockDisplay = isGramTarget
+      ? formatGramUnitDualQty(newStock, gramAdjust.newGrams)
+      : `${formatNumberUZS(newStock)} ${unit}`;
+    const diffLabel = isGramTarget
+      ? `${isIncrease ? '+' : '−'}${formatGramUnitDualQty(Math.abs(actualDiff), Math.abs(gramAdjust.newGrams - gramAdjust.oldGrams))}`
+      : `${isIncrease ? '+' : '−'}${formatNumberUZS(Math.abs(actualDiff))} ${unit}`;
     const actionLabel = isIncrease
       ? `Ombor qoldig‘i oshirildi: ${target.name}`
       : `Ombor qoldig‘i kamaytirildi: ${target.name}`;
@@ -2599,7 +2697,7 @@ export const StoreProvider = ({ children }) => {
     logActivity(
       userName,
       actionLabel,
-      `Oldingi qoldiq: ${formatNumberUZS(oldStock)} ${unit} | O‘zgarish: ${diffLabel} | Yangi qoldiq: ${formatNumberUZS(newStock)} ${unit}${reasonText}`,
+      `Oldingi qoldiq: ${oldStockDisplay} | O‘zgarish: ${diffLabel} | Yangi qoldiq: ${newStockDisplay}${reasonText}`,
       'Ombor',
       {
         actionType: 'stock',
@@ -2613,8 +2711,8 @@ export const StoreProvider = ({ children }) => {
           {
             field: 'stock',
             label: 'Ombor qoldig‘i',
-            before: `${formatNumberUZS(oldStock)} ${unit}`,
-            after: `${formatNumberUZS(newStock)} ${unit}`,
+            before: oldStockDisplay,
+            after: newStockDisplay,
             diff: diffLabel
           }
         ],
@@ -2679,16 +2777,28 @@ export const StoreProvider = ({ children }) => {
     const hasItemsArray = Array.isArray(saleData?.items) && saleData.items.length > 0;
     let normalizedItems = null;
     let stockDeltaMap = new Map();
+    let gramDeltaMap = new Map();
 
     if (hasItemsArray) {
       normalizedItems = saleData.items.map((item) => {
         const matchedProd = item.productId ? latestProducts.find(p => p.id === item.productId) : null;
         const isWeighted = item.isWeighted === true;
-        const qty = isWeighted ? roundStockQty(item.qty) : Math.floor(Number(item.qty));
-        if (!Number.isFinite(qty) || (isWeighted ? qty <= 0 : qty < 1)) {
+        const itemUnit = item.unit || matchedProd?.unit || 'dona';
+        const isGramUnitSale = !isWeighted && (item.isGramUnitSale === true || isGramUnit(itemUnit));
+        const isFractionalQty = isWeighted || isGramUnitSale;
+        const qty = isFractionalQty ? roundStockQty(item.qty) : Math.floor(Number(item.qty));
+        if (!Number.isFinite(qty) || (isFractionalQty ? qty <= 0 : qty < 1)) {
           throw new Error(`"${item.productName || item.product || 'Mahsulot'}" miqdori kamida 1 bo‘lishi kerak.`);
         }
         const isBonus = item.isBonus === true;
+        const resolvedUnitWeight = isGramUnitSale
+          ? resolveProductUnitWeightGrams(item.unitWeightGrams ?? matchedProd?.unitWeightGrams)
+          : null;
+        const resolvedSoldGrams = isGramUnitSale
+          ? (item.soldGrams !== undefined && item.soldGrams !== null
+            ? Number(item.soldGrams) || 0
+            : Math.round(qty * resolvedUnitWeight))
+          : null;
         const matchedDiscPct = !isBonus ? normalizeDiscountPercent(item.discountPercent ?? matchedProd?.discountPercent) : 0;
         const baseOriginalPrice = !isBonus
           ? Math.max(0, Math.round(Number(item.originalPrice ?? matchedProd?.price ?? item.price ?? 0) || 0))
@@ -2715,26 +2825,35 @@ export const StoreProvider = ({ children }) => {
         }
         if (item.productId && !saleData.isDebtCollection) {
           stockDeltaMap.set(item.productId, roundStockQty((stockDeltaMap.get(item.productId) || 0) + qty));
+          if (isGramUnitSale && resolvedSoldGrams > 0) {
+            gramDeltaMap.set(item.productId, Math.round(((gramDeltaMap.get(item.productId) || 0) + resolvedSoldGrams) * 1000) / 1000);
+          }
         }
         return {
           slotNumber: item.slotNumber || undefined,
           productId: item.productId || null,
           productName: item.productName || item.product || matchedProd?.name || 'Mahsulot',
           emoji: item.emoji || matchedProd?.emoji || '📦',
-          unit: item.unit || matchedProd?.unit || 'dona',
+          unit: itemUnit,
           qty,
           ...(isWeighted ? {
             isWeighted: true,
             weightGrams: Number(item.weightGrams) || Math.round(qty * 1000),
             pricePerKg: isBonus ? 0 : (Number(item.pricePerKg ?? matchedProd?.price ?? 0) || 0)
           } : {}),
+          ...(isGramUnitSale ? {
+            isGramUnitSale: true,
+            soldGrams: resolvedSoldGrams,
+            unitWeightGrams: resolvedUnitWeight,
+            unitStandardPrice: isBonus ? 0 : (Number(item.unitStandardPrice ?? matchedProd?.price ?? price ?? 0) || 0)
+          } : {}),
           price,
           total: itemTotal,
           ...(!isBonus && matchedDiscPct > 0 ? {
             originalPrice: baseOriginalPrice,
             discountPercent: matchedDiscPct,
-            discountAmount: Math.max(0, isWeighted ? (baseOriginalPrice - itemTotal) : (baseOriginalPrice - price)),
-            discountedPrice: isWeighted ? itemTotal : price
+            discountAmount: Math.max(0, isFractionalQty ? (baseOriginalPrice - itemTotal) : (baseOriginalPrice - price)),
+            discountedPrice: isFractionalQty ? itemTotal : price
           } : {}),
           costPrice: itemCostPrice,
           costStatus: itemCostStatus,
@@ -2764,6 +2883,9 @@ export const StoreProvider = ({ children }) => {
     } else if (saleData.productId && !saleData.isDebtCollection) {
       const qty = Number(saleData.qty) !== undefined ? Number(saleData.qty) : 1;
       stockDeltaMap.set(saleData.productId, qty);
+      if (saleData.isGramUnitSale && Number(saleData.soldGrams) > 0) {
+        gramDeltaMap.set(saleData.productId, Math.round(Number(saleData.soldGrams) * 1000) / 1000);
+      }
     }
 
     let costPrice = null;
@@ -2830,6 +2952,13 @@ export const StoreProvider = ({ children }) => {
             weightGrams: Number(summaryBasis[0].weightGrams) || Math.round(summaryBasis[0].qty * 1000),
             pricePerKg: Number(summaryBasis[0].pricePerKg) || 0
           };
+        } else if (summaryBasis[0].isGramUnitSale) {
+          summaryWeightMeta = {
+            isGramUnitSale: true,
+            soldGrams: Number(summaryBasis[0].soldGrams) || 0,
+            unitWeightGrams: resolveProductUnitWeightGrams(summaryBasis[0].unitWeightGrams),
+            unitStandardPrice: Number(summaryBasis[0].unitStandardPrice ?? summaryPrice) || 0
+          };
         }
         if (Number(summaryBasis[0].discountPercent) > 0) {
           summaryDiscountMeta = {
@@ -2893,17 +3022,22 @@ export const StoreProvider = ({ children }) => {
       const nextProducts = latestProducts.map(p => {
         const deductQty = stockDeltaMap.get(p.id);
         if (!deductQty) return p;
+        const isGramProd = isGramUnitProduct(p);
+        const deductGrams = isGramProd ? gramDeltaMap.get(p.id) : null;
+        const gramRes = (isGramProd && deductGrams > 0) ? applyGramUnitStockDelta(p, -deductGrams) : null;
         const oldStock = Number(p.stock) || 0;
-        const newStock = roundStockQty(Math.max(0, oldStock - deductQty));
-        const resolvedTargetType = p.storeType || targetStore?.type || storeType;
+        const newStock = gramRes ? gramRes.newStock : roundStockQty(Math.max(0, oldStock - deductQty));
+        const effectiveDelta = gramRes ? gramRes.stockDelta : -deductQty;
+        const resolvedTargetType = p.storeType || currentStoreRef.current?.type || storeType;
         const status = resolveProductStatus({ ...p, stock: newStock }, resolvedTargetType);
         stockSyncTargets.push({
           id: p.id,
-          delta: -deductQty,
+          delta: effectiveDelta,
+          ...(gramRes ? { deltaGrams: Number((gramRes.newGrams - gramRes.oldGrams).toFixed(3)), newStockGrams: gramRes.newGrams } : {}),
           newStock,
           status,
           storeType: resolvedTargetType,
-          product: p,
+          product: gramRes ? { ...p, stockGrams: gramRes.newGrams } : p,
           opId: `sale_create:${newSale.id}:${p.id}`
         });
         stockChangeDetails.push({
@@ -2911,9 +3045,17 @@ export const StoreProvider = ({ children }) => {
           name: p.name,
           oldStock,
           newStock,
-          unit: p.unit || 'dona'
+          ...(gramRes ? { oldGrams: gramRes.oldGrams, newGrams: gramRes.newGrams } : {}),
+          unit: p.unit || 'dona',
+          ...(isGramProd ? { unitWeightGrams: resolveProductUnitWeightGrams(p) } : {})
         });
-        return { ...p, stock: newStock, status, updatedAt: now.toISOString() };
+        return {
+          ...p,
+          stock: newStock,
+          ...(gramRes ? { stockGrams: gramRes.newGrams } : {}),
+          status,
+          updatedAt: now.toISOString()
+        };
       });
       if (stockSyncTargets.length > 0) {
         setAndPersistEntity('products', nextProducts);
@@ -3002,27 +3144,40 @@ export const StoreProvider = ({ children }) => {
     try {
       if (canRestoreStock) {
         const restoreMap = new Map();
+        const restoreGramsMap = new Map();
         if (Array.isArray(s.items) && s.items.length > 0) {
           s.items.forEach((it) => {
             if (it?.productId) {
               const rawQ = Number(it.qty) || 0;
-              const q = (it.isWeighted || (rawQ > 0 && rawQ < 1)) ? roundStockQty(rawQ) : Math.floor(rawQ);
+              const q = (it.isWeighted || it.isGramUnitSale || (rawQ > 0 && rawQ % 1 !== 0)) ? roundStockQty(rawQ) : Math.floor(rawQ);
               if (q > 0) restoreMap.set(it.productId, roundStockQty((restoreMap.get(it.productId) || 0) + q));
+              if (it.isGramUnitSale) {
+                const g = Number(it.soldGrams) || Math.round(rawQ * resolveProductUnitWeightGrams(it.unitWeightGrams));
+                if (g > 0) restoreGramsMap.set(it.productId, Math.round(((restoreGramsMap.get(it.productId) || 0) + g) * 1000) / 1000);
+              }
             }
           });
         } else {
           if (s.productId) {
             const rawQ = Number(s.qty) || 0;
-            const q = (s.isWeighted || (rawQ > 0 && rawQ < 1)) ? roundStockQty(rawQ) : Math.floor(rawQ);
+            const q = (s.isWeighted || s.isGramUnitSale || (rawQ > 0 && rawQ % 1 !== 0)) ? roundStockQty(rawQ) : Math.floor(rawQ);
             if (q > 0) restoreMap.set(s.productId, roundStockQty((restoreMap.get(s.productId) || 0) + q));
+            if (s.isGramUnitSale) {
+              const g = Number(s.soldGrams) || Math.round(rawQ * resolveProductUnitWeightGrams(s.unitWeightGrams));
+              if (g > 0) restoreGramsMap.set(s.productId, Math.round(((restoreGramsMap.get(s.productId) || 0) + g) * 1000) / 1000);
+            }
           }
           if (Array.isArray(s.bonusItems)) {
             s.bonusItems.forEach((b) => {
               const bProdId = b?.bonusProductId || b?.productId;
               const rawBQ = Number(b?.qty || b?.bonusQty) || 0;
-              const bQty = (b?.isWeighted || (rawBQ > 0 && rawBQ < 1)) ? roundStockQty(rawBQ) : Math.floor(rawBQ);
+              const bQty = (b?.isWeighted || b?.isGramUnitSale || (rawBQ > 0 && rawBQ % 1 !== 0)) ? roundStockQty(rawBQ) : Math.floor(rawBQ);
               if (bProdId && bQty > 0) {
                 restoreMap.set(bProdId, roundStockQty((restoreMap.get(bProdId) || 0) + bQty));
+                if (b?.isGramUnitSale) {
+                  const bg = Number(b.soldGrams) || Math.round(rawBQ * resolveProductUnitWeightGrams(b.unitWeightGrams));
+                  if (bg > 0) restoreGramsMap.set(bProdId, Math.round(((restoreGramsMap.get(bProdId) || 0) + bg) * 1000) / 1000);
+                }
               }
             });
           }
@@ -3032,27 +3187,41 @@ export const StoreProvider = ({ children }) => {
           const nextProducts = prevProducts.map((p) => {
             const addQty = restoreMap.get(p.id);
             if (!addQty) return p;
+            const isGramRestore = isGramUnitProduct(p);
+            const restoreUnitW = isGramRestore ? resolveProductUnitWeightGrams(p) : null;
+            const addGrams = isGramRestore
+              ? (restoreGramsMap.get(p.id) || Math.round(addQty * restoreUnitW * 1000) / 1000)
+              : 0;
+            const gramRes = (isGramRestore && addGrams > 0) ? applyGramUnitStockDelta(p, addGrams) : null;
             const oldStock = Number(p.stock) || 0;
-            const newStock = roundStockQty(Math.max(0, oldStock + addQty));
+            const newStock = gramRes ? gramRes.newStock : roundStockQty(Math.max(0, oldStock + addQty));
+            const effectiveDelta = gramRes ? gramRes.stockDelta : addQty;
             const resolvedTargetType = p.storeType || currentStoreRef.current?.type || storeType;
             const prodStatus = resolveProductStatus({ ...p, stock: newStock }, resolvedTargetType);
             stockUpdates.push({
               id: p.id,
-              delta: addQty,
+              delta: effectiveDelta,
+              ...(gramRes ? { deltaGrams: Number((gramRes.newGrams - gramRes.oldGrams).toFixed(3)), newStockGrams: gramRes.newGrams } : {}),
               newStock,
               status: prodStatus,
               storeType: resolvedTargetType,
-              product: p,
+              product: gramRes ? { ...p, stockGrams: gramRes.newGrams } : p,
               opId: `sale_cancel:${id}:${p.id}`
             });
             restoredStockChanges.push({
               field: 'stock',
               label: `Omborga qaytarildi (${p.name})`,
-              before: `${formatNumberUZS(oldStock)} ${p.unit || 'dona'}`,
-              after: `${formatNumberUZS(newStock)} ${p.unit || 'dona'}`,
-              diff: `+${formatNumberUZS(addQty)} ${p.unit || 'dona'}`
+              before: isGramRestore ? formatGramUnitDualQty(oldStock, gramRes ? gramRes.oldGrams : oldStock * restoreUnitW) : `${formatNumberUZS(oldStock)} ${p.unit || 'dona'}`,
+              after: isGramRestore ? formatGramUnitDualQty(newStock, gramRes ? gramRes.newGrams : newStock * restoreUnitW) : `${formatNumberUZS(newStock)} ${p.unit || 'dona'}`,
+              diff: isGramRestore ? `+${formatGramUnitDualQty(addQty, addGrams)}` : `+${formatNumberUZS(addQty)} ${p.unit || 'dona'}`
             });
-            return { ...p, stock: newStock, status: prodStatus, updatedAt: nowIso };
+            return {
+              ...p,
+              stock: newStock,
+              ...(gramRes ? { stockGrams: gramRes.newGrams } : {}),
+              status: prodStatus,
+              updatedAt: nowIso
+            };
           });
           if (stockUpdates.length > 0) {
             setAndPersistEntity('products', nextProducts);
@@ -3986,7 +4155,7 @@ export const StoreProvider = ({ children }) => {
       updateUserRoleInSystem(authUser.id, "Do‘kon egasi");
       if (authUser.email) updateUserRoleInSystem(authUser.email, "Do‘kon egasi");
       if (updateUserProfile) {
-        updateUserProfile({ role: "Do‘kon egasi" });
+        updateUserProfile({ role: "Do‘kon egasi" }, { syncAuthMetadata: false });
       }
     }
 
@@ -4162,7 +4331,7 @@ export const StoreProvider = ({ children }) => {
       updateUserRoleInSystem(authUser.id, "Foydalanuvchi");
       if (authUser.email) updateUserRoleInSystem(authUser.email, "Foydalanuvchi");
       if (updateUserProfile) {
-        updateUserProfile({ role: "Foydalanuvchi" });
+        updateUserProfile({ role: "Foydalanuvchi" }, { syncAuthMetadata: false });
       }
     }
   };
@@ -5262,6 +5431,7 @@ export const StoreProvider = ({ children }) => {
           return;
         }
         const cloud = await loadStoreData(sId);
+        setCloudErrors(cloud?.errors || {});
         if (activeStoreIdRef.current === sId && activeUserIdRef.current === uid) {
           const apply = (entity, list, sortFn = null) => {
             if (!Array.isArray(list)) return;
@@ -5580,16 +5750,18 @@ export const StoreProvider = ({ children }) => {
 
   // Profil va tizimdagi rolni avtomatik va xavfsiz sinxronlash (Talab 1, 2, 5)
   useEffect(() => {
-    if (!authUser?.id) return;
+    if (!authUser?.id || !storesHydrated || cloudHydrationStatus === 'loading') return;
+
+    const normalizeRole = (r) => (typeof r === 'string' ? r.trim().replace(/['`’‘]/g, '‘') : '');
 
     if (isEmployee) {
       if (currentEmpRecord || currentStore?.isEmployeeStore || currentStore?.role === 'Xodim') {
         const targetRole = currentEmpRecord?.role || 'Xodim';
-        if (authUser.role !== targetRole) {
+        if (normalizeRole(authUser.role) !== normalizeRole(targetRole)) {
           updateUserRoleInSystem(authUser.id, targetRole);
           if (authUser.email) updateUserRoleInSystem(authUser.email, targetRole);
           if (updateUserProfile) {
-            updateUserProfile({ role: targetRole });
+            updateUserProfile({ role: targetRole }, { syncAuthMetadata: false });
           }
         }
       }
@@ -5598,15 +5770,15 @@ export const StoreProvider = ({ children }) => {
 
     if (isOwner) {
       const targetRole = activeEmployees.length > 0 ? "Do‘kon egasi" : "Foydalanuvchi";
-      if (authUser.role !== targetRole) {
+      if (normalizeRole(authUser.role) !== normalizeRole(targetRole)) {
         updateUserRoleInSystem(authUser.id, targetRole);
         if (authUser.email) updateUserRoleInSystem(authUser.email, targetRole);
         if (updateUserProfile) {
-          updateUserProfile({ role: targetRole });
+          updateUserProfile({ role: targetRole }, { syncAuthMetadata: false });
         }
       }
     }
-  }, [authUser?.id, authUser?.email, authUser?.role, isOwner, isEmployee, activeEmployees.length, currentEmpRecord]);
+  }, [authUser?.id, authUser?.email, authUser?.role, isOwner, isEmployee, activeEmployees.length, currentEmpRecord, currentStore?.isEmployeeStore, currentStore?.role, storesHydrated, cloudHydrationStatus, updateUserProfile]);
 
   // 5. OWNER — EMPLOYEE ACTIVE STORE REAL-TIME SYNCHRONIZATION
   const effectiveOwnerId = useMemo(() => {
@@ -5727,7 +5899,7 @@ export const StoreProvider = ({ children }) => {
       updateUserRoleInSystem(currentUserId, 'Foydalanuvchi');
       if (currentUserEmail) updateUserRoleInSystem(currentUserEmail, 'Foydalanuvchi');
       if (updateUserProfile) {
-        updateUserProfile({ role: 'Foydalanuvchi' });
+        updateUserProfile({ role: 'Foydalanuvchi' }, { syncAuthMetadata: false });
       }
     }
 
@@ -5788,15 +5960,17 @@ export const StoreProvider = ({ children }) => {
     let syncTimer = null;
     let invChannel = null;
 
-    const scheduleMailSync = () => {
+    const scheduleMailSync = (forceSync = false) => {
       if (syncTimer) clearTimeout(syncTimer);
       syncTimer = setTimeout(async () => {
         if (!active || !authUserRef.current || authUserRef.current?.isOfflineFallback) return;
         const hasJwt = await hasValidCloudJwtSession();
         if (!active || !hasJwt) return;
-        getUserMailMessagesAsync(authUserRef.current, { silent: false }).catch(() => {});
+        getUserMailMessagesAsync(authUserRef.current, { silent: false, force: forceSync }).catch(() => {});
       }, 150);
     };
+
+    const handleWindowFocus = () => scheduleMailSync(false);
 
     hasValidCloudJwtSession().then((hasJwt) => {
       if (!active || !hasJwt) return;
@@ -5829,18 +6003,18 @@ export const StoreProvider = ({ children }) => {
             } else if (newRow && newRow.id) {
               syncSingleInvitationRowToLocalStorage(newRow, { silent: false });
             }
-            scheduleMailSync();
+            scheduleMailSync(true);
           }
         )
         .subscribe();
     }).catch(() => {});
 
-    window.addEventListener('focus', scheduleMailSync);
+    window.addEventListener('focus', handleWindowFocus);
 
     return () => {
       active = false;
       if (syncTimer) clearTimeout(syncTimer);
-      window.removeEventListener('focus', scheduleMailSync);
+      window.removeEventListener('focus', handleWindowFocus);
       if (invChannel) {
         try { supabase.removeChannel(invChannel); } catch (e) {}
       }
@@ -6214,6 +6388,7 @@ export const StoreProvider = ({ children }) => {
         syncNow,
         storesHydrated,
         cloudHydrationStatus,
+        cloudErrors,
         pendingSyncCount,
         commitPendingDelete,
         searchTargetItem,

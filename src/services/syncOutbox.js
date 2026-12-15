@@ -11,6 +11,7 @@ const TOMBSTONE_PREFIX = 'savatchi_sync_tombstones_';
 const PENDING_UNDO_PREFIX = 'savatchi_pending_undo_deletes_';
 
 import { resolveProductStatus } from '../utils/stockThresholdUtils.js';
+import { isGramUnit, applyGramUnitStockDelta } from '../utils/weightUtils.js';
 
 const _listeners = new Set();
 
@@ -216,6 +217,8 @@ export function enqueueOutboxOp({
       let hasQueuedCreateUpsert = false;
       let preservedStockDelta = 0;
       let hasPreservedStockDelta = false;
+      let preservedStockDeltaGrams = 0;
+      let hasPreservedStockDeltaGrams = false;
       queue = queue.filter(op => {
         const sameTarget = op.storeId === storeId && op.entity === entity && String(op.recordId) === strRecordId;
         if (!sameTarget) return true;
@@ -229,8 +232,16 @@ export function enqueueOutboxOp({
             op.payload?.stockDelta !== null &&
             Number.isFinite(Number(op.payload.stockDelta))
           ) {
-            preservedStockDelta = Number((preservedStockDelta + Number(op.payload.stockDelta)).toFixed(3));
+            preservedStockDelta = Number((preservedStockDelta + Number(op.payload.stockDelta)).toFixed(6));
             hasPreservedStockDelta = true;
+          }
+          if (
+            op.payload?.stockDeltaGrams !== undefined &&
+            op.payload?.stockDeltaGrams !== null &&
+            Number.isFinite(Number(op.payload.stockDeltaGrams))
+          ) {
+            preservedStockDeltaGrams = Math.round((preservedStockDeltaGrams + Number(op.payload.stockDeltaGrams)) * 1000) / 1000;
+            hasPreservedStockDeltaGrams = true;
           }
         }
         return (
@@ -249,17 +260,33 @@ export function enqueueOutboxOp({
           nextOp.payload.isCreate = true;
           nextOp.payload.preserveServerStock = false;
           delete nextOp.payload.stockDelta;
-        } else if (hasPreservedStockDelta) {
-          const ownDelta = (
-            nextOp.payload.stockDelta !== undefined &&
-            nextOp.payload.stockDelta !== null &&
-            Number.isFinite(Number(nextOp.payload.stockDelta))
-          ) ? Number(nextOp.payload.stockDelta) : 0;
-          const totalDelta = Number((preservedStockDelta + ownDelta).toFixed(3));
-          if (totalDelta !== 0) {
-            nextOp.payload.stockDelta = totalDelta;
-          } else {
-            delete nextOp.payload.stockDelta;
+          delete nextOp.payload.stockDeltaGrams;
+        } else {
+          if (hasPreservedStockDelta) {
+            const ownDelta = (
+              nextOp.payload.stockDelta !== undefined &&
+              nextOp.payload.stockDelta !== null &&
+              Number.isFinite(Number(nextOp.payload.stockDelta))
+            ) ? Number(nextOp.payload.stockDelta) : 0;
+            const totalDelta = Number((preservedStockDelta + ownDelta).toFixed(6));
+            if (totalDelta !== 0) {
+              nextOp.payload.stockDelta = totalDelta;
+            } else {
+              delete nextOp.payload.stockDelta;
+            }
+          }
+          if (hasPreservedStockDeltaGrams) {
+            const ownDeltaGrams = (
+              nextOp.payload.stockDeltaGrams !== undefined &&
+              nextOp.payload.stockDeltaGrams !== null &&
+              Number.isFinite(Number(nextOp.payload.stockDeltaGrams))
+            ) ? Number(nextOp.payload.stockDeltaGrams) : 0;
+            const totalDeltaGrams = Math.round((preservedStockDeltaGrams + ownDeltaGrams) * 1000) / 1000;
+            if (totalDeltaGrams !== 0) {
+              nextOp.payload.stockDeltaGrams = totalDeltaGrams;
+            } else {
+              delete nextOp.payload.stockDeltaGrams;
+            }
           }
         }
       }
@@ -314,6 +341,9 @@ export function enqueueOutboxOp({
       let accumulatedDelta = (nextOp.payload?.delta !== undefined && nextOp.payload?.delta !== null && Number.isFinite(Number(nextOp.payload.delta)))
         ? Number(nextOp.payload.delta)
         : null;
+      let accumulatedDeltaGrams = (nextOp.payload?.deltaGrams !== undefined && nextOp.payload?.deltaGrams !== null && Number.isFinite(Number(nextOp.payload.deltaGrams)))
+        ? Number(nextOp.payload.deltaGrams)
+        : null;
       queue = queue.filter(op => {
         const isSameStockOp =
           op.storeId === storeId &&
@@ -322,12 +352,18 @@ export function enqueueOutboxOp({
           op.action === 'updateStock' &&
           !op.terminalError;
         if (isSameStockOp && accumulatedDelta !== null && op.payload?.delta !== undefined && op.payload?.delta !== null && Number.isFinite(Number(op.payload.delta))) {
-          accumulatedDelta = Number((accumulatedDelta + Number(op.payload.delta)).toFixed(3));
+          accumulatedDelta = Number((accumulatedDelta + Number(op.payload.delta)).toFixed(6));
+        }
+        if (isSameStockOp && accumulatedDeltaGrams !== null && op.payload?.deltaGrams !== undefined && op.payload?.deltaGrams !== null && Number.isFinite(Number(op.payload.deltaGrams))) {
+          accumulatedDeltaGrams = Math.round((accumulatedDeltaGrams + Number(op.payload.deltaGrams)) * 1000) / 1000;
         }
         return !isSameStockOp;
       });
       if (accumulatedDelta !== null && nextOp.payload && typeof nextOp.payload === 'object') {
         nextOp.payload.delta = accumulatedDelta;
+      }
+      if (accumulatedDeltaGrams !== null && nextOp.payload && typeof nextOp.payload === 'object') {
+        nextOp.payload.deltaGrams = accumulatedDeltaGrams;
       }
     } else {
       queue = queue.filter(op => !(
@@ -446,17 +482,78 @@ export function getPendingOutboxCount(userId, storeId = null) {
   return queue.filter(op => !op.terminalError && (!storeId || op.storeId === storeId)).length;
 }
 
+const STOCK_MUTATING_ENTITIES = new Set(['sales', 'rentals', 'installments']);
+
+function applyProductStockDeltaEntry(base, entry, fallbackUpdatedAt) {
+  if (!base || !entry) return base;
+  const hasDelta = entry.delta !== undefined && entry.delta !== null && Number.isFinite(Number(entry.delta));
+  const hasDeltaGrams = entry.deltaGrams !== undefined && entry.deltaGrams !== null && Number.isFinite(Number(entry.deltaGrams));
+  const isGramBase = isGramUnit(base.unit);
+  const gramOverlay = (isGramBase && hasDeltaGrams)
+    ? applyGramUnitStockDelta(base, Number(entry.deltaGrams))
+    : null;
+  const newStock = gramOverlay
+    ? gramOverlay.newStock
+    : (hasDelta
+        ? Math.max(0, Number(((Number(base.stock) || 0) + Number(entry.delta)).toFixed(6)))
+        : (entry.newStock !== undefined && entry.newStock !== null && Number.isFinite(Number(entry.newStock))
+            ? Math.max(0, Number(entry.newStock))
+            : Math.max(0, Number(base.stock ?? 0))));
+  const nextGramsPatch = gramOverlay
+    ? { stockGrams: gramOverlay.newGrams }
+    : (isGramBase && entry.newStockGrams !== undefined && entry.newStockGrams !== null && Number.isFinite(Number(entry.newStockGrams))
+        ? { stockGrams: Number(entry.newStockGrams) }
+        : {});
+  const effectiveType = base.storeType || entry.storeType;
+  return {
+    ...base,
+    stock: newStock,
+    ...nextGramsPatch,
+    status: resolveProductStatus({ ...base, stock: newStock }, effectiveType) || entry.status || base.status,
+    updatedAt: fallbackUpdatedAt || base.updatedAt
+  };
+}
+
+export function hasPendingStockChangeForProduct(userId, storeId, productId) {
+  if (!userId || !storeId || !productId) {
+    return { hasStockChange: false, hasMetadataUpsert: false };
+  }
+  const pid = String(productId);
+  const queue = readOutboxQueue(userId).filter(op => op.storeId === storeId && !op.terminalError);
+  let hasStockChange = false;
+  let hasMetadataUpsert = false;
+
+  for (const op of queue) {
+    if (op.entity === 'products' && String(op.recordId) === pid) {
+      if (op.action === 'updateStock') hasStockChange = true;
+      if (op.action === 'upsert') {
+        hasMetadataUpsert = true;
+        if (Number(op.payload?.stockDelta || 0) !== 0 || Number(op.payload?.stockDeltaGrams || 0) !== 0) {
+          hasStockChange = true;
+        }
+      }
+    } else if (STOCK_MUTATING_ENTITIES.has(op.entity) && Array.isArray(op.payload?.stockUpdates)) {
+      if (op.payload.stockUpdates.some(u => u && String(u.id) === pid)) {
+        hasStockChange = true;
+      }
+    }
+  }
+  return { hasStockChange, hasMetadataUpsert };
+}
+
 /**
  * Cloud'dan kelgan massiv bilan mahalliy Outboxdagi hali tasdiqlanmagan yozuvlarni birlashtiradi:
  * - Boshqa qurilmada o'chirilgan va bizning outboxda yo'q yozuvlarni to'g'ri olib tashlaydi.
- * - Biz hali cloud ga yubora olmagan create/update/delete larni SAQLAB qoladi.
+ * - Biz hali cloud ga yubora olmagan create/update/delete va sales/rentals/installments stockUpdates larini SAQLAB qoladi.
+ * - `options.source === 'local'` bo'lganda lokal kesh allaqachon optimistik o'zgartirilgani uchun delta lar qayta ayirilmaydi.
  */
-export function reconcileEntityWithCloud(userId, storeId, entity, cloudList, existingLocalList = []) {
+export function reconcileEntityWithCloud(userId, storeId, entity, cloudList, existingLocalList = [], options = {}) {
   const safeCloud = Array.isArray(cloudList) ? cloudList : [];
   if (!userId || !storeId) return safeCloud;
 
-  const queue = readOutboxQueue(userId).filter(
-    op => op.storeId === storeId && op.entity === entity && !op.terminalError
+  const isLocalCacheSource = options?.source === 'local';
+  const storeQueue = readOutboxQueue(userId).filter(
+    op => op.storeId === storeId && !op.terminalError
   );
   const tombstones = getPendingTombstoneIds(userId, storeId, entity);
   const localById = new Map(
@@ -472,8 +569,29 @@ export function reconcileEntityWithCloud(userId, storeId, entity, cloudList, exi
     mergedMap.set(rid, row);
   }
 
-  // Hali cloud ga yuborilmagan local o'zgarishlarni ustiga qo'llash
-  for (const op of queue) {
+  const seenStockOpKeys = new Set();
+
+  // Hali cloud ga yuborilmagan local o'zgarishlarni FIFO tartibida ustiga qo'llash
+  for (const op of storeQueue) {
+    if (entity === 'products' && !isLocalCacheSource && STOCK_MUTATING_ENTITIES.has(op.entity)) {
+      const updates = Array.isArray(op.payload?.stockUpdates) ? op.payload.stockUpdates : [];
+      for (const u of updates) {
+        if (!u || !u.id) continue;
+        const pid = String(u.id);
+        const dedupeKey = u.opId ? String(u.opId) : `${op.opId}:${pid}:${op.action}`;
+        if (seenStockOpKeys.has(dedupeKey)) continue;
+        seenStockOpKeys.add(dedupeKey);
+
+        const base = mergedMap.get(pid) || localById.get(pid);
+        if (base) {
+          mergedMap.set(pid, applyProductStockDeltaEntry(base, u, op.updatedAt));
+        }
+      }
+      continue;
+    }
+
+    if (op.entity !== entity) continue;
+
     if (op.action === 'delete') {
       mergedMap.delete(op.recordId);
       continue;
@@ -489,15 +607,37 @@ export function reconcileEntityWithCloud(userId, storeId, entity, cloudList, exi
               op.payload?.stockDelta !== undefined &&
               op.payload?.stockDelta !== null &&
               Number.isFinite(Number(op.payload.stockDelta));
-            const preservedStock = hasStockDelta
-              ? Math.max(0, Number(((Number(base.stock) || 0) + Number(op.payload.stockDelta)).toFixed(3)))
-              : base.stock;
+            const hasStockDeltaGrams =
+              op.payload?.stockDeltaGrams !== undefined &&
+              op.payload?.stockDeltaGrams !== null &&
+              Number.isFinite(Number(op.payload.stockDeltaGrams));
+            const isGramBase = isGramUnit(rec.unit || base.unit);
+            const dedupeKey = `${op.opId}:${rid}:upsert_delta`;
+            const shouldApplyDelta = !isLocalCacheSource && !seenStockOpKeys.has(dedupeKey);
+            if (shouldApplyDelta) seenStockOpKeys.add(dedupeKey);
+
+            const gramOverlay = (shouldApplyDelta && isGramBase && hasStockDeltaGrams)
+              ? applyGramUnitStockDelta({ ...base, unitWeightGrams: rec.unitWeightGrams ?? base.unitWeightGrams }, Number(op.payload.stockDeltaGrams))
+              : null;
+            const preservedStock = gramOverlay
+              ? gramOverlay.newStock
+              : (shouldApplyDelta && hasStockDelta
+                  ? Math.max(0, Number(((Number(base.stock) || 0) + Number(op.payload.stockDelta)).toFixed(6)))
+                  : base.stock);
             const effectiveType = rec.storeType || base.storeType;
-            mergedMap.set(rid, {
+            const nextProd = {
               ...rec,
               stock: preservedStock,
               status: resolveProductStatus({ ...rec, stock: preservedStock }, effectiveType)
-            });
+            };
+            if (gramOverlay) {
+              nextProd.stockGrams = gramOverlay.newGrams;
+            } else if (isGramBase && base.stockGrams !== undefined) {
+              nextProd.stockGrams = base.stockGrams;
+            } else {
+              delete nextProd.stockGrams;
+            }
+            mergedMap.set(rid, nextProd);
             continue;
           }
         }
@@ -506,19 +646,15 @@ export function reconcileEntityWithCloud(userId, storeId, entity, cloudList, exi
       continue;
     }
     if (op.action === 'updateStock' && op.recordId) {
-      const base = mergedMap.get(op.recordId) || localById.get(op.recordId);
+      if (isLocalCacheSource) continue;
+      const pid = String(op.recordId);
+      const dedupeKey = `${op.opId}:${pid}:updateStock`;
+      if (seenStockOpKeys.has(dedupeKey)) continue;
+      seenStockOpKeys.add(dedupeKey);
+
+      const base = mergedMap.get(pid) || localById.get(pid);
       if (base) {
-        const hasDelta = op.payload?.delta !== undefined && op.payload?.delta !== null && Number.isFinite(Number(op.payload.delta));
-        const newStock = hasDelta
-          ? Math.max(0, Number(((Number(base.stock) || 0) + Number(op.payload.delta)).toFixed(3)))
-          : Math.max(0, Number(op.payload?.newStock ?? base.stock ?? 0));
-        const effectiveType = base.storeType || op.payload?.storeType;
-        mergedMap.set(op.recordId, {
-          ...base,
-          stock: newStock,
-          status: resolveProductStatus({ ...base, stock: newStock }, effectiveType) || op.payload?.status || base.status,
-          updatedAt: op.updatedAt || base.updatedAt
-        });
+        mergedMap.set(pid, applyProductStockDeltaEntry(base, op.payload, op.updatedAt));
       }
       continue;
     }

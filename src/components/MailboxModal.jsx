@@ -197,22 +197,22 @@ export const MailboxModal = ({ isOpen, onClose }) => {
   return (
     <ModalPortal>
       <div
-        className="fixed inset-0 z-[99999] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 font-sans select-none animate-in fade-in duration-150"
+        className="fixed inset-0 z-[99999] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 max-sm:p-2 font-sans select-none animate-in fade-in duration-150"
         onClick={onClose}
       >
         <div
-          className="bg-white rounded-3xl w-full max-w-2xl max-h-[90vh] shadow-2xl border border-slate-100 flex flex-col overflow-hidden"
+          className="bg-white rounded-3xl max-sm:rounded-2xl w-full max-w-2xl max-h-[90vh] max-sm:max-h-[92dvh] shadow-2xl border border-slate-100 flex flex-col overflow-hidden"
           onClick={(e) => e.stopPropagation()}
         >
           {/* Top Header */}
-          <div className="flex items-center justify-between px-6 py-4.5 border-b border-slate-100 bg-gradient-to-r from-slate-50 via-white to-blue-50/30">
-            <div className="flex items-center space-x-3.5">
-              <div className="w-11 h-11 rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white flex items-center justify-center shadow-lg shadow-blue-500/25 shrink-0">
-                <Mail className="w-5 h-5" />
+          <div className="flex items-center justify-between px-6 max-sm:px-3.5 py-4.5 max-sm:py-2.5 border-b border-slate-100 bg-gradient-to-r from-slate-50 via-white to-blue-50/30 shrink-0">
+            <div className="flex items-center space-x-3.5 max-sm:space-x-2">
+              <div className="w-11 h-11 max-sm:w-8 max-sm:h-8 rounded-2xl max-sm:rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white flex items-center justify-center shadow-lg shadow-blue-500/25 shrink-0">
+                <Mail className="w-5 h-5 max-sm:w-4 max-sm:h-4" />
               </div>
               <div>
                 <div className="flex items-center gap-2">
-                  <h3 className="font-black text-slate-900 text-base sm:text-lg leading-tight">
+                  <h3 className="font-black text-slate-900 text-base sm:text-lg max-sm:text-sm leading-tight">
                     {t('mailboxTitle', 'Pochta va Xabarlar')}
                   </h3>
                   {pendingCount > 0 && (
@@ -221,7 +221,7 @@ export const MailboxModal = ({ isOpen, onClose }) => {
                     </span>
                   )}
                 </div>
-                <p className="text-xs text-slate-400 font-medium mt-0.5">
+                <p className="text-xs text-slate-400 font-medium mt-0.5 max-sm:hidden">
                   {t('mailboxSubtitle', 'Xodimlik takliflari va do‘kon xabarlari markazi')}
                 </p>
               </div>
@@ -236,10 +236,10 @@ export const MailboxModal = ({ isOpen, onClose }) => {
           </div>
 
           {/* Navigation Tabs */}
-          <div className="flex items-center px-6 pt-3 border-b border-slate-100 gap-2">
+          <div className="flex items-center px-6 max-sm:px-3.5 pt-3 max-sm:pt-2 border-b border-slate-100 gap-2 overflow-x-auto scrollbar-none shrink-0">
             <button
               onClick={() => setActiveTab('inbox')}
-              className={`flex items-center space-x-2 pb-3 px-3 text-xs font-extrabold border-b-2 transition-all cursor-pointer ${
+              className={`flex items-center space-x-2 pb-3 max-sm:pb-2 px-3 max-sm:px-2 text-xs font-extrabold border-b-2 transition-all cursor-pointer shrink-0 ${
                 activeTab === 'inbox'
                   ? 'border-blue-600 text-blue-600'
                   : 'border-transparent text-slate-400 hover:text-slate-700'
@@ -268,11 +268,11 @@ export const MailboxModal = ({ isOpen, onClose }) => {
           </div>
 
           {/* Mail Content Area */}
-          <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-3.5 max-h-[60vh]">
+          <div className="flex-1 overflow-y-auto p-4 sm:p-6 max-sm:p-3 space-y-3.5 max-sm:space-y-2.5 max-h-[60vh] max-sm:max-h-none">
             {activeTab === 'inbox' && (
               <>
                 {incomingInvitations.length === 0 ? (
-                  <div className="py-12 text-center space-y-3">
+                  <div className="py-12 max-sm:py-8 text-center space-y-3">
                     <div className="w-16 h-16 rounded-3xl bg-slate-100 text-slate-400 flex items-center justify-center mx-auto">
                       <Inbox className="w-8 h-8 stroke-[1.5]" />
                     </div>

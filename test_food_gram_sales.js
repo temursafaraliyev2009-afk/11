@@ -115,11 +115,11 @@ runTest('3. Faqat musbat butun gramm ruxsati va qoldiqdan oshmasligi', () => {
   assert.strictEqual(emptyWeight.ok, false);
 });
 
-// 4. Ombor birligi "kg" vs "gramm" va "dona", hamda chegirma bilan gramm hisobi
-runTest('4. Chegirma bilan gramm hisobi (15 000 * 500g = 7 500, -20% = 6 000) va "gramm"/"dona" mahsulotlar o‘zgarmasligi', () => {
+// 4. Ombor birligi "kg" vs "gramm" (standart 1000g fallback) va "dona", hamda chegirma bilan gramm hisobi
+runTest('4. Chegirma bilan kg gramm hisobi (15 000 * 500g = 7 500, -20% = 6 000), "gramm" (1000g fallback) va "dona" mahsulotlar', () => {
   const prods = [
     { id: 'banan', name: 'Banan', price: 15000, costPrice: 10000, stock: 10, unit: 'kg', discountPercent: 20 },
-    { id: 'ziravor', name: 'Ziravor', price: 50, costPrice: 30, stock: 2000, unit: 'gramm' },
+    { id: 'ziravor', name: 'Ziravor', price: 50000, costPrice: 30000, stock: 20, unit: 'gramm' },
     { id: 'non', name: 'Non', price: 4000, costPrice: 2500, stock: 20, unit: 'dona' }
   ];
 
@@ -132,13 +132,15 @@ runTest('4. Chegirma bilan gramm hisobi (15 000 * 500g = 7 500, -20% = 6 000) va
 
   slots = updateSlotQuantity(slots, 0, 500, prods, [], 'food');
   slots = setSlotProductSelection(slots, 1, 'ziravor', prods, [], 'food');
-  assert.strictEqual(slots[1].qty, 1, 'unit="gramm" mahsulot eski tartibda default 1 bo‘lib qolishi shart');
+  assert.strictEqual(slots[1].qty, '', 'unit="gramm" mahsulot tanlanganda ham gramm kiritilguncha bo‘sh turishi kerak');
+  assert.strictEqual(slots[1].isGramUnitSale, true);
+  assert.strictEqual(slots[1].unitWeightGrams, 1000, 'Og‘irligi yo‘q eski gramm mahsulot 1000g standart qabul qilinadi');
   slots = updateSlotQuantity(slots, 1, 500, prods, [], 'food');
   slots = setSlotProductSelection(slots, 2, 'non', prods, [], 'food'); // default 1 dona
 
   const summary = calculateSlotsSummary(slots, prods, [], 'food');
   assert.strictEqual(summary.canSubmit, true);
-  // 6000 (banan 500g -20%) + 25000 (500 * 50 ziravor) + 4000 (non 1) = 35 000
+  // 6000 (banan 500g -20%) + 25000 (50 000 * 500g / 1000g ziravor) + 4000 (non 1) = 35 000
   assert.strictEqual(summary.totalAmount, 6000 + 25000 + 4000);
 
   const bananItem = summary.paidItems.find(i => i.productId === 'banan');
@@ -150,10 +152,14 @@ runTest('4. Chegirma bilan gramm hisobi (15 000 * 500g = 7 500, -20% = 6 000) va
   assert.strictEqual(bananItem.discountAmount, 1500);
   assert.strictEqual(bananItem.total, 6000);
 
-  // Ziravor (unit="gramm") eski tartibda: qty=500, isWeighted yo'q
+  // Ziravor (unit="gramm") isWeighted emas (kg dan ajralib turadi), 1000g fallback bilan 500g = 0.5 dona
   const ziravorItem = summary.paidItems.find(i => i.productId === 'ziravor');
   assert.strictEqual(ziravorItem.isWeighted, undefined);
-  assert.strictEqual(ziravorItem.qty, 500);
+  assert.strictEqual(ziravorItem.isGramUnitSale, true);
+  assert.strictEqual(ziravorItem.unitWeightGrams, 1000);
+  assert.strictEqual(ziravorItem.soldGrams, 500);
+  assert.strictEqual(ziravorItem.qty, 0.5);
+  assert.strictEqual(ziravorItem.total, 25000);
 
   // Boshqa do'konda ("construction") unit="kg" mahsulot grammga kirmaydi: default 1, 1*price
   const constrSale = validateAndBuildQuickSale({
@@ -244,7 +250,7 @@ runTest('6. UI va StoreContext himoyalari (gramm input, bekor qilishda kasr tikl
 
   assert.ok(modalSrc.includes('pos-initial-weight-input') && modalSrc.includes('pos-slot-weight-input-'));
   assert.ok(modalSrc.includes('isKgProductForGramSale'));
-  assert.ok(ctxSrc.includes('roundStockQty') && ctxSrc.includes('it.isWeighted || (rawQ > 0 && rawQ < 1)'));
+  assert.ok(ctxSrc.includes('roundStockQty') && ctxSrc.includes('it.isWeighted || it.isGramUnitSale || (rawQ > 0 && rawQ % 1 !== 0)'));
   assert.ok(receiptSrc.includes('weightGrams') && receiptSrc.includes('gramm'));
   assert.ok(salesPageSrc.includes('seller-cart-weight-') && salesPageSrc.includes('isKgProductForGramSale'));
 });

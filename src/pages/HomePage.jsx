@@ -47,13 +47,13 @@ export const HomePage = ({ searchQuery, selectedCategory, onSelectCategory }) =>
       />
 
       {/* Main Catalog Section */}
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 mt-8">
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 max-sm:px-2.5 mt-8 max-sm:mt-4">
         {/* Controls Header */}
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-6 border-b border-gray-200 dark:border-gray-800">
+        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 max-sm:gap-2 pb-6 max-sm:pb-3 border-b border-gray-200 dark:border-gray-800">
           <div>
-            <h2 className="text-xl font-extrabold text-gray-900 dark:text-gray-100 flex items-center space-x-2">
+            <h2 className="text-xl max-sm:text-base font-extrabold text-gray-900 dark:text-gray-100 flex items-center space-x-2">
               <span>{t('productsCatalog', 'Mahsulotlar Katalogi')}</span>
-              <span className="text-xs bg-emerald-100 dark:bg-emerald-950 text-emerald-600 dark:text-emerald-400 font-bold px-2.5 py-0.5 rounded-full">
+              <span className="text-xs max-sm:text-[11px] bg-emerald-100 dark:bg-emerald-950 text-emerald-600 dark:text-emerald-400 font-bold px-2.5 py-0.5 rounded-full">
                 {filteredProducts.length} {t('productsWord', 'mahsulot')}
               </span>
             </h2>
@@ -65,8 +65,8 @@ export const HomePage = ({ searchQuery, selectedCategory, onSelectCategory }) =>
           </div>
 
           {/* Sorting Dropdown */}
-          <div className="flex items-center space-x-3 w-full sm:w-auto">
-            <div className="flex items-center space-x-1.5 text-xs text-gray-500 font-medium">
+          <div className="flex items-center space-x-3 max-sm:space-x-2 w-full sm:w-auto">
+            <div className="flex items-center space-x-1.5 text-xs text-gray-500 font-medium shrink-0">
               <ArrowUpDown className="w-4 h-4 text-emerald-500" />
               <span>{t('sorting', 'Saralash:')}</span>
             </div>
@@ -74,7 +74,7 @@ export const HomePage = ({ searchQuery, selectedCategory, onSelectCategory }) =>
             <select
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value)}
-              className="bg-white dark:bg-slate-900 border border-gray-200 dark:border-gray-800 rounded-xl px-3 py-2 text-xs font-semibold text-gray-700 dark:text-gray-200 focus:outline-none focus:border-emerald-500 shadow-sm"
+              className="max-sm:flex-1 bg-white dark:bg-slate-900 border border-gray-200 dark:border-gray-800 rounded-xl px-3 py-2 max-sm:py-1.5 text-xs font-semibold text-gray-700 dark:text-gray-200 focus:outline-none focus:border-emerald-500 shadow-sm"
             >
               <option value="popular">{t('sortPopular', "Ommabopligi bo'yicha")}</option>
               <option value="rating">{t('sortRating', 'Reytingi yuqorilar')}</option>
@@ -106,7 +106,7 @@ export const HomePage = ({ searchQuery, selectedCategory, onSelectCategory }) =>
             </button>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6 pt-6">
+          <div className="grid grid-cols-1 max-sm:grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6 max-sm:gap-2.5 pt-6 max-sm:pt-3">
             {filteredProducts.map((product) => (
               <PCard key={product.id} product={product} />
             ))}

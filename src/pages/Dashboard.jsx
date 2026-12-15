@@ -32,6 +32,15 @@ import { StoreIcon } from '../components/StoreIcon';
 import { getLocalDateString, getOffsetDateString, getTashkentHour } from '../utils/dateUtils';
 import { resolveProductStatus } from '../utils/stockThresholdUtils';
 import {
+  isGramUnit,
+  isGramUnitProduct,
+  resolveProductUnitWeightGrams,
+  roundStockQty,
+  formatGramUnitDualQty,
+  formatProductStockDisplay,
+  formatSaleItemQtyDisplay
+} from '../utils/weightUtils';
+import {
   isReturnedSale,
   isDebtCollectionSale,
   getSaleFinancials,
@@ -185,16 +194,29 @@ export const Dashboard = ({ setActiveTab }) => {
         : [s];
       entryLines.forEach(it => {
         const name = it.productName || it.product || 'Noma\'lum mahsulot';
+        const itUnit = it.unit || 'dona';
+        const isGram = it.isGramUnitSale === true || isGramUnit(itUnit);
         if (!map[name]) {
           map[name] = {
             name,
             qty: 0,
-            unit: it.unit || 'dona',
+            soldGrams: 0,
+            isGramUnitSale: isGram,
+            unit: itUnit,
             total: 0,
             emoji: it.emoji || '📦'
           };
         }
-        map[name].qty += Number(it.qty) || 1;
+        const q = Number(it.qty) || 0;
+        map[name].qty = roundStockQty(map[name].qty + (q > 0 ? q : 1));
+        if (isGram) {
+          map[name].isGramUnitSale = true;
+          const uw = resolveProductUnitWeightGrams(it.unitWeightGrams);
+          const sg = it.soldGrams !== undefined && it.soldGrams !== null
+            ? (Number(it.soldGrams) || 0)
+            : Math.round((q > 0 ? q : 1) * uw * 100) / 100;
+          map[name].soldGrams += sg;
+        }
         map[name].total += Number(it.total) || 0;
       });
     });
@@ -266,6 +288,12 @@ export const Dashboard = ({ setActiveTab }) => {
           clockTime: s.time || '',
           product: s.product || '',
           qty: s.qty,
+          unit: s.unit,
+          ...(s.isGramUnitSale ? {
+            isGramUnitSale: true,
+            soldGrams: s.soldGrams,
+            unitWeightGrams: s.unitWeightGrams
+          } : {}),
           seller: s.seller,
           paymentType: s.paymentType,
           amount: s.cashAmount
@@ -279,6 +307,12 @@ export const Dashboard = ({ setActiveTab }) => {
       clockTime: s.time || '',
       product: s.product || '',
       qty: s.qty,
+      unit: s.unit,
+      ...(s.isGramUnitSale ? {
+        isGramUnitSale: true,
+        soldGrams: s.soldGrams,
+        unitWeightGrams: s.unitWeightGrams
+      } : {}),
       seller: s.seller,
       paymentType: s.paymentType,
       amount: s.cashAmount
@@ -337,8 +371,13 @@ export const Dashboard = ({ setActiveTab }) => {
             {data.fullDate ? `${data.fullDate} ${data.clockTime || ''}`.trim() : data.time}
           </div>
           {data.product && data.product !== 'Boshlanish' && (
-            <div className="text-[11px] font-bold text-slate-800 truncate max-w-[180px] mx-auto">
-              {data.product} {data.qty ? `(${data.qty} dona)` : ''}
+            <div className="text-[11px] font-bold text-slate-800 truncate max-w-[200px] mx-auto">
+              {data.product}{' '}
+              {data.qty
+                ? (data.isGramUnitSale || isGramUnit(data.unit)
+                    ? `(${formatSaleItemQtyDisplay(data)})`
+                    : `(${data.qty} ${data.unit || 'dona'})`)
+                : ''}
             </div>
           )}
           {data.paymentType && (
@@ -402,7 +441,7 @@ export const Dashboard = ({ setActiveTab }) => {
           id: `alert-stock-low-${p.id}`,
           dotColor: 'bg-amber-500',
           dotText: '!',
-          title: `${p.name} — ${p.stock} ${p.unit || 'dona'} qoldi`,
+          title: `${p.name} — ${isGramUnitProduct(p) ? formatProductStockDisplay(p) : `${p.stock} ${p.unit || 'dona'}`} qoldi`,
           subtitle: 'Kam miqdorda',
           subtitleColor: 'text-amber-500'
         });
@@ -463,36 +502,39 @@ export const Dashboard = ({ setActiveTab }) => {
   }, [products, debts, orders, today]);
 
   return (
-    <div className="space-y-6 sm:space-y-8 pb-16 font-sans select-none max-w-[1600px] mx-auto">
+    <div className="space-y-6 sm:space-y-8 max-sm:space-y-3 pb-16 max-sm:pb-8 font-sans select-none max-w-[1600px] mx-auto">
       {/* Welcome Greeting Banner Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:border-slate-300 transition-all">
-        <div className="flex items-center space-x-4">
-          <div className="w-13 h-13 rounded-2xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white flex items-center justify-center shadow-lg shadow-blue-600/20 shrink-0 p-2.5">
-            <StoreIcon type={storeType} className="w-7 h-7 text-white" />
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 max-sm:gap-2 bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:border-slate-300 transition-all">
+        <div className="flex items-center space-x-4 max-sm:space-x-2.5 min-w-0">
+          <div className="w-13 h-13 max-sm:w-9 max-sm:h-9 rounded-2xl max-sm:rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white flex items-center justify-center shadow-lg shadow-blue-600/20 shrink-0 p-2.5 max-sm:p-2">
+            <StoreIcon type={storeType} className="w-7 h-7 max-sm:w-5 max-sm:h-5 text-white" />
           </div>
-          <div>
-            <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight flex items-center gap-2">
-              <span>{t('greetingMorning', 'Xayrli kun')}, {userName}!</span>
+          <div className="min-w-0 flex-1">
+            <h1 className="text-xl sm:text-2xl max-sm:text-sm font-black text-slate-900 tracking-tight flex items-center flex-wrap gap-2 max-sm:gap-1.5 leading-snug">
+              <span className="truncate">{t('greetingMorning', 'Xayrli kun')}, {userName}!</span>
             </h1>
-            <p className="text-xs font-medium text-slate-600 dark:text-slate-300 mt-1">
+            <p className="text-xs font-medium text-slate-600 dark:text-slate-300 mt-1 max-sm:hidden">
               Do‘koningizning asosiy ko‘rsatkichlarini bir joyda kuzating.
             </p>
-            <div className="flex flex-wrap items-center gap-2 mt-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300">
-              <span className="text-slate-800 font-bold">{currentStore?.name || storeConfig.name}</span>
+            <div className="flex flex-wrap items-center gap-2 max-sm:gap-1.5 mt-1.5 max-sm:mt-0.5 text-xs max-sm:text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+              <span className="text-slate-800 font-bold truncate max-sm:max-w-[140px]">{currentStore?.name || storeConfig.name}</span>
               <span className="w-1 h-1 rounded-full bg-slate-300"></span>
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/60 text-[11px] font-bold">
+              <span className="inline-flex items-center gap-1.5 max-sm:gap-1 px-2.5 max-sm:px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/60 text-[11px] max-sm:text-[10px] font-bold">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
                 {t('activeStatus', 'Faol')}
               </span>
               <span className="w-1 h-1 rounded-full bg-slate-300"></span>
-              <span className="text-slate-600 dark:text-slate-300 font-medium">
+              <span className="text-slate-600 dark:text-slate-300 font-medium max-sm:hidden">
                 {new Date().toLocaleDateString('uz-UZ', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
+              </span>
+              <span className="hidden max-sm:inline text-slate-500 dark:text-slate-400 font-semibold text-[10px] tabular-nums">
+                {today.split('-').reverse().join('.')}
               </span>
             </div>
           </div>
         </div>
 
-        <div className="flex items-center space-x-2">
+        <div className="flex items-center space-x-2 max-sm:hidden">
           <span className="text-xs font-bold px-3.5 py-1.5 rounded-xl bg-blue-50 text-blue-700 border border-blue-100">
             {t('appName', 'Savatchi')} 2.0 SaaS
           </span>
@@ -500,7 +542,7 @@ export const Dashboard = ({ setActiveTab }) => {
       </div>
 
       {/* Row 1: 4 Top Stat Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
+      <div className="grid grid-cols-1 max-sm:grid-cols-2 sm:grid-cols-2 xl:grid-cols-4 gap-5 max-sm:gap-2.5">
         <StatCard
           title={isTodaySalesExpanded ? t('todayGrossProfitCard', 'BUGUNGI FOYDA') : t('todaySales', 'BUGUNGI SAVDO')}
           value={`${(isTodaySalesExpanded ? todayProfitAfterExpenses : todaySalesAmount).toLocaleString()} ${t('sum', 'so\u2018m')}`}
@@ -574,86 +616,34 @@ export const Dashboard = ({ setActiveTab }) => {
         />
       </div>
 
-      {/* Row 2: Middle 3 Cards Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-        {/* Column 1: MUHIM MAHSULOTLAR */}
-        <div className="bg-white rounded-3xl p-6 border border-slate-200/80 shadow-xs flex flex-col justify-between">
+      {/* Row 2: Middle Cards Grid */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 max-sm:gap-3">
+        {/* Column 1: E'TIBOR BERISH KERAK */}
+        <div className="bg-white rounded-3xl max-sm:rounded-2xl p-6 max-sm:p-3.5 border border-slate-200/80 shadow-xs flex flex-col justify-between min-w-0">
           <div>
-            <div className="flex items-center justify-between pb-3.5 border-b border-slate-100">
-              <h3 className="text-xs font-black uppercase tracking-wider text-slate-800 flex items-center gap-2">
-                <Package className="w-4 h-4 text-blue-600" />
-                <span>{t('importantProducts', 'MUHIM MAHSULOTLAR')}</span>
-              </h3>
-              <button
-                onClick={() => setActiveTab && setActiveTab('inventory')}
-                className="text-xs font-bold text-blue-600 hover:text-blue-700 flex items-center gap-1 transition-colors cursor-pointer"
-              >
-                <span>{t('all', 'Barchasi')}</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-
-            <div className="mt-3.5 space-y-2.5">
-              {products.length === 0 ? (
-                <div className="text-xs text-slate-500 dark:text-slate-300 text-center py-6">
-                  {t('noProductsYet', 'Hozircha mahsulotlar mavjud emas')}
-                </div>
-              ) : (
-                products.slice(0, 5).map((p) => {
-                  const prodStatus = resolveProductStatus(p, p.storeType || effectiveStoreType);
-                  return (
-                  <div
-                    key={p.id}
-                    className="flex items-center justify-between p-2.5 rounded-2xl hover:bg-slate-50 transition-colors"
-                  >
-                    <div className="flex items-center space-x-3 truncate">
-                      <div className="w-9 h-9 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center shrink-0">
-                        <Package className="w-4 h-4 text-slate-600" />
-                      </div>
-                      <div className="truncate">
-                        <div className="text-xs font-extrabold text-slate-900 truncate max-w-[140px]">{p.name}</div>
-                        <div className="text-[11px] text-slate-600 dark:text-slate-300 font-semibold">
-                          {p.stock} {p.unit || t('unitPiece', 'dona')}
-                        </div>
-                      </div>
-                    </div>
-                    <span className={`text-[11px] font-extrabold px-3 py-1 rounded-xl shrink-0 ${getStatusBadge(prodStatus)}`}>
-                      {getStatusLabel(prodStatus)}
-                    </span>
-                  </div>
-                  );
-                })
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* Column 2: E'TIBOR BERISH KERAK */}
-        <div className="bg-white rounded-3xl p-6 border border-slate-200/80 shadow-xs flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between pb-3.5 border-b border-slate-100">
-              <h3 className="text-xs font-black uppercase tracking-wider text-slate-800 flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 text-amber-500" />
+            <div className="flex items-center justify-between pb-3.5 max-sm:pb-2 border-b border-slate-100">
+              <h3 className="text-xs max-sm:text-[11px] font-black uppercase tracking-wider text-slate-800 flex items-center gap-2 max-sm:gap-1.5">
+                <AlertCircle className="w-4 h-4 max-sm:w-3.5 max-sm:h-3.5 text-amber-500" />
                 <span>{t('needsAttention', 'E’TIBOR BERISH KERAK')}</span>
               </h3>
             </div>
 
-            <div className="mt-3.5 space-y-3.5">
+            <div className="mt-3.5 max-sm:mt-2.5 space-y-3.5 max-sm:space-y-2">
               {realAlerts.length === 0 ? (
-                <div className="text-xs text-slate-500 dark:text-slate-300 text-center py-6">
+                <div className="text-xs text-slate-500 dark:text-slate-300 text-center py-6 max-sm:py-4">
                   {t('noAlerts', 'Hozircha e’tibor talab qiladigan holatlar yo‘q')}
                 </div>
               ) : (
                 realAlerts.map((a) => (
-                  <div key={a.id} className="flex items-start space-x-3 p-1">
+                  <div key={a.id} className="flex items-start space-x-3 max-sm:space-x-2 p-1 max-sm:p-0.5">
                     <div
                       className={`w-4 h-4 rounded-full ${a.dotColor} mt-0.5 shrink-0 flex items-center justify-center text-[9px] text-white font-black`}
                     >
                       {a.dotText || '!'}
                     </div>
-                    <div>
+                    <div className="min-w-0">
                       <div className="text-xs font-bold text-slate-800 leading-snug">{a.title}</div>
-                      <div className={`text-[11px] font-semibold mt-0.5 ${a.subtitleColor}`}>{a.subtitle}</div>
+                      <div className={`text-[11px] max-sm:text-[10px] font-semibold mt-0.5 ${a.subtitleColor}`}>{a.subtitle}</div>
                     </div>
                   </div>
                 ))
@@ -665,19 +655,19 @@ export const Dashboard = ({ setActiveTab }) => {
         {/* Column 3: BUGUNGI SAVDO GRAFIKASI */}
         <div
           data-testid="today-sales-chart-card"
-          className="bg-white rounded-3xl p-6 border border-slate-200/80 shadow-xs flex flex-col justify-between"
+          className="bg-white rounded-3xl max-sm:rounded-2xl p-6 max-sm:p-3.5 border border-slate-200/80 shadow-xs flex flex-col justify-between min-w-0"
         >
           <div>
-            <div className="flex items-center justify-between pb-2">
-              <h3 className="text-xs font-black uppercase tracking-wider text-slate-800 flex items-center gap-2">
-                <TrendingUp className="w-4 h-4 text-emerald-600" />
+            <div className="flex items-center justify-between pb-2 max-sm:pb-1">
+              <h3 className="text-xs max-sm:text-[11px] font-black uppercase tracking-wider text-slate-800 flex items-center gap-2 max-sm:gap-1.5">
+                <TrendingUp className="w-4 h-4 max-sm:w-3.5 max-sm:h-3.5 text-emerald-600" />
                 <span>{t('todaySalesChart', 'BUGUNGI SAVDO GRAFIKASI')}</span>
               </h3>
               <button
                 type="button"
                 data-testid="dashboard-today-sales-toggle"
                 onClick={() => setExpandedState(!isTodaySalesExpanded)}
-                className={`btn-pill-base text-xs font-bold px-3 py-1 rounded-xl ${
+                className={`btn-pill-base text-xs max-sm:text-[11px] font-bold px-3 max-sm:px-2.5 py-1 rounded-xl max-sm:rounded-lg ${
                   isTodaySalesExpanded
                     ? 'btn-pill-emerald font-black'
                     : 'btn-pill-inactive text-emerald-700 dark:text-emerald-300'
@@ -688,7 +678,7 @@ export const Dashboard = ({ setActiveTab }) => {
               </button>
             </div>
 
-            <div className="h-48 w-full mt-3">
+            <div className="h-48 max-sm:h-36 w-full mt-3 max-sm:mt-2">
               <ResponsiveContainer width="100%" height="100%">
                 <AreaChart data={compactSalesChartData} margin={{ top: 15, right: 10, left: -20, bottom: 0 }}>
                   <defs>
@@ -733,22 +723,22 @@ export const Dashboard = ({ setActiveTab }) => {
       {isTodaySalesExpanded && (
         <div
           data-testid="today-sales-expanded-panel"
-          className="bg-white rounded-3xl p-6 sm:p-7 border border-emerald-200/90 shadow-md space-y-6"
+          className="bg-white rounded-3xl max-sm:rounded-2xl p-6 sm:p-7 max-sm:p-3.5 border border-emerald-200/90 shadow-md space-y-6 max-sm:space-y-3"
         >
           {/* Header */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-slate-100 gap-3">
-            <div className="flex items-center space-x-3">
-              <div className="w-11 h-11 rounded-2xl bg-emerald-500 text-white flex items-center justify-center shadow-md shadow-emerald-500/20 shrink-0">
-                <TrendingUp className="w-5 h-5 stroke-[2.2]" />
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 max-sm:pb-2.5 border-b border-slate-100 gap-3 max-sm:gap-2">
+            <div className="flex items-center space-x-3 max-sm:space-x-2 min-w-0">
+              <div className="w-11 h-11 max-sm:w-9 max-sm:h-9 rounded-2xl max-sm:rounded-xl bg-emerald-500 text-white flex items-center justify-center shadow-md shadow-emerald-500/20 shrink-0">
+                <TrendingUp className="w-5 h-5 max-sm:w-4 max-sm:h-4 stroke-[2.2]" />
               </div>
-              <div>
-                <h2 className="text-base sm:text-lg font-black text-slate-900 tracking-tight flex items-center gap-2">
+              <div className="min-w-0">
+                <h2 className="text-base sm:text-lg max-sm:text-xs font-black text-slate-900 tracking-tight flex items-center flex-wrap gap-2 max-sm:gap-1.5">
                   <span>BUGUNGI SAVDONING TO‘LIQ MA’LUMOTLARI</span>
-                  <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-700/50">
+                  <span className="text-xs max-sm:text-[10px] font-bold px-2.5 max-sm:px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-700/50">
                     Bugun
                   </span>
                 </h2>
-                <p className="text-xs text-slate-600 dark:text-slate-300 font-medium">
+                <p className="text-xs max-sm:text-[11px] text-slate-600 dark:text-slate-300 font-medium max-sm:hidden">
                   Bugungi kunda amalga oshirilgan savdolar, xarajatlar va mahsulotlar tafsiloti
                 </p>
               </div>
@@ -756,7 +746,7 @@ export const Dashboard = ({ setActiveTab }) => {
             <button
               type="button"
               onClick={() => setExpandedState(false)}
-              className="btn-pill-base btn-pill-inactive self-end sm:self-center px-3.5 py-1.5 rounded-xl text-xs font-bold"
+              className="btn-pill-base btn-pill-inactive self-end sm:self-center px-3.5 max-sm:px-2.5 py-1.5 max-sm:py-1 rounded-xl text-xs max-sm:text-[11px] font-bold"
             >
               <span>Yopish</span>
               <span className="text-sm leading-none">✕</span>
@@ -764,25 +754,25 @@ export const Dashboard = ({ setActiveTab }) => {
           </div>
 
           {/* 6 Summary Mini Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
+          <div className="grid grid-cols-1 max-sm:grid-cols-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4 max-sm:gap-2">
             {/* 1. Jami summa */}
-            <div className="bg-emerald-50/80 dark:bg-emerald-950/35 p-4 rounded-2xl border border-emerald-200/80 dark:border-emerald-700/40">
-              <span className="text-[11px] font-bold text-emerald-900 dark:text-emerald-200 uppercase tracking-wider block">Bugungi Pul Tushumi</span>
-              <div className="text-xl sm:text-2xl font-black text-emerald-700 dark:text-emerald-300 mt-1">
-                {todaySalesAmount.toLocaleString()} <span className="text-xs font-bold text-emerald-700 dark:text-emerald-300">so‘m</span>
+            <div className="bg-emerald-50/80 dark:bg-emerald-950/35 p-4 max-sm:p-2.5 rounded-2xl max-sm:rounded-xl border border-emerald-200/80 dark:border-emerald-700/40">
+              <span className="text-[11px] max-sm:text-[10px] font-bold text-emerald-900 dark:text-emerald-200 uppercase tracking-wider block truncate">Bugungi Pul Tushumi</span>
+              <div className="text-xl sm:text-2xl max-sm:text-sm font-black text-emerald-700 dark:text-emerald-300 mt-1 max-sm:mt-0.5 tabular-nums">
+                {todaySalesAmount.toLocaleString()} <span className="text-xs max-sm:text-[10px] font-bold text-emerald-700 dark:text-emerald-300">so‘m</span>
               </div>
-              <div className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 mt-0.5">
+              <div className="text-[11px] max-sm:text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 mt-0.5 truncate">
                 {salesGrowthMetrics.formattedPercent} kechagiga nisbatan
               </div>
             </div>
 
             {/* 2. Savdolar soni */}
-            <div className="bg-blue-50/80 dark:bg-blue-950/35 p-4 rounded-2xl border border-blue-200/80 dark:border-blue-700/40">
-              <span className="text-[11px] font-bold text-blue-900 dark:text-blue-200 uppercase tracking-wider block">Savdolar Soni</span>
-              <div className="text-xl sm:text-2xl font-black text-blue-700 dark:text-blue-300 mt-1">
-                {todaySalesCount} <span className="text-xs font-bold text-blue-700 dark:text-blue-300">ta chek</span>
+            <div className="bg-blue-50/80 dark:bg-blue-950/35 p-4 max-sm:p-2.5 rounded-2xl max-sm:rounded-xl border border-blue-200/80 dark:border-blue-700/40">
+              <span className="text-[11px] max-sm:text-[10px] font-bold text-blue-900 dark:text-blue-200 uppercase tracking-wider block truncate">Savdolar Soni</span>
+              <div className="text-xl sm:text-2xl max-sm:text-sm font-black text-blue-700 dark:text-blue-300 mt-1 max-sm:mt-0.5 tabular-nums">
+                {todaySalesCount} <span className="text-xs max-sm:text-[10px] font-bold text-blue-700 dark:text-blue-300">ta chek</span>
               </div>
-              <div className="text-[11px] font-semibold text-blue-700 dark:text-blue-300 mt-0.5">
+              <div className="text-[11px] max-sm:text-[10px] font-semibold text-blue-700 dark:text-blue-300 mt-0.5 truncate">
                 O‘rtacha: {todaySalesCount > 0 ? Math.round(todaySalesAmount / todaySalesCount).toLocaleString() : 0} so‘m
               </div>
             </div>
@@ -790,64 +780,64 @@ export const Dashboard = ({ setActiveTab }) => {
             {/* 3. Naqd savdo */}
             <div
               data-testid="today-modal-cash-card"
-              className="bg-slate-50 dark:bg-slate-800/70 p-4 rounded-2xl border border-slate-200/80 dark:border-slate-700"
+              className="bg-slate-50 dark:bg-slate-800/70 p-4 max-sm:p-2.5 rounded-2xl max-sm:rounded-xl border border-slate-200/80 dark:border-slate-700"
             >
-              <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider block">Naqd Savdo</span>
-              <div className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white mt-1">
-                {todayCashSales.toLocaleString()} <span className="text-xs font-bold text-slate-600 dark:text-slate-300">so‘m</span>
+              <span className="text-[11px] max-sm:text-[10px] font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider block truncate">Naqd Savdo</span>
+              <div className="text-xl sm:text-2xl max-sm:text-sm font-black text-slate-900 dark:text-white mt-1 max-sm:mt-0.5 tabular-nums">
+                {todayCashSales.toLocaleString()} <span className="text-xs max-sm:text-[10px] font-bold text-slate-600 dark:text-slate-300">so‘m</span>
               </div>
             </div>
 
             {/* 4. Karta orqali */}
             <div
               data-testid="today-modal-card-card"
-              className="bg-purple-50/80 dark:bg-purple-950/35 p-4 rounded-2xl border border-purple-200/80 dark:border-purple-700/40"
+              className="bg-purple-50/80 dark:bg-purple-950/35 p-4 max-sm:p-2.5 rounded-2xl max-sm:rounded-xl border border-purple-200/80 dark:border-purple-700/40"
             >
-              <span className="text-[11px] font-bold text-purple-900 dark:text-purple-200 uppercase tracking-wider block">Karta Savdosi</span>
-              <div className="text-xl sm:text-2xl font-black text-purple-700 dark:text-purple-300 mt-1">
-                {todayCardSales.toLocaleString()} <span className="text-xs font-bold text-purple-700 dark:text-purple-300">so‘m</span>
+              <span className="text-[11px] max-sm:text-[10px] font-bold text-purple-900 dark:text-purple-200 uppercase tracking-wider block truncate">Karta Savdosi</span>
+              <div className="text-xl sm:text-2xl max-sm:text-sm font-black text-purple-700 dark:text-purple-300 mt-1 max-sm:mt-0.5 tabular-nums">
+                {todayCardSales.toLocaleString()} <span className="text-xs max-sm:text-[10px] font-bold text-purple-700 dark:text-purple-300">so‘m</span>
               </div>
             </div>
 
             {/* 5. O'tkazma savdosi (Pul o'tkazmasi) */}
             <div
               data-testid="today-modal-transfer-card"
-              className="bg-indigo-50/80 dark:bg-indigo-950/35 p-4 rounded-2xl border border-indigo-200/80 dark:border-indigo-700/40"
+              className="bg-indigo-50/80 dark:bg-indigo-950/35 p-4 max-sm:p-2.5 rounded-2xl max-sm:rounded-xl border border-indigo-200/80 dark:border-indigo-700/40"
             >
-              <span className="text-[11px] font-bold text-indigo-900 dark:text-indigo-200 uppercase tracking-wider block">O‘tkazma Savdosi</span>
-              <div className="text-xl sm:text-2xl font-black text-indigo-700 dark:text-indigo-300 mt-1">
-                {todayTransferSales.toLocaleString()} <span className="text-xs font-bold text-indigo-700 dark:text-indigo-300">so‘m</span>
+              <span className="text-[11px] max-sm:text-[10px] font-bold text-indigo-900 dark:text-indigo-200 uppercase tracking-wider block truncate">O‘tkazma Savdosi</span>
+              <div className="text-xl sm:text-2xl max-sm:text-sm font-black text-indigo-700 dark:text-indigo-300 mt-1 max-sm:mt-0.5 tabular-nums">
+                {todayTransferSales.toLocaleString()} <span className="text-xs max-sm:text-[10px] font-bold text-indigo-700 dark:text-indigo-300">so‘m</span>
               </div>
             </div>
 
             {/* 6. Bugungi xarajatlar */}
             <div
               data-testid="today-modal-expenses-card"
-              className="bg-rose-50/80 dark:bg-rose-950/35 p-4 rounded-2xl border border-rose-200/80 dark:border-rose-700/40"
+              className="bg-rose-50/80 dark:bg-rose-950/35 p-4 max-sm:p-2.5 rounded-2xl max-sm:rounded-xl border border-rose-200/80 dark:border-rose-700/40"
             >
-              <span className="text-[11px] font-bold text-rose-900 dark:text-rose-200 uppercase tracking-wider block">Bugungi Xarajatlar</span>
-              <div className="text-xl sm:text-2xl font-black text-rose-700 dark:text-rose-300 mt-1">
-                {todayExpensesTotal.toLocaleString()} <span className="text-xs font-bold text-rose-700 dark:text-rose-300">so‘m</span>
+              <span className="text-[11px] max-sm:text-[10px] font-bold text-rose-900 dark:text-rose-200 uppercase tracking-wider block truncate">Bugungi Xarajatlar</span>
+              <div className="text-xl sm:text-2xl max-sm:text-sm font-black text-rose-700 dark:text-rose-300 mt-1 max-sm:mt-0.5 tabular-nums">
+                {todayExpensesTotal.toLocaleString()} <span className="text-xs max-sm:text-[10px] font-bold text-rose-700 dark:text-rose-300">so‘m</span>
               </div>
-              <div className="text-[11px] font-semibold text-rose-700 dark:text-rose-300 mt-0.5">
+              <div className="text-[11px] max-sm:text-[10px] font-semibold text-rose-700 dark:text-rose-300 mt-0.5">
                 {todayExpensesList.length} ta xarajat
               </div>
             </div>
           </div>
 
           {/* Bugun Sotilgan Mahsulotlar, Savdo Tafsilotlari & Bugungi Xarajatlar */}
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 pt-2">
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 max-sm:gap-2.5 pt-2 max-sm:pt-0">
             {/* 1. Bugun Sotilgan Mahsulotlar */}
-            <div className="border border-slate-200/80 rounded-2xl p-4 bg-white">
-              <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-                <h4 className="text-xs font-black uppercase tracking-wider text-slate-800">
+            <div className="border border-slate-200/80 rounded-2xl max-sm:rounded-xl p-4 max-sm:p-3 bg-white">
+              <div className="flex items-center justify-between pb-3 max-sm:pb-2 border-b border-slate-100">
+                <h4 className="text-xs max-sm:text-[11px] font-black uppercase tracking-wider text-slate-800">
                   Bugun Sotilgan Mahsulotlar ({todayProductsBreakdown.length})
                 </h4>
-                <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                <span className="text-[11px] max-sm:text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
                   {todayProductsBreakdown.reduce((s, p) => s + p.qty, 0)} dona sotildi
                 </span>
               </div>
-              <div className="mt-3 space-y-2 max-h-56 overflow-y-auto pr-1">
+              <div className="mt-3 max-sm:mt-2 space-y-2 max-sm:space-y-1 max-h-56 max-sm:max-h-44 overflow-y-auto pr-1">
                 {todayProductsBreakdown.length === 0 ? (
                   <div className="text-xs text-slate-500 dark:text-slate-300 text-center py-6">
                     Bugun hali mahsulot sotilmagan
@@ -859,7 +849,11 @@ export const Dashboard = ({ setActiveTab }) => {
                         <span className="text-base">{item.emoji}</span>
                         <div className="truncate">
                           <span className="font-bold text-slate-900 truncate block">{item.name}</span>
-                          <span className="text-[11px] text-slate-600 dark:text-slate-300">{item.qty} {item.unit}</span>
+                          <span className="text-[11px] text-slate-600 dark:text-slate-300">
+                            {item.isGramUnitSale || isGramUnit(item.unit)
+                              ? formatGramUnitDualQty(item.qty, item.soldGrams)
+                              : `${item.qty} ${item.unit}`}
+                          </span>
                         </div>
                       </div>
                       <div className="font-extrabold text-emerald-700 dark:text-emerald-300 shrink-0">
@@ -899,7 +893,7 @@ export const Dashboard = ({ setActiveTab }) => {
                         <div className="truncate">
                           <span className="font-bold text-slate-900 block truncate">{sale.product}</span>
                           <span className="text-[10px] text-slate-600 dark:text-slate-300 block truncate">
-                            {sale.qty} {sale.unit || 'dona'} • {sale.seller || 'Sotuvchi'}
+                            {formatSaleItemQtyDisplay(sale)} • {sale.seller || 'Sotuvchi'}
                           </span>
                         </div>
                       </div>
@@ -970,27 +964,27 @@ export const Dashboard = ({ setActiveTab }) => {
       )}
 
       {/* Row 3: Bottom Cards Grid (Employee does not see Recent Actions panel) */}
-      <div className={`grid grid-cols-1 ${isEmployee ? 'lg:grid-cols-2' : 'lg:grid-cols-3'} gap-5`}>
+      <div className={`grid grid-cols-1 ${isEmployee ? 'lg:grid-cols-2' : 'lg:grid-cols-3'} gap-5 max-sm:gap-3`}>
         {/* Column 1: TEZKOR AMALLAR */}
-        <div className="bg-white rounded-3xl p-6 border border-slate-200/80 shadow-xs flex flex-col justify-between">
+        <div className="bg-white rounded-3xl max-sm:rounded-2xl p-6 max-sm:p-3.5 border border-slate-200/80 shadow-xs flex flex-col justify-between min-w-0">
           <div>
-            <h3 className="text-xs font-black uppercase tracking-wider text-slate-800 pb-3.5 border-b border-slate-100 flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-blue-600" />
+            <h3 className="text-xs max-sm:text-[11px] font-black uppercase tracking-wider text-slate-800 pb-3.5 max-sm:pb-2 border-b border-slate-100 flex items-center gap-2 max-sm:gap-1.5">
+              <Sparkles className="w-4 h-4 max-sm:w-3.5 max-sm:h-3.5 text-blue-600" />
               <span>{t('quickActions', 'TEZKOR AMALLAR')}</span>
             </h3>
 
-            <div className="grid grid-cols-2 gap-3.5 mt-4">
+            <div className="sv-quick-actions-grid grid grid-cols-2 gap-3.5 max-sm:gap-2 mt-4 max-sm:mt-2.5">
               {/* Tile 1: Yangi savdo */}
               <button
                 onClick={() => setQuickModalType('sale')}
-                className="bg-emerald-50/80 hover:bg-emerald-100 p-4 rounded-2xl text-center border border-emerald-100 transition-all group flex flex-col items-center justify-center space-y-2 cursor-pointer"
+                className="bg-gradient-to-b from-emerald-50/95 to-emerald-100/55 dark:from-emerald-950/50 dark:to-emerald-900/30 hover:from-emerald-100 hover:to-emerald-100/80 dark:hover:from-emerald-900/60 dark:hover:to-emerald-800/40 p-4 max-sm:p-2.5 rounded-2xl max-sm:rounded-xl text-center max-sm:text-left border border-emerald-200/80 dark:border-emerald-700/45 shadow-xs hover:shadow-md hover:shadow-emerald-500/10 hover:-translate-y-0.5 active:scale-[0.98] transition-all duration-200 group flex flex-col max-sm:flex-row items-center justify-center max-sm:justify-start space-y-2.5 max-sm:space-y-0 max-sm:gap-2 cursor-pointer min-w-0"
               >
-                <div className="w-11 h-11 rounded-2xl bg-emerald-500 text-white flex items-center justify-center shadow-md shadow-emerald-500/20 group-hover:scale-105 transition-transform">
-                  <ShoppingCart className="w-5 h-5 stroke-[2.2]" />
+                <div className="w-11 h-11 max-sm:w-8 max-sm:h-8 rounded-2xl max-sm:rounded-lg bg-gradient-to-br from-emerald-500 to-teal-600 text-white flex items-center justify-center shadow-md shadow-emerald-500/25 ring-1 ring-white/25 group-hover:scale-105 transition-transform shrink-0">
+                  <ShoppingCart className="w-5 h-5 max-sm:w-4 max-sm:h-4 stroke-[2.2]" />
                 </div>
-                <div>
-                  <div className="text-xs font-black text-slate-900">{t('newSaleAction', 'Yangi savdo')}</div>
-                  <div className="text-[10px] font-semibold text-emerald-600">{t('newSaleSubtitle', 'Savdo qilish')}</div>
+                <div className="space-y-0.5 min-w-0">
+                  <div className="text-xs max-sm:text-[11px] font-black text-slate-900 dark:text-slate-100 tracking-tight truncate">{t('newSaleAction', 'Yangi savdo')}</div>
+                  <div className="text-[10px] font-bold text-emerald-700 dark:text-emerald-300 truncate">{t('newSaleSubtitle', 'Savdo qilish')}</div>
                 </div>
               </button>
 
@@ -998,27 +992,27 @@ export const Dashboard = ({ setActiveTab }) => {
               {isDebtsAllowed ? (
                 <button
                   onClick={() => setQuickModalType('debt')}
-                  className="bg-blue-50/80 hover:bg-blue-100 p-4 rounded-2xl text-center border border-blue-100 transition-all group flex flex-col items-center justify-center space-y-2 cursor-pointer"
+                  className="bg-gradient-to-b from-blue-50/95 to-indigo-100/50 dark:from-blue-950/50 dark:to-indigo-900/30 hover:from-blue-100 hover:to-indigo-100/75 dark:hover:from-blue-900/60 dark:hover:to-indigo-800/40 p-4 max-sm:p-2.5 rounded-2xl max-sm:rounded-xl text-center max-sm:text-left border border-blue-200/80 dark:border-blue-700/45 shadow-xs hover:shadow-md hover:shadow-blue-500/10 hover:-translate-y-0.5 active:scale-[0.98] transition-all duration-200 group flex flex-col max-sm:flex-row items-center justify-center max-sm:justify-start space-y-2.5 max-sm:space-y-0 max-sm:gap-2 cursor-pointer min-w-0"
                 >
-                  <div className="w-11 h-11 rounded-2xl bg-blue-500 text-white flex items-center justify-center shadow-md shadow-blue-500/20 group-hover:scale-105 transition-transform">
-                    <UserPlus className="w-5 h-5 stroke-[2.2]" />
+                  <div className="w-11 h-11 max-sm:w-8 max-sm:h-8 rounded-2xl max-sm:rounded-lg bg-gradient-to-br from-blue-500 to-indigo-600 text-white flex items-center justify-center shadow-md shadow-blue-500/25 ring-1 ring-white/25 group-hover:scale-105 transition-transform shrink-0">
+                    <UserPlus className="w-5 h-5 max-sm:w-4 max-sm:h-4 stroke-[2.2]" />
                   </div>
-                  <div>
-                    <div className="text-xs font-black text-slate-900">{t('addDebtAction', 'Qarz qo‘shish')}</div>
-                    <div className="text-[10px] font-semibold text-blue-600">{t('addDebtSubtitle', 'Qarz kiritish')}</div>
+                  <div className="space-y-0.5 min-w-0">
+                    <div className="text-xs max-sm:text-[11px] font-black text-slate-900 dark:text-slate-100 tracking-tight truncate">{t('addDebtAction', 'Qarz qo‘shish')}</div>
+                    <div className="text-[10px] font-bold text-blue-700 dark:text-blue-300 truncate">{t('addDebtSubtitle', 'Qarz kiritish')}</div>
                   </div>
                 </button>
               ) : isInstallmentAllowed ? (
                 <button
                   onClick={() => setActiveTab && setActiveTab('installments')}
-                  className="bg-blue-50/80 hover:bg-blue-100 p-4 rounded-2xl text-center border border-blue-100 transition-all group flex flex-col items-center justify-center space-y-2 cursor-pointer"
+                  className="bg-gradient-to-b from-blue-50/95 to-indigo-100/50 dark:from-blue-950/50 dark:to-indigo-900/30 hover:from-blue-100 hover:to-indigo-100/75 dark:hover:from-blue-900/60 dark:hover:to-indigo-800/40 p-4 max-sm:p-2.5 rounded-2xl max-sm:rounded-xl text-center max-sm:text-left border border-blue-200/80 dark:border-blue-700/45 shadow-xs hover:shadow-md hover:shadow-blue-500/10 hover:-translate-y-0.5 active:scale-[0.98] transition-all duration-200 group flex flex-col max-sm:flex-row items-center justify-center max-sm:justify-start space-y-2.5 max-sm:space-y-0 max-sm:gap-2 cursor-pointer min-w-0"
                 >
-                  <div className="w-11 h-11 rounded-2xl bg-blue-500 text-white flex items-center justify-center shadow-md shadow-blue-500/20 group-hover:scale-105 transition-transform">
-                    <Wallet className="w-5 h-5 stroke-[2.2]" />
+                  <div className="w-11 h-11 max-sm:w-8 max-sm:h-8 rounded-2xl max-sm:rounded-lg bg-gradient-to-br from-blue-500 to-indigo-600 text-white flex items-center justify-center shadow-md shadow-blue-500/25 ring-1 ring-white/25 group-hover:scale-105 transition-transform shrink-0">
+                    <Wallet className="w-5 h-5 max-sm:w-4 max-sm:h-4 stroke-[2.2]" />
                   </div>
-                  <div>
-                    <div className="text-xs font-black text-slate-900">{t('navInstallments', 'Muddatli to‘lov')}</div>
-                    <div className="text-[10px] font-semibold text-blue-600">Bo‘lib to‘lash</div>
+                  <div className="space-y-0.5 min-w-0">
+                    <div className="text-xs max-sm:text-[11px] font-black text-slate-900 dark:text-slate-100 tracking-tight truncate">{t('navInstallments', 'Muddatli to‘lov')}</div>
+                    <div className="text-[10px] font-bold text-blue-700 dark:text-blue-300 truncate">Bo‘lib to‘lash</div>
                   </div>
                 </button>
               ) : null}
@@ -1026,14 +1020,14 @@ export const Dashboard = ({ setActiveTab }) => {
               {/* Tile 3: Mahsulot qo'shish */}
               <button
                 onClick={() => setQuickModalType('product')}
-                className="bg-amber-50/80 hover:bg-amber-100 p-4 rounded-2xl text-center border border-amber-100 transition-all group flex flex-col items-center justify-center space-y-2 cursor-pointer"
+                className="bg-gradient-to-b from-amber-50/95 to-orange-100/50 dark:from-amber-950/50 dark:to-orange-900/30 hover:from-amber-100 hover:to-orange-100/75 dark:hover:from-amber-900/60 dark:hover:to-orange-800/40 p-4 max-sm:p-2.5 rounded-2xl max-sm:rounded-xl text-center max-sm:text-left border border-amber-200/80 dark:border-amber-700/45 shadow-xs hover:shadow-md hover:shadow-amber-500/10 hover:-translate-y-0.5 active:scale-[0.98] transition-all duration-200 group flex flex-col max-sm:flex-row items-center justify-center max-sm:justify-start space-y-2.5 max-sm:space-y-0 max-sm:gap-2 cursor-pointer min-w-0"
               >
-                <div className="w-11 h-11 rounded-2xl bg-amber-500 text-white flex items-center justify-center shadow-md shadow-amber-500/20 group-hover:scale-105 transition-transform">
-                  <Package className="w-5 h-5 stroke-[2.2]" />
+                <div className="w-11 h-11 max-sm:w-8 max-sm:h-8 rounded-2xl max-sm:rounded-lg bg-gradient-to-br from-amber-500 to-orange-500 text-white flex items-center justify-center shadow-md shadow-amber-500/25 ring-1 ring-white/25 group-hover:scale-105 transition-transform shrink-0">
+                  <Package className="w-5 h-5 max-sm:w-4 max-sm:h-4 stroke-[2.2]" />
                 </div>
-                <div>
-                  <div className="text-xs font-black text-slate-900">{t('addProductAction', 'Mahsulot qo‘shish')}</div>
-                  <div className="text-[10px] font-semibold text-amber-600">{t('addProductSubtitle', 'Yangi mahsulot')}</div>
+                <div className="space-y-0.5 min-w-0">
+                  <div className="text-xs max-sm:text-[11px] font-black text-slate-900 dark:text-slate-100 tracking-tight truncate">{t('addProductAction', 'Mahsulot qo‘shish')}</div>
+                  <div className="text-[10px] font-bold text-amber-700 dark:text-amber-300 truncate">{t('addProductSubtitle', 'Yangi mahsulot')}</div>
                 </div>
               </button>
 
@@ -1042,12 +1036,12 @@ export const Dashboard = ({ setActiveTab }) => {
                 onClick={() => setQuickModalType('order')}
                 className="bg-purple-50/80 dark:bg-purple-950/35 hover:bg-purple-100 dark:hover:bg-purple-950/55 p-4 rounded-2xl text-center border border-purple-100 dark:border-purple-700/40 transition-all group flex flex-col items-center justify-center space-y-2 cursor-pointer"
               >
-                <div className="w-11 h-11 rounded-2xl bg-purple-500 text-white flex items-center justify-center shadow-md shadow-purple-500/20 group-hover:scale-105 transition-transform">
-                  <ShoppingBag className="w-5 h-5 stroke-[2.2]" />
+                <div className="w-11 h-11 max-sm:w-8 max-sm:h-8 rounded-2xl max-sm:rounded-lg bg-purple-500 text-white flex items-center justify-center shadow-md shadow-purple-500/20 group-hover:scale-105 transition-transform shrink-0">
+                  <ShoppingBag className="w-5 h-5 max-sm:w-4 max-sm:h-4 stroke-[2.2]" />
                 </div>
-                <div>
-                  <div className="text-xs font-black text-slate-900">{t('addOrderAction', 'Buyurtma qo‘shish')}</div>
-                  <div className="text-[10px] font-semibold text-purple-700 dark:text-purple-300">{t('addOrderSubtitle', 'Yangi buyurtma')}</div>
+                <div className="min-w-0">
+                  <div className="text-xs max-sm:text-[11px] font-black text-slate-900 truncate">{t('addOrderAction', 'Buyurtma qo‘shish')}</div>
+                  <div className="text-[10px] font-semibold text-purple-700 dark:text-purple-300 truncate">{t('addOrderSubtitle', 'Yangi buyurtma')}</div>
                 </div>
               </button>
             </div>
@@ -1056,43 +1050,43 @@ export const Dashboard = ({ setActiveTab }) => {
 
         {/* Column 2: SO'NGGI HARAKATLAR (Faqat egasi uchun, xodimga ko'rsatilmaydi) */}
         {!isEmployee && (
-          <div className="bg-white rounded-3xl p-6 border border-slate-200/80 shadow-xs flex flex-col justify-between">
+          <div className="bg-white rounded-3xl max-sm:rounded-2xl p-6 max-sm:p-3.5 border border-slate-200/80 shadow-xs flex flex-col justify-between min-w-0">
             <div>
-              <div className="flex items-center justify-between pb-3.5 border-b border-slate-100">
-                <h3 className="text-xs font-black uppercase tracking-wider text-slate-800">
+              <div className="flex items-center justify-between pb-3.5 max-sm:pb-2 border-b border-slate-100">
+                <h3 className="text-xs max-sm:text-[11px] font-black uppercase tracking-wider text-slate-800">
                   {t('recentActions', 'SO‘NGGI HARAKATLAR')}
                 </h3>
                 {isOwner && (
                   <button
                     onClick={() => setActiveTab && setActiveTab('history')}
-                    className="text-xs font-bold text-blue-600 hover:text-blue-700 flex items-center gap-1 transition-colors cursor-pointer"
+                    className="text-xs max-sm:text-[11px] font-bold text-blue-600 hover:text-blue-700 flex items-center gap-1 transition-colors cursor-pointer"
                   >
                     <span>{t('all', 'Barchasi')}</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
+                    <ArrowRight className="w-3.5 h-3.5 max-sm:w-3 max-sm:h-3" />
                   </button>
                 )}
               </div>
 
-              <div className="mt-3.5 space-y-3">
+              <div className="mt-3.5 max-sm:mt-2 space-y-3 max-sm:space-y-1.5">
                 {visibleActivities.length === 0 ? (
-                  <div className="text-xs text-slate-500 dark:text-slate-300 text-center py-6">
+                  <div className="text-xs text-slate-500 dark:text-slate-300 text-center py-6 max-sm:py-4">
                     {t('noRecentActivities', 'Harakatlar tarixi bo‘sh')}
                   </div>
                 ) : (
                   visibleActivities.slice(0, 5).map((act) => (
-                    <div key={act.id} className="flex items-center justify-between text-xs p-1">
-                      <div className="flex items-center space-x-3">
+                    <div key={act.id} className="flex items-center justify-between gap-2 text-xs p-1 max-sm:p-0.5">
+                      <div className="flex items-center space-x-3 max-sm:space-x-2 min-w-0 flex-1">
                         <div
-                          className={`w-8 h-8 rounded-full ${act.bg || 'bg-blue-500'} text-white font-black text-xs flex items-center justify-center shrink-0 shadow-xs`}
+                          className={`w-8 h-8 max-sm:w-7 max-sm:h-7 rounded-full ${act.bg || 'bg-blue-500'} text-white font-black text-xs max-sm:text-[10px] flex items-center justify-center shrink-0 shadow-xs`}
                         >
                           {act.initial || act.user?.charAt(0)}
                         </div>
-                        <div>
-                          <span className="font-bold text-slate-900 mr-2">{act.user}</span>
-                          <span className="text-[11px] font-medium text-slate-600 dark:text-slate-300">{act.detail}</span>
+                        <div className="min-w-0">
+                          <span className="font-bold text-slate-900 mr-2 max-sm:mr-1.5">{act.user}</span>
+                          <span className="text-[11px] max-sm:text-[10px] font-medium text-slate-600 dark:text-slate-300 break-words">{act.detail}</span>
                         </div>
                       </div>
-                      <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 shrink-0">{act.time}</div>
+                      <div className="text-[11px] max-sm:text-[10px] font-semibold text-slate-600 dark:text-slate-300 shrink-0 tabular-nums">{act.time}</div>
                     </div>
                   ))
                 )}
@@ -1102,15 +1096,15 @@ export const Dashboard = ({ setActiveTab }) => {
         )}
 
         {/* Column 3: TOP MAHSULOTLAR */}
-        <div className="bg-white rounded-3xl p-6 border border-slate-200/80 shadow-xs flex flex-col justify-between">
+        <div className="bg-white rounded-3xl max-sm:rounded-2xl p-6 max-sm:p-3.5 border border-slate-200/80 shadow-xs flex flex-col justify-between min-w-0">
           <div>
-            <h3 className="text-xs font-black uppercase tracking-wider text-slate-800 pb-3.5 border-b border-slate-100">
+            <h3 className="text-xs max-sm:text-[11px] font-black uppercase tracking-wider text-slate-800 pb-3.5 max-sm:pb-2 border-b border-slate-100">
               {t('topProducts', 'TOP MAHSULOTLAR')}
             </h3>
 
-            <div className="flex items-center justify-between mt-4">
+            <div className="flex items-center justify-between max-sm:gap-2.5 mt-4 max-sm:mt-2.5">
               {/* Donut Chart */}
-              <div className="w-36 h-36 relative shrink-0">
+              <div className="w-36 h-36 max-sm:w-24 max-sm:h-24 relative shrink-0">
                 <ResponsiveContainer width="100%" height="100%">
                   <PieChart>
                     <Tooltip formatter={(val, name) => [`${val} dona`, name]} />
@@ -1118,8 +1112,8 @@ export const Dashboard = ({ setActiveTab }) => {
                       data={pieData}
                       cx="50%"
                       cy="50%"
-                      innerRadius={42}
-                      outerRadius={62}
+                      innerRadius="58%"
+                      outerRadius="88%"
                       paddingAngle={3}
                       dataKey="value"
                     >
@@ -1132,17 +1126,17 @@ export const Dashboard = ({ setActiveTab }) => {
               </div>
 
               {/* Legend List */}
-              <div className="space-y-2 text-xs font-medium pl-3 w-full">
+              <div className="space-y-2 max-sm:space-y-1.5 text-xs max-sm:text-[11px] font-medium pl-3 max-sm:pl-0 w-full min-w-0">
                 {pieData.map((item) => (
-                  <div key={item.name} className="flex items-center justify-between">
-                    <div className="flex items-center space-x-2 truncate">
+                  <div key={item.name} className="flex items-center justify-between gap-2 min-w-0">
+                    <div className="flex items-center space-x-2 max-sm:space-x-1.5 truncate min-w-0">
                       <span
-                        className="w-2.5 h-2.5 rounded-full shrink-0"
+                        className="w-2.5 h-2.5 max-sm:w-2 max-sm:h-2 rounded-full shrink-0"
                         style={{ backgroundColor: item.color }}
                       ></span>
-                      <span className="text-slate-700 font-semibold truncate max-w-[100px]">{item.name}</span>
+                      <span className="text-slate-700 font-semibold truncate max-w-[100px] max-sm:max-w-[120px]">{item.name}</span>
                     </div>
-                    <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                    <span className="text-[11px] max-sm:text-[10px] font-bold text-slate-600 dark:text-slate-300 shrink-0 tabular-nums">
                       {item.value} <span className="text-slate-600 dark:text-slate-300 font-normal">({item.percentage})</span>
                     </span>
                   </div>

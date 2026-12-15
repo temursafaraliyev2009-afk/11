@@ -16,7 +16,8 @@ import {
   Tag,
   Shield,
   Layers,
-  X
+  X,
+  Scale
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { useLanguage } from '../context/LanguageContext';
@@ -38,6 +39,16 @@ import {
   getProductStockThresholds,
   validateStockThresholds
 } from '../utils/stockThresholdUtils';
+import {
+  isGramUnit,
+  isGramUnitProduct,
+  resolveProductUnitWeightGrams,
+  parseGramUnitWeightInput,
+  formatDecimalCommaUZ,
+  formatGramUnitStockLines,
+  splitGramUnitStockParts
+} from '../utils/weightUtils';
+import { useIsMobile } from '../utils/useIsMobile';
 
 export const Inventory = () => {
   const {
@@ -55,11 +66,14 @@ export const Inventory = () => {
     searchTargetItem,
     setSearchTargetItem,
     isItemPendingDelete,
-    setItemPendingDelete
+    setItemPendingDelete,
+    cloudHydrationStatus = 'ready',
+    cloudErrors = {}
   } = useStore();
 
   const { t } = useLanguage();
   const { notifySuccess, notifyDelete, notifyError, showUndoDelete } = useToast();
+  const isMobile = useIsMobile();
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('all');
@@ -158,7 +172,8 @@ export const Inventory = () => {
       ...prod,
       discountPercent: pct > 0 ? String(pct) : '',
       lowStockThreshold: String(thresh.low),
-      sufficientStockThreshold: String(thresh.sufficient)
+      sufficientStockThreshold: String(thresh.sufficient),
+      unitWeightGrams: isGramUnit(prod?.unit) ? String(resolveProductUnitWeightGrams(prod)) : '1000'
     });
   };
 
@@ -179,6 +194,15 @@ export const Inventory = () => {
       notifyError('Miqdor hisobi xatosi', threshCheck.error);
       return;
     }
+    let resolvedUnitWeightGrams;
+    if (isGramUnit(editingProduct.unit)) {
+      const unitWeightCheck = parseGramUnitWeightInput(editingProduct.unitWeightGrams);
+      if (!unitWeightCheck.ok) {
+        notifyError('Og‘irlik xatosi', unitWeightCheck.error);
+        return;
+      }
+      resolvedUnitWeightGrams = unitWeightCheck.grams;
+    }
     try {
       const resolvedCat = addStoreCategory ? addStoreCategory(editingProduct.category) : editingProduct.category;
       const res = await updateProduct(editingProduct.id, {
@@ -190,6 +214,7 @@ export const Inventory = () => {
         lowStockThreshold: threshCheck.low,
         sufficientStockThreshold: threshCheck.sufficient,
         unit: editingProduct.unit,
+        ...(isGramUnit(editingProduct.unit) ? { unitWeightGrams: resolvedUnitWeightGrams } : {}),
         category: resolvedCat || editingProduct.category,
         brand: editingProduct.brand,
         storage: editingProduct.storage,
@@ -241,29 +266,29 @@ export const Inventory = () => {
   const storeType = currentStore?.type || storeConfig?.id || 'food';
 
   return (
-    <div className="space-y-6 sm:space-y-8 pb-16 font-sans select-none max-w-[1600px] mx-auto">
+    <div className="space-y-6 sm:space-y-8 max-sm:space-y-3 pb-16 max-sm:pb-8 font-sans select-none max-w-[1600px] mx-auto">
       {/* Top Header & Add Product Action */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 max-sm:gap-2">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight flex items-center gap-3">
+          <h1 className="text-2xl sm:text-3xl max-sm:text-lg max-sm:flex-wrap max-sm:gap-1.5 font-black text-slate-900 tracking-tight flex items-center gap-3">
             <span>{t('inventoryTitle', 'OMBOR VA ZAXIRALAR')}</span>
-            <span className="text-xs font-black px-3 py-1 bg-blue-50 text-blue-700 rounded-xl border border-blue-200 shadow-xs">
+            <span className="text-xs max-sm:text-[10px] font-black px-3 max-sm:px-2 py-1 max-sm:py-0.5 bg-blue-50 text-blue-700 rounded-xl max-sm:rounded-lg border border-blue-200 shadow-xs">
               {currentStore?.name || storeConfig.name}
             </span>
           </h1>
-          <p className="text-xs font-medium text-slate-600 dark:text-slate-300 mt-1">
+          <p className="text-xs max-sm:text-[11px] font-medium text-slate-600 dark:text-slate-300 mt-1 max-sm:mt-0.5">
             {t('inventoryManagementSubtitle', 'Mahsulot qoldig‘i va ombor qiymatini nazorat qiling.')}
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5 flex-wrap">
+        <div className="flex items-center gap-2.5 max-sm:gap-1.5 flex-wrap max-sm:w-full">
           <button
             type="button"
             onClick={() => setIsDiscountModalOpen(true)}
             data-testid="ombor-discount-btn"
             title="Mahsulotlarga foizli chegirma biriktirish"
             aria-label="Mahsulotlarga chegirma biriktirish"
-            className="bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 active:scale-[0.98] text-white font-extrabold text-xs sm:text-sm py-3.5 px-4 rounded-2xl shadow-lg shadow-blue-600/25 flex items-center justify-center transition-all cursor-pointer"
+            className="bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 active:scale-[0.98] text-white font-extrabold text-xs sm:text-sm py-3.5 px-4 max-sm:py-2 max-sm:px-3 max-sm:min-h-[38px] rounded-2xl max-sm:rounded-xl shadow-lg shadow-blue-600/25 flex items-center justify-center transition-all cursor-pointer"
           >
             <PriceTagPercentIcon className="w-4 h-4 sm:w-5 sm:h-5" />
           </button>
@@ -274,14 +299,14 @@ export const Inventory = () => {
             data-testid="ombor-promo-link-btn"
             title="Mahsulotlarni bog‘lash va bonus aksiya yaratish"
             aria-label="Mahsulotlarni bog‘lash"
-            className="bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 active:scale-[0.98] text-white font-extrabold text-xs sm:text-sm py-3.5 px-4 rounded-2xl shadow-lg shadow-blue-600/25 flex items-center justify-center transition-all cursor-pointer"
+            className="bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 active:scale-[0.98] text-white font-extrabold text-xs sm:text-sm py-3.5 px-4 max-sm:py-2 max-sm:px-3 max-sm:min-h-[38px] rounded-2xl max-sm:rounded-xl shadow-lg shadow-blue-600/25 flex items-center justify-center transition-all cursor-pointer"
           >
             <span>🔗</span>
           </button>
 
           <button
             onClick={() => setIsAddProductOpen(true)}
-            className="bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 active:scale-[0.98] text-white font-extrabold text-xs sm:text-sm py-3.5 px-6 rounded-2xl shadow-lg shadow-blue-600/25 flex items-center justify-center space-x-2 transition-all cursor-pointer"
+            className="bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 active:scale-[0.98] text-white font-extrabold text-xs sm:text-sm py-3.5 px-6 max-sm:py-2 max-sm:px-3.5 max-sm:flex-1 max-sm:min-h-[38px] rounded-2xl max-sm:rounded-xl shadow-lg shadow-blue-600/25 flex items-center justify-center space-x-2 max-sm:space-x-1.5 transition-all cursor-pointer"
           >
             <Plus className="w-4 h-4 sm:w-5 sm:h-5 stroke-[2.5]" />
             <span>{t('btnAddProduct', 'Mahsulot qo‘shish')}</span>
@@ -290,87 +315,87 @@ export const Inventory = () => {
       </div>
 
       {/* 4 Inventory Metric Stat Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
+      <div className="grid grid-cols-1 max-sm:grid-cols-2 sm:grid-cols-2 xl:grid-cols-4 gap-5 max-sm:gap-2">
         {/* Card 1: Jami mahsulotlar */}
-        <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-blue-200 transition-all flex items-center justify-between group">
-          <div className="space-y-1">
-            <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
+        <div className="bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-blue-200 transition-all flex items-center justify-between gap-2 group">
+          <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
+            <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
               {t('statTotalProducts', 'Jami mahsulotlar')}
             </span>
-            <div className="text-2xl sm:text-[26px] font-black text-slate-900 tracking-tight">
-              {totalProductsCount} <span className="text-sm font-bold text-slate-600 dark:text-slate-300">{t('itemsUnit', 'xil')}</span>
+            <div className="text-2xl sm:text-[26px] max-sm:text-base font-black text-slate-900 tracking-tight tabular-nums">
+              {totalProductsCount} <span className="text-sm max-sm:text-[11px] font-bold text-slate-600 dark:text-slate-300">{t('itemsUnit', 'xil')}</span>
             </div>
           </div>
-          <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white flex items-center justify-center shadow-lg shadow-blue-600/25 shrink-0 group-hover:scale-105 transition-transform">
-            <Package className="w-6 h-6 stroke-[2.2]" />
+          <div className="w-12 h-12 max-sm:w-8 max-sm:h-8 rounded-2xl max-sm:rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white flex items-center justify-center shadow-lg shadow-blue-600/25 shrink-0 group-hover:scale-105 transition-transform">
+            <Package className="w-6 h-6 max-sm:w-4 max-sm:h-4 stroke-[2.2]" />
           </div>
         </div>
 
         {/* Card 2: Kam qolgan */}
-        <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-amber-200 transition-all flex items-center justify-between group">
-          <div className="space-y-1">
-            <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
+        <div className="bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-amber-200 transition-all flex items-center justify-between gap-2 group">
+          <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
+            <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
               {t('statLowStock', 'Kam qolgan')}
             </span>
-            <div className="text-2xl sm:text-[26px] font-black text-amber-600 tracking-tight">
-              {lowStockCount} <span className="text-sm font-bold text-amber-700 dark:text-amber-300">{t('itemsUnit', 'ta tovar')}</span>
+            <div className="text-2xl sm:text-[26px] max-sm:text-base font-black text-amber-600 tracking-tight tabular-nums">
+              {lowStockCount} <span className="text-sm max-sm:text-[11px] font-bold text-amber-700 dark:text-amber-300">{t('itemsUnit', 'ta tovar')}</span>
             </div>
           </div>
-          <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-amber-500 to-amber-600 text-white flex items-center justify-center shadow-lg shadow-amber-500/25 shrink-0 group-hover:scale-105 transition-transform">
-            <AlertTriangle className="w-6 h-6 stroke-[2.2]" />
+          <div className="w-12 h-12 max-sm:w-8 max-sm:h-8 rounded-2xl max-sm:rounded-xl bg-gradient-to-br from-amber-500 to-amber-600 text-white flex items-center justify-center shadow-lg shadow-amber-500/25 shrink-0 group-hover:scale-105 transition-transform">
+            <AlertTriangle className="w-6 h-6 max-sm:w-4 max-sm:h-4 stroke-[2.2]" />
           </div>
         </div>
 
         {/* Card 3: Tugagan */}
-        <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-rose-200 transition-all flex items-center justify-between group">
-          <div className="space-y-1">
-            <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
+        <div className="bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-rose-200 transition-all flex items-center justify-between gap-2 group">
+          <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
+            <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
               {t('statOutOfStock', 'Tugagan')}
             </span>
-            <div className="text-2xl sm:text-[26px] font-black text-rose-600 tracking-tight">
-              {outOfStockCount} <span className="text-sm font-bold text-rose-700 dark:text-rose-300">{t('itemsUnit', 'ta tovar')}</span>
+            <div className="text-2xl sm:text-[26px] max-sm:text-base font-black text-rose-600 tracking-tight tabular-nums">
+              {outOfStockCount} <span className="text-sm max-sm:text-[11px] font-bold text-rose-700 dark:text-rose-300">{t('itemsUnit', 'ta tovar')}</span>
             </div>
           </div>
-          <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-rose-500 to-red-600 text-white flex items-center justify-center shadow-lg shadow-rose-500/25 shrink-0 group-hover:scale-105 transition-transform">
-            <XCircle className="w-6 h-6 stroke-[2.2]" />
+          <div className="w-12 h-12 max-sm:w-8 max-sm:h-8 rounded-2xl max-sm:rounded-xl bg-gradient-to-br from-rose-500 to-red-600 text-white flex items-center justify-center shadow-lg shadow-rose-500/25 shrink-0 group-hover:scale-105 transition-transform">
+            <XCircle className="w-6 h-6 max-sm:w-4 max-sm:h-4 stroke-[2.2]" />
           </div>
         </div>
 
         {/* Card 4: Ombor qiymati */}
-        <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-emerald-200 transition-all flex items-center justify-between group">
-          <div className="space-y-1">
-            <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
+        <div className="bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-emerald-200 transition-all flex items-center justify-between gap-2 group">
+          <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
+            <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
               {t('statInventoryValue', 'Ombor umumiy qiymati')}
             </span>
-            <div className="text-2xl sm:text-[26px] font-black text-emerald-600 tracking-tight">
-              {totalInventoryValue.toLocaleString()} <span className="text-sm font-bold text-emerald-700 dark:text-emerald-300">{t('sum', 'so‘m')}</span>
+            <div className="text-2xl sm:text-[26px] max-sm:text-sm font-black text-emerald-600 tracking-tight tabular-nums">
+              {totalInventoryValue.toLocaleString()} <span className="text-sm max-sm:text-[10px] font-bold text-emerald-700 dark:text-emerald-300">{t('sum', 'so‘m')}</span>
             </div>
           </div>
-          <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white flex items-center justify-center shadow-lg shadow-emerald-500/25 shrink-0 group-hover:scale-105 transition-transform">
-            <Coins className="w-6 h-6 stroke-[2.2]" />
+          <div className="w-12 h-12 max-sm:w-8 max-sm:h-8 rounded-2xl max-sm:rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white flex items-center justify-center shadow-lg shadow-emerald-500/25 shrink-0 group-hover:scale-105 transition-transform">
+            <Coins className="w-6 h-6 max-sm:w-4 max-sm:h-4 stroke-[2.2]" />
           </div>
         </div>
       </div>
 
       {/* Search & Dynamic Filter Row */}
-      <div className="bg-white p-5 rounded-3xl border border-slate-200/80 shadow-xs flex flex-col md:flex-row items-center justify-between gap-4">
+      <div className="bg-white p-5 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs flex flex-col md:flex-row items-center justify-between gap-4 max-sm:gap-2">
         <div className="relative w-full md:w-96">
-          <Search className="w-4 h-4 text-slate-500 dark:text-slate-300 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <Search className="w-4 h-4 max-sm:w-3.5 max-sm:h-3.5 text-slate-500 dark:text-slate-300 absolute left-4 max-sm:left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
             placeholder={t('search', 'Mahsulot qidirish...')}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full pl-11 pr-4 py-3 bg-slate-50 border border-slate-200/90 rounded-2xl text-xs sm:text-sm font-semibold text-slate-800 placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all"
+            className="w-full pl-11 max-sm:pl-8 pr-4 py-3 max-sm:py-2 bg-slate-50 border border-slate-200/90 rounded-2xl max-sm:rounded-xl text-xs sm:text-sm max-sm:text-xs font-semibold text-slate-800 placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all"
           />
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">
+        <div className="flex flex-wrap items-center gap-3 max-sm:gap-1.5 w-full md:w-auto">
           {/* Category Filter */}
           <select
             value={selectedCategory}
             onChange={(e) => setSelectedCategory(e.target.value)}
-            className="px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-xs sm:text-sm font-bold text-slate-700 focus:outline-none cursor-pointer"
+            className="px-4 py-2.5 max-sm:px-2.5 max-sm:py-1.5 max-sm:w-full bg-slate-50 border border-slate-200 rounded-2xl max-sm:rounded-xl text-xs sm:text-sm max-sm:text-xs font-bold text-slate-700 focus:outline-none cursor-pointer"
           >
             <option value="all">{t('filterAllCategories', 'Barcha kategoriyalar')}</option>
             {(storeCategories.length > 0 ? storeCategories : (storeConfig.categories || [])).map(c => (
@@ -382,7 +407,7 @@ export const Inventory = () => {
           <select
             value={selectedStatus}
             onChange={(e) => setSelectedStatus(e.target.value)}
-            className="px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-xs sm:text-sm font-bold text-slate-700 focus:outline-none cursor-pointer"
+            className="px-4 py-2.5 max-sm:px-2.5 max-sm:py-1.5 max-sm:flex-1 max-sm:min-w-[120px] bg-slate-50 border border-slate-200 rounded-2xl max-sm:rounded-xl text-xs sm:text-sm max-sm:text-xs font-bold text-slate-700 focus:outline-none cursor-pointer"
           >
             <option value="all">{t('filterAllStatuses', 'Barcha holatlar')}</option>
             <option value="Yetarli">{t('statusInStock', 'Yetarli')}</option>
@@ -394,7 +419,7 @@ export const Inventory = () => {
           <select
             value={sortByPrice}
             onChange={(e) => setSortByPrice(e.target.value)}
-            className="px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-xs sm:text-sm font-bold text-slate-700 focus:outline-none cursor-pointer"
+            className="px-4 py-2.5 max-sm:px-2.5 max-sm:py-1.5 max-sm:flex-1 max-sm:min-w-[120px] bg-slate-50 border border-slate-200 rounded-2xl max-sm:rounded-xl text-xs sm:text-sm max-sm:text-xs font-bold text-slate-700 focus:outline-none cursor-pointer"
           >
             <option value="default">{t('sortDefault', 'Standart tartib')}</option>
             <option value="asc">{t('sortPriceAsc', 'Avval arzonlari')}</option>
@@ -404,7 +429,7 @@ export const Inventory = () => {
       </div>
 
       {/* Main Inventory Table with Store-Specific Dynamic Columns */}
-      <div className="bg-white rounded-3xl border border-slate-200/80 shadow-xs overflow-hidden">
+      <div className="bg-white rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
         {visiblePairedGroups.length > 0 && (
           <div
             data-testid="ombor-paired-slots-section"
@@ -445,7 +470,7 @@ export const Inventory = () => {
                           −{mainPricing.discountPercent}%
                         </span>
                       )}
-                      <div className="flex items-center space-x-3.5 min-w-[200px] flex-1">
+                      <div className="flex items-center space-x-3.5 min-w-[200px] max-sm:min-w-0 max-sm:w-full flex-1">
                         <div className="w-10 h-10 rounded-2xl bg-white dark:bg-slate-900/70 text-rose-700 dark:text-rose-300 flex items-center justify-center shrink-0 border border-rose-200/80 dark:border-rose-700/50">
                           <StoreIcon type={storeType} className="w-5 h-5 text-rose-600 dark:text-rose-300" />
                         </div>
@@ -474,15 +499,36 @@ export const Inventory = () => {
                         {mainP.category}
                       </span>
 
-                      <div className="flex items-center space-x-1.5">
-                        <span
-                          data-testid={`ombor-pair-main-qty-${mainP.id}`}
-                          className="font-black text-rose-800 dark:text-rose-200 text-sm text-center"
-                        >
-                          {group.mainQty}
-                        </span>
-                        <span className="text-rose-700 dark:text-rose-300 text-xs font-semibold">{mainUnit}</span>
-                      </div>
+                      {(() => {
+                        const isMainGram = isGramUnitProduct(mainP);
+                        const gramParts = isMainGram ? splitGramUnitStockParts(group.mainQty, resolveProductUnitWeightGrams(mainP)) : null;
+                        return (
+                          <div className="flex flex-col items-start gap-0.5 leading-tight">
+                            <div className="flex items-center space-x-1.5">
+                              <span
+                                data-testid={`ombor-pair-main-qty-${mainP.id}`}
+                                className="font-black text-rose-800 dark:text-rose-200 text-sm text-center tabular-nums"
+                              >
+                                {isMainGram
+                                  ? (gramParts.wholeUnits === 0 && gramParts.remainderGrams > 0
+                                      ? `${formatDecimalCommaUZ(gramParts.remainderGrams, 3)} gramm`
+                                      : gramParts.wholeUnits)
+                                  : group.mainQty}
+                              </span>
+                              {!(isMainGram && gramParts.wholeUnits === 0 && gramParts.remainderGrams > 0) && (
+                                <span className="text-rose-700 dark:text-rose-300 text-xs font-semibold">
+                                  {isMainGram ? 'dona' : mainUnit}
+                                </span>
+                              )}
+                            </div>
+                            {isMainGram && gramParts.wholeUnits > 0 && gramParts.remainderGrams > 0 && (
+                              <span className="text-[11px] font-bold text-rose-700 dark:text-rose-300 tabular-nums">
+                                {formatDecimalCommaUZ(gramParts.remainderGrams, 3)} gramm
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })()}
 
                       {renderInventoryPrice(mainP)}
 
@@ -527,7 +573,7 @@ export const Inventory = () => {
                       data-testid={`ombor-pair-bonus-slot-${bonusP.id}`}
                       className="rounded-xl border border-emerald-200 dark:border-emerald-700/50 bg-emerald-50/45 dark:bg-emerald-950/35 px-4 py-3 flex flex-wrap items-center justify-between gap-3"
                     >
-                      <div className="flex items-center space-x-3.5 min-w-[200px] flex-1">
+                      <div className="flex items-center space-x-3.5 min-w-[200px] max-sm:min-w-0 max-sm:w-full flex-1">
                         <div className="w-10 h-10 rounded-2xl bg-white dark:bg-slate-900/70 text-emerald-700 dark:text-emerald-300 flex items-center justify-center shrink-0 border border-emerald-200/80 dark:border-emerald-700/50">
                           <StoreIcon type={storeType} className="w-5 h-5 text-emerald-600 dark:text-emerald-300" />
                         </div>
@@ -556,15 +602,36 @@ export const Inventory = () => {
                         {bonusP.category}
                       </span>
 
-                      <div className="flex items-center space-x-1.5">
-                        <span
-                          data-testid={`ombor-pair-bonus-qty-${bonusP.id}`}
-                          className="font-black text-emerald-800 dark:text-emerald-200 text-sm text-center"
-                        >
-                          {group.bonusQty}
-                        </span>
-                        <span className="text-emerald-700 dark:text-emerald-300 text-xs font-semibold">{bonusUnit}</span>
-                      </div>
+                      {(() => {
+                        const isBonusGram = isGramUnitProduct(bonusP);
+                        const gramParts = isBonusGram ? splitGramUnitStockParts(group.bonusQty, resolveProductUnitWeightGrams(bonusP)) : null;
+                        return (
+                          <div className="flex flex-col items-start gap-0.5 leading-tight">
+                            <div className="flex items-center space-x-1.5">
+                              <span
+                                data-testid={`ombor-pair-bonus-qty-${bonusP.id}`}
+                                className="font-black text-emerald-800 dark:text-emerald-200 text-sm text-center tabular-nums"
+                              >
+                                {isBonusGram
+                                  ? (gramParts.wholeUnits === 0 && gramParts.remainderGrams > 0
+                                      ? `${formatDecimalCommaUZ(gramParts.remainderGrams, 3)} gramm`
+                                      : gramParts.wholeUnits)
+                                  : group.bonusQty}
+                              </span>
+                              {!(isBonusGram && gramParts.wholeUnits === 0 && gramParts.remainderGrams > 0) && (
+                                <span className="text-emerald-700 dark:text-emerald-300 text-xs font-semibold">
+                                  {isBonusGram ? 'dona' : bonusUnit}
+                                </span>
+                              )}
+                            </div>
+                            {isBonusGram && gramParts.wholeUnits > 0 && gramParts.remainderGrams > 0 && (
+                              <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300 tabular-nums">
+                                {formatDecimalCommaUZ(gramParts.remainderGrams, 3)} gramm
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })()}
 
                       <div className="font-black text-slate-900 text-sm min-w-[100px]">
                         {Number(bonusP.price).toLocaleString()} {t('sum', 'so‘m')}
@@ -599,6 +666,7 @@ export const Inventory = () => {
         )}
 
         {(visibleNormalItems.length > 0 || visiblePairedGroups.length === 0) && (
+        !isMobile ? (
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs sm:text-sm font-sans">
             <thead>
@@ -619,7 +687,17 @@ export const Inventory = () => {
               {visibleNormalItems.length === 0 ? (
                 <tr>
                   <td colSpan="7" className="text-center py-16 text-slate-500 dark:text-slate-300 font-semibold text-sm">
-                    {t('error', 'Hech qanday mahsulot topilmadi')}
+                    {cloudHydrationStatus === 'loading' && activeProducts.length === 0 ? (
+                      <span data-testid="inventory-loading-state">{t('loading', 'Yuklanmoqda...')}</span>
+                    ) : activeProducts.length === 0 && (cloudErrors?.products || cloudErrors?.general) ? (
+                      <span data-testid="inventory-error-state" className="text-rose-600 dark:text-rose-400">
+                        {t('inventoryLoadError', 'Mahsulotlarni yuklashda xatolik yuz berdi')}
+                      </span>
+                    ) : activeProducts.length === 0 ? (
+                      <span data-testid="inventory-empty-state">{t('noProductsYet', 'Hozircha mahsulotlar mavjud emas')}</span>
+                    ) : (
+                      <span data-testid="inventory-no-match-state">{t('noProductsMatch', 'Hech qanday mahsulot topilmadi')}</span>
+                    )}
                   </td>
                 </tr>
               ) : (
@@ -666,29 +744,53 @@ export const Inventory = () => {
 
                     {/* Stock with quick +/- buttons */}
                     <td className="py-4 px-6">
-                      <div className="flex items-center space-x-2">
-                        <button
-                          onClick={() => adjustStock(p.id, -1)}
-                          className="p-1 text-slate-500 dark:text-slate-300 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
-                          title={t('quickStockDecrease', 'Kamaytirish')}
-                        >
-                          <MinusCircle className="w-4 h-4" />
-                        </button>
-                        <span
-                          data-testid={`inventory-normal-qty-${p.id}`}
-                          className="font-black text-slate-900 text-sm min-w-[36px] text-center"
-                        >
-                          {entry.displayStock}
-                        </span>
-                        <button
-                          onClick={() => adjustStock(p.id, 1)}
-                          className="p-1 text-slate-500 dark:text-slate-300 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors cursor-pointer"
-                          title={t('quickStockIncrease', 'Oshirish')}
-                        >
-                          <PlusCircle className="w-4 h-4" />
-                        </button>
-                        <span className="text-slate-600 dark:text-slate-300 text-xs font-semibold">{unitLabel}</span>
-                      </div>
+                      {(() => {
+                        const isGram = isGramUnitProduct(p);
+                        const gramSource = (entry.displayStock === p.stock) ? p : entry.displayStock;
+                        const gramParts = isGram ? formatGramUnitStockLines(gramSource, resolveProductUnitWeightGrams(p)) : null;
+                        const hideZeroDonaRow = isGram && gramParts.wholeUnits === 0 && gramParts.remainderGrams > 0;
+                        return (
+                          <div className="flex flex-col items-start gap-0.5 leading-tight">
+                            <div className="flex items-center space-x-2">
+                              <button
+                                onClick={() => adjustStock(p.id, -1)}
+                                className="p-1 text-slate-500 dark:text-slate-300 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                                title={t('quickStockDecrease', 'Kamaytirish')}
+                              >
+                                <MinusCircle className="w-4 h-4" />
+                              </button>
+                              <span
+                                data-testid={`inventory-normal-qty-${p.id}`}
+                                className="font-black text-slate-900 text-sm min-w-[36px] text-center tabular-nums"
+                              >
+                                {isGram
+                                  ? (hideZeroDonaRow ? `${formatDecimalCommaUZ(gramParts.remainderGrams, 3)} gramm` : gramParts.wholeUnits)
+                                  : entry.displayStock}
+                              </span>
+                              <button
+                                onClick={() => adjustStock(p.id, 1)}
+                                className="p-1 text-slate-500 dark:text-slate-300 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors cursor-pointer"
+                                title={t('quickStockIncrease', 'Oshirish')}
+                              >
+                                <PlusCircle className="w-4 h-4" />
+                              </button>
+                              {!hideZeroDonaRow && (
+                                <span className="text-slate-600 dark:text-slate-300 text-xs font-semibold">
+                                  {isGram ? 'dona' : unitLabel}
+                                </span>
+                              )}
+                            </div>
+                            {isGram && gramParts.wholeUnits > 0 && gramParts.remainderGrams > 0 && (
+                              <div
+                                data-testid={`inventory-dual-qty-${p.id}`}
+                                className="text-[11px] font-bold text-blue-600 dark:text-blue-400 pl-6 tabular-nums"
+                              >
+                                {formatDecimalCommaUZ(gramParts.remainderGrams, 3)} gramm
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </td>
 
                     <td className="py-4 px-6">
@@ -735,16 +837,149 @@ export const Inventory = () => {
             </tbody>
           </table>
         </div>
+        ) : (
+          <div className="p-3 max-sm:p-2.5 space-y-3 max-sm:space-y-2">
+            {visibleNormalItems.length === 0 ? (
+              <div className="text-center py-12 max-sm:py-8 px-4 text-slate-500 dark:text-slate-300 font-semibold text-xs">
+                {cloudHydrationStatus === 'loading' && activeProducts.length === 0 ? (
+                  <span data-testid="inventory-loading-state">{t('loading', 'Yuklanmoqda...')}</span>
+                ) : activeProducts.length === 0 && (cloudErrors?.products || cloudErrors?.general) ? (
+                  <span data-testid="inventory-error-state" className="text-rose-600 dark:text-rose-400">
+                    {t('inventoryLoadError', 'Mahsulotlarni yuklashda xatolik yuz berdi')}
+                  </span>
+                ) : activeProducts.length === 0 ? (
+                  <span data-testid="inventory-empty-state">{t('noProductsYet', 'Hozircha mahsulotlar mavjud emas')}</span>
+                ) : (
+                  <span data-testid="inventory-no-match-state">{t('noProductsMatch', 'Hech qanday mahsulot topilmadi')}</span>
+                )}
+              </div>
+            ) : (
+              visibleNormalItems.map((entry) => {
+                const p = entry.product;
+                const unitLabel = p.unit || t('unitPiece', 'dona');
+                const pricing = calculateProductDiscountPricing(p);
+                const rowStatus = resolveProductStatus(p, p.storeType || effectiveStoreType);
+
+                return (
+                  <div
+                    key={entry.isSplitRemainder ? `${p.id}-remainder` : p.id}
+                    data-testid={`inventory-row-${p.id}`}
+                    className={`relative rounded-xl border border-slate-200/90 bg-slate-50/40 dark:bg-slate-900/30 p-2.5 ${pricing.hasDiscount ? 'pt-5' : ''} space-y-1.5 overflow-hidden`}
+                  >
+                    {pricing.hasDiscount && (
+                      <span
+                        data-testid={`inventory-discount-ribbon-${p.id}`}
+                        className="absolute top-0 left-0 px-2 py-0.5 bg-rose-600 text-white text-[10px] font-black rounded-br-lg shadow-xs pointer-events-none leading-tight"
+                      >
+                        −{pricing.discountPercent}%
+                      </span>
+                    )}
+
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center space-x-2 min-w-0 flex-1">
+                        <div className="w-8 h-8 rounded-lg bg-slate-100 text-slate-700 flex items-center justify-center shrink-0 border border-slate-200/70">
+                          <StoreIcon type={storeType} className="w-4 h-4 text-slate-600" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="font-black text-slate-900 text-xs leading-snug break-words">{p.name}</div>
+                          <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
+                            <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 truncate">
+                              {p.category}
+                            </span>
+                            {p.brand && (
+                              <span className="text-[10px] font-bold text-blue-600 truncate">
+                                • {p.brand}{p.model ? ` ${p.model}` : ''}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                      <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-lg shrink-0 ${getStatusBadge(rowStatus)}`}>
+                        {getStatusLabel(rowStatus)}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200/70">
+                      <div className="min-w-0">
+                        {renderInventoryPrice(p, '')}
+                        {p.costPrice ? (
+                          <div className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
+                            {t('colCostPrice', 'Tannarx')}: {Number(p.costPrice).toLocaleString()} {t('sum', 'so‘m')}
+                          </div>
+                        ) : null}
+                      </div>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        <div className="flex items-center bg-white dark:bg-slate-800/80 border border-slate-200/80 rounded-xl px-1 py-0.5">
+                          <button
+                            onClick={() => adjustStock(p.id, -1)}
+                            className="p-1.5 min-w-[30px] min-h-[30px] flex items-center justify-center text-slate-500 dark:text-slate-300 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                            title={t('quickStockDecrease', 'Kamaytirish')}
+                          >
+                            <MinusCircle className="w-3.5 h-3.5" />
+                          </button>
+                          <span
+                            data-testid={`inventory-normal-qty-${p.id}`}
+                            className="font-black text-slate-900 text-xs min-w-[24px] text-center tabular-nums"
+                          >
+                            {isGramUnitProduct(p)
+                              ? splitGramUnitStockParts(entry.displayStock === p.stock ? p : entry.displayStock, resolveProductUnitWeightGrams(p)).wholeUnits
+                              : entry.displayStock}
+                          </span>
+                          <button
+                            onClick={() => adjustStock(p.id, 1)}
+                            className="p-1.5 min-w-[30px] min-h-[30px] flex items-center justify-center text-slate-500 dark:text-slate-300 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors cursor-pointer"
+                            title={t('quickStockIncrease', 'Oshirish')}
+                          >
+                            <PlusCircle className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+
+                        <button
+                          onClick={() => openEditModal(p)}
+                          className="p-1.5 min-w-[34px] min-h-[34px] flex items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:text-blue-600 hover:bg-blue-50 transition-colors cursor-pointer"
+                          title={t('edit', 'Tahrirlash')}
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          onClick={() => setDeletingProduct(p)}
+                          className="p-1.5 min-w-[34px] min-h-[34px] flex items-center justify-center rounded-lg text-slate-500 dark:text-slate-300 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                          title={t('delete', 'O‘chirish')}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                    {isGramUnitProduct(p) && (() => {
+                      const gramParts = formatGramUnitStockLines(entry.displayStock === p.stock ? p : entry.displayStock, resolveProductUnitWeightGrams(p));
+                      return (
+                        <div
+                          data-testid={`inventory-dual-qty-mobile-${p.id}`}
+                          className="text-[11px] font-bold text-blue-600 dark:text-blue-400 leading-tight space-y-0.5 tabular-nums"
+                        >
+                          {gramParts.lines.map((line, lineIdx) => (
+                            <div key={lineIdx}>{line}</div>
+                          ))}
+                        </div>
+                      );
+                    })()}
+                  </div>
+                );
+              })
+            )}
+          </div>
+        )
         )}
       </div>
 
       {/* Edit Product Modal */}
       {editingProduct && (
         <ModalPortal>
-          <div className="fixed inset-0 z-[99999] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 font-sans select-none animate-in fade-in duration-150">
-            <div className="bg-white rounded-3xl p-6 sm:p-7 w-full max-w-lg shadow-2xl border border-slate-100 space-y-4.5 max-h-[90vh] overflow-y-auto">
-              <div className="flex items-center justify-between border-b border-slate-100 pb-3.5">
-                <h3 className="font-black text-slate-900 text-base sm:text-lg">
+          <div className="fixed inset-0 z-[99999] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 max-sm:p-2.5 font-sans select-none animate-in fade-in duration-150">
+            <div className="bg-white rounded-3xl max-sm:rounded-2xl p-6 sm:p-7 max-sm:p-3.5 w-full max-w-lg shadow-2xl border border-slate-100 space-y-4.5 max-sm:space-y-3 max-h-[90vh] max-sm:max-h-[92dvh] overflow-y-auto">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3.5 max-sm:pb-2.5">
+                <h3 className="font-black text-slate-900 text-base sm:text-lg max-sm:text-sm">
                   {t('editProductModalTitle', 'Mahsulotni tahrirlash')}
                 </h3>
                 <button
@@ -755,7 +990,7 @@ export const Inventory = () => {
                 </button>
               </div>
 
-              <form onSubmit={handleSaveEdit} className="space-y-4 text-xs">
+              <form onSubmit={handleSaveEdit} className="space-y-4 max-sm:space-y-2.5 text-xs">
                 <div>
                   <label className="font-bold text-slate-700 block mb-1">
                     {t('colProduct', 'Mahsulot nomi')} *
@@ -765,11 +1000,11 @@ export const Inventory = () => {
                     required
                     value={editingProduct.name}
                     onChange={(e) => setEditingProduct({ ...editingProduct, name: e.target.value })}
-                    className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                    className="w-full p-3 max-sm:p-2.5 bg-slate-50 border border-slate-200 rounded-2xl max-sm:rounded-xl font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                   />
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-2 max-sm:grid-cols-1 gap-3 max-sm:gap-2">
                   <div>
                     <label className="font-bold text-slate-700 block mb-1">{t('colCategory', 'Kategoriya')}</label>
                     <CategoryCombobox
@@ -788,7 +1023,16 @@ export const Inventory = () => {
                     <label className="font-bold text-slate-700 block mb-1">{t('fieldUnit', 'O‘lchov birligi')}</label>
                     <select
                       value={editingProduct.unit}
-                      onChange={(e) => setEditingProduct({ ...editingProduct, unit: e.target.value })}
+                      onChange={(e) => {
+                        const nextUnit = e.target.value;
+                        setEditingProduct({
+                          ...editingProduct,
+                          unit: nextUnit,
+                          unitWeightGrams: isGramUnit(nextUnit)
+                            ? (editingProduct.unitWeightGrams || String(resolveProductUnitWeightGrams(editingProduct)))
+                            : editingProduct.unitWeightGrams
+                        });
+                      }}
                       className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl font-semibold text-slate-900 focus:outline-none cursor-pointer"
                     >
                       {storeConfig.units.map(u => (
@@ -798,7 +1042,73 @@ export const Inventory = () => {
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
+                {isGramUnit(editingProduct.unit) && (
+                  <div
+                    data-testid="edit-product-unit-weight-field"
+                    className="p-4 max-sm:p-3.5 rounded-2xl border-2 border-blue-200 dark:border-blue-500/40 bg-gradient-to-br from-blue-50/95 via-indigo-50/60 to-white dark:from-blue-950/50 dark:via-indigo-950/35 dark:to-slate-900/60 shadow-xs space-y-2.5"
+                  >
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <label
+                        htmlFor="edit-product-unit-weight-input"
+                        className="flex items-center gap-2 text-xs font-extrabold text-slate-900 dark:text-slate-100 leading-tight"
+                      >
+                        <span className="w-7 h-7 rounded-xl bg-blue-600/10 dark:bg-blue-500/20 border border-blue-200/80 dark:border-blue-500/35 text-blue-600 dark:text-blue-300 flex items-center justify-center shrink-0">
+                          <Scale className="w-3.5 h-3.5" />
+                        </span>
+                        <span>1 dona og‘irligi (gramm)</span>
+                      </label>
+                      <span className="px-2 py-0.5 rounded-lg bg-blue-600/10 dark:bg-blue-500/20 border border-blue-200/80 dark:border-blue-400/30 text-[10px] font-extrabold text-blue-700 dark:text-blue-300 shrink-0">
+                        Bo‘sh qolsa: 1000 g
+                      </span>
+                    </div>
+
+                    <div className="flex items-stretch rounded-xl border-2 border-blue-300/80 dark:border-blue-500/45 bg-white focus-within:border-blue-600 dark:focus-within:border-blue-400 focus-within:ring-4 focus-within:ring-blue-500/15 overflow-hidden transition-all shadow-xs">
+                      <input
+                        id="edit-product-unit-weight-input"
+                        type="number"
+                        min="1"
+                        step="any"
+                        placeholder="1000"
+                        data-testid="edit-product-unit-weight-input"
+                        value={editingProduct.unitWeightGrams ?? ''}
+                        onChange={(e) => setEditingProduct({ ...editingProduct, unitWeightGrams: e.target.value })}
+                        className="flex-1 min-w-0 px-3.5 py-2.5 bg-transparent text-sm font-black text-slate-900 placeholder:text-slate-400 placeholder:font-semibold focus:outline-none tabular-nums"
+                      />
+                      <span className="px-3.5 max-sm:px-3 flex items-center justify-center bg-blue-600/10 dark:bg-blue-500/20 border-l border-blue-200 dark:border-blue-500/35 text-xs font-black tracking-wide text-blue-700 dark:text-blue-300 shrink-0 select-none">
+                        gramm
+                      </span>
+                    </div>
+
+                    {(() => {
+                      const wc = parseGramUnitWeightInput(editingProduct.unitWeightGrams);
+                      if (!wc.ok) {
+                        return <p className="text-[11px] font-bold text-rose-600 dark:text-rose-400 leading-snug">{wc.error}</p>;
+                      }
+                      const stockNum = Number(editingProduct.stock) || 0;
+                      const stockDisplay = formatGramUnitStockLines(
+                        { ...editingProduct, stock: stockNum, unitWeightGrams: wc.grams },
+                        wc.grams
+                      );
+                      return (
+                        <div className="flex flex-wrap items-start justify-between gap-1.5 text-[11px] leading-relaxed">
+                          <div className="font-medium text-slate-600 dark:text-slate-300">
+                            <span className="block">Joriy qoldiq:</span>
+                            <div
+                              data-testid="edit-product-stock-lines"
+                              className="font-extrabold text-slate-900 dark:text-white mt-0.5 space-y-0.5 tabular-nums"
+                            >
+                              {stockDisplay.lines.map((line, lineIdx) => (
+                                <div key={lineIdx}>{line}</div>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })()}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 gap-3 max-sm:gap-2">
                   <div>
                     <label className="font-bold text-slate-700 block mb-1">
                       {t('colPrice', 'Sotish narxi (so‘m)')} *
@@ -808,7 +1118,7 @@ export const Inventory = () => {
                       required
                       value={editingProduct.price}
                       onChange={(e) => setEditingProduct({ ...editingProduct, price: e.target.value })}
-                      className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                      className="w-full p-3 max-sm:p-2.5 bg-slate-50 border border-slate-200 rounded-2xl max-sm:rounded-xl font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                     />
                   </div>
 
@@ -823,7 +1133,7 @@ export const Inventory = () => {
                       required
                       value={editingProduct.stock}
                       onChange={(e) => setEditingProduct({ ...editingProduct, stock: e.target.value })}
-                      className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                      className="w-full p-3 max-sm:p-2.5 bg-slate-50 border border-slate-200 rounded-2xl max-sm:rounded-xl font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                     />
                   </div>
                 </div>
@@ -832,7 +1142,7 @@ export const Inventory = () => {
                   <label className="font-bold text-slate-700 block mb-1">
                     Chegirma (%)
                   </label>
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-3 max-sm:flex-wrap">
                     <div className="relative flex-1">
                       <input
                         type="number"
@@ -884,7 +1194,7 @@ export const Inventory = () => {
                   <div className="text-[11px] font-black uppercase tracking-wider text-slate-600">
                     Miqdor hisobi
                   </div>
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-2 gap-3 max-sm:gap-2">
                     <div>
                       <label className="font-bold text-slate-700 block mb-1">
                         Kam
@@ -963,8 +1273,8 @@ export const Inventory = () => {
       {/* Delete Confirmation Modal */}
       {deletingProduct && (
         <ModalPortal>
-          <div className="fixed inset-0 z-[99999] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 font-sans select-none animate-in fade-in duration-150">
-            <div className="bg-white rounded-3xl p-6 w-full max-w-sm shadow-2xl border border-slate-100 space-y-4 text-center">
+          <div className="fixed inset-0 z-[99999] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 max-sm:p-2.5 font-sans select-none animate-in fade-in duration-150">
+            <div className="bg-white rounded-3xl max-sm:rounded-2xl p-6 max-sm:p-4 w-full max-w-sm shadow-2xl border border-slate-100 space-y-4 text-center max-sm:max-h-[92dvh] max-sm:overflow-y-auto">
               <div className="w-14 h-14 rounded-2xl bg-rose-50 border border-rose-100 text-rose-600 flex items-center justify-center mx-auto shadow-sm">
                 <Trash2 className="w-7 h-7" />
               </div>

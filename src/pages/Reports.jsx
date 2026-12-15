@@ -42,6 +42,15 @@ import {
   applyExpensesToReportChart
 } from '../utils/financeUtils.js';
 import { resolveProductStatus } from '../utils/stockThresholdUtils';
+import {
+  isGramUnit,
+  isGramUnitProduct,
+  resolveProductUnitWeightGrams,
+  roundStockQty,
+  formatGramUnitDualQty,
+  formatProductStockDisplay
+} from '../utils/weightUtils';
+import { useIsMobile } from '../utils/useIsMobile';
 
 export const Reports = () => {
   const {
@@ -58,6 +67,7 @@ export const Reports = () => {
     expenses = []
   } = useStore();
   const { t, tProduct, tCategory, tUnit } = useLanguage();
+  const isMobile = useIsMobile();
   const [activeReportTab, setActiveReportTab] = useState('sales'); // 'sales' | 'profit' | 'inventory' | 'debt' | 'installments'
   const [timeFilter, setTimeFilter] = useState('Bugun'); // 'Bugun' | 'Hafta' | 'Oy' | 'Yil'
 
@@ -177,13 +187,17 @@ export const Reports = () => {
       entryLines.forEach(line => {
         const fin = getSaleFinancials(line, products);
         const name = line.product || line.productName || 'Noma\'lum';
+        const lineUnit = line.unit || products.find(p => p.name === name || p.id === line.productId)?.unit || 'dona';
+        const isGram = line.isGramUnitSale === true || isGramUnit(lineUnit);
         if (!map[name]) {
           const catalogItem = products.find(p => p.name === name || p.id === line.productId);
           map[name] = {
             name,
             category: line.category || s.category || catalogItem?.category || 'Asosiy',
             emoji: line.emoji || catalogItem?.emoji || '📦',
-            unit: line.unit || catalogItem?.unit || 'dona',
+            unit: lineUnit,
+            isGramUnitSale: isGram,
+            soldGrams: 0,
             qty: 0,
             revenue: 0,
             cost: 0,
@@ -195,7 +209,15 @@ export const Reports = () => {
           };
         }
         const item = map[name];
-        item.qty += fin.qty;
+        item.qty = roundStockQty(item.qty + fin.qty);
+        if (isGram) {
+          item.isGramUnitSale = true;
+          const uw = resolveProductUnitWeightGrams(line.unitWeightGrams);
+          const sg = line.soldGrams !== undefined && line.soldGrams !== null
+            ? (Number(line.soldGrams) || 0)
+            : Math.round(fin.qty * uw * 100) / 100;
+          item.soldGrams += sg;
+        }
         item.revenue += fin.revenue;
 
         if (fin.costStatus === 'exact') {
@@ -303,29 +325,29 @@ export const Reports = () => {
   }
 
   return (
-    <div className="space-y-6 sm:space-y-8 pb-16 font-sans select-none max-w-[1600px] mx-auto">
+    <div className="space-y-6 sm:space-y-8 max-sm:space-y-3 pb-16 max-sm:pb-8 font-sans select-none max-w-[1600px] mx-auto">
       {/* Top Header Row */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 max-sm:gap-1.5">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight flex items-center gap-3">
+          <h1 className="text-2xl sm:text-3xl max-sm:text-lg max-sm:flex-wrap max-sm:gap-1.5 font-black text-slate-900 tracking-tight flex items-center gap-3">
             <span>{t('reportsPageTitle', 'HISOBOTLAR VA ANALITIKA')}</span>
-            <span className="text-xs font-black px-3 py-1 bg-blue-50 text-blue-700 rounded-xl border border-blue-200 shadow-xs">
+            <span className="text-xs max-sm:text-[10px] font-black px-3 max-sm:px-2 py-1 max-sm:py-0.5 bg-blue-50 text-blue-700 rounded-xl max-sm:rounded-lg border border-blue-200 shadow-xs">
               {currentStore?.name || storeConfig.name}
             </span>
           </h1>
-          <p className="text-xs font-medium text-slate-600 dark:text-slate-300 mt-1">
+          <p className="text-xs max-sm:text-[11px] font-medium text-slate-600 dark:text-slate-300 mt-1 max-sm:mt-0.5">
             {t('reportsSubtitle', 'Savdo va do‘kon faoliyati bo‘yicha hisobotlarni ko‘ring.')}
           </p>
         </div>
       </div>
 
       {/* Tabs and Time Filter Bar */}
-      <div className="bg-white p-5 rounded-3xl border border-slate-200/80 shadow-xs flex flex-col sm:flex-row items-center justify-between gap-4">
+      <div className="bg-white p-5 max-sm:p-2.5 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs flex flex-col sm:flex-row items-center justify-between gap-4 max-sm:gap-2">
         {/* Navigation Tabs */}
-        <div className="flex items-center space-x-2 w-full sm:w-auto overflow-x-auto xl:overflow-x-visible py-1.5 px-1 scrollbar-none">
+        <div className="flex items-center space-x-2 max-sm:space-x-1.5 w-full sm:w-auto overflow-x-auto xl:overflow-x-visible py-1.5 max-sm:py-0.5 px-1 max-sm:px-0 scrollbar-none">
           <button
             onClick={() => setActiveReportTab('sales')}
-            className={`btn-pill-base px-4 sm:px-5 py-2.5 rounded-2xl text-xs sm:text-sm ${
+            className={`btn-pill-base px-4 sm:px-5 max-sm:px-3 py-2.5 max-sm:py-1.5 rounded-2xl max-sm:rounded-xl text-xs sm:text-sm max-sm:text-[11px] ${
               activeReportTab === 'sales'
                 ? 'btn-pill-blue font-black'
                 : 'btn-pill-inactive'
@@ -335,7 +357,7 @@ export const Reports = () => {
           </button>
           <button
             onClick={() => setActiveReportTab('profit')}
-            className={`btn-pill-base px-4 sm:px-5 py-2.5 rounded-2xl text-xs sm:text-sm ${
+            className={`btn-pill-base px-4 sm:px-5 max-sm:px-3 py-2.5 max-sm:py-1.5 rounded-2xl max-sm:rounded-xl text-xs sm:text-sm max-sm:text-[11px] ${
               activeReportTab === 'profit'
                 ? 'btn-pill-emerald font-black'
                 : 'btn-pill-inactive'
@@ -345,7 +367,7 @@ export const Reports = () => {
           </button>
           <button
             onClick={() => setActiveReportTab('inventory')}
-            className={`btn-pill-base px-4 sm:px-5 py-2.5 rounded-2xl text-xs sm:text-sm ${
+            className={`btn-pill-base px-4 sm:px-5 max-sm:px-3 py-2.5 max-sm:py-1.5 rounded-2xl max-sm:rounded-xl text-xs sm:text-sm max-sm:text-[11px] ${
               activeReportTab === 'inventory'
                 ? 'btn-pill-purple font-black'
                 : 'btn-pill-inactive'
@@ -356,7 +378,7 @@ export const Reports = () => {
           {isDebtsAllowed && (
             <button
               onClick={() => setActiveReportTab('debt')}
-              className={`btn-pill-base px-4 sm:px-5 py-2.5 rounded-2xl text-xs sm:text-sm ${
+              className={`btn-pill-base px-4 sm:px-5 max-sm:px-3 py-2.5 max-sm:py-1.5 rounded-2xl max-sm:rounded-xl text-xs sm:text-sm max-sm:text-[11px] ${
                 activeReportTab === 'debt'
                   ? 'btn-pill-amber font-black'
                   : 'btn-pill-inactive'
@@ -368,7 +390,7 @@ export const Reports = () => {
           {isInstallmentAllowed && (
             <button
               onClick={() => setActiveReportTab('installments')}
-              className={`btn-pill-base px-4 sm:px-5 py-2.5 rounded-2xl text-xs sm:text-sm ${
+              className={`btn-pill-base px-4 sm:px-5 max-sm:px-3 py-2.5 max-sm:py-1.5 rounded-2xl max-sm:rounded-xl text-xs sm:text-sm max-sm:text-[11px] ${
                 activeReportTab === 'installments'
                   ? 'btn-pill-blue font-black'
                   : 'btn-pill-inactive'
@@ -381,12 +403,12 @@ export const Reports = () => {
 
         {/* Time Filter Pills (Active for Sales & Profit) */}
         {(activeReportTab === 'sales' || activeReportTab === 'profit') && (
-          <div className="flex items-center space-x-1.5 p-1 bg-slate-50 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700/80 rounded-2xl">
+          <div className="flex items-center space-x-1.5 max-sm:space-x-0 max-sm:grid max-sm:grid-cols-4 max-sm:gap-1 max-sm:w-full p-1 bg-slate-50 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700/80 rounded-2xl max-sm:rounded-xl">
             {['Bugun', 'Hafta', 'Oy', 'Yil'].map((tf) => (
               <button
                 key={tf}
                 onClick={() => setTimeFilter(tf)}
-                className={`btn-pill-base px-4 py-2 rounded-xl text-xs font-extrabold ${
+                className={`btn-pill-base px-4 max-sm:px-2 py-2 max-sm:py-1.5 rounded-xl max-sm:rounded-lg text-xs max-sm:text-[11px] font-extrabold ${
                   timeFilter === tf
                     ? 'btn-segment-active font-black'
                     : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
@@ -403,19 +425,19 @@ export const Reports = () => {
       {/* TAB 1: SAVDO HISOBOTI                                                     */}
       {/* ────────────────────────────────────────────────────────────────────────── */}
       {activeReportTab === 'sales' && (
-        <div className="space-y-6 sm:space-y-8">
+        <div className="space-y-6 sm:space-y-8 max-sm:space-y-3">
           {/* 4 KPI Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
+          <div className="grid grid-cols-1 max-sm:grid-cols-2 sm:grid-cols-2 xl:grid-cols-4 gap-5 max-sm:gap-2">
             {/* Card 1: Jami tushum */}
-            <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-blue-200 transition-all flex items-center justify-between group">
-              <div className="space-y-1">
-                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
+            <div className="bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-blue-200 transition-all flex items-center justify-between gap-2 group">
+              <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
+                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
                   {t('revenueTitle', 'Jami tushum')}
                 </span>
-                <div className="text-2xl sm:text-[26px] font-black text-slate-900 tracking-tight">
-                  {activePeriodData.currentRevenue.toLocaleString()} <span className="text-sm font-bold text-slate-600 dark:text-slate-300">{t('sum', 'so‘m')}</span>
+                <div className="text-2xl sm:text-[26px] max-sm:text-sm font-black text-slate-900 tracking-tight tabular-nums">
+                  {activePeriodData.currentRevenue.toLocaleString()} <span className="text-sm max-sm:text-[10px] font-bold text-slate-600 dark:text-slate-300">{t('sum', 'so‘m')}</span>
                 </div>
-                <div className={`text-[11px] font-bold flex items-center gap-1 mt-1 ${
+                <div className={`text-[11px] max-sm:text-[10px] font-bold flex items-center gap-1 mt-1 max-sm:mt-0.5 flex-wrap ${
                   activePeriodData.growthMetrics?.isNegative || activePeriodData.growthPct?.startsWith('↓')
                     ? 'text-rose-600'
                     : activePeriodData.growthMetrics?.isZero || activePeriodData.growthPct === '0%'
@@ -423,28 +445,28 @@ export const Reports = () => {
                     : 'text-emerald-600'
                 }`}>
                   <span>{activePeriodData.growthPct}</span>
-                  <span className="text-[10px] text-slate-600 dark:text-slate-300 font-medium">{activePeriodData.comparisonText}</span>
+                  <span className="text-[10px] text-slate-600 dark:text-slate-300 font-medium max-sm:hidden">{activePeriodData.comparisonText}</span>
                 </div>
                 {activePeriodData.cashReceipts !== activePeriodData.currentRevenue && (
-                  <div className="text-[10px] font-semibold text-slate-600 dark:text-slate-300 mt-0.5">
-                    Haqiqiy kassa kirimi: {activePeriodData.cashReceipts.toLocaleString()} so‘m
+                  <div className="text-[10px] font-semibold text-slate-600 dark:text-slate-300 mt-0.5 truncate">
+                    Kassa: {activePeriodData.cashReceipts.toLocaleString()} so‘m
                   </div>
                 )}
               </div>
-              <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white flex items-center justify-center shadow-lg shadow-blue-600/25 shrink-0 group-hover:scale-105 transition-transform">
-                <Wallet className="w-6 h-6 stroke-[2.2]" />
+              <div className="w-12 h-12 max-sm:w-7 max-sm:h-7 rounded-2xl max-sm:rounded-lg bg-gradient-to-br from-blue-600 to-indigo-600 text-white flex items-center justify-center shadow-lg shadow-blue-600/25 shrink-0 group-hover:scale-105 transition-transform">
+                <Wallet className="w-6 h-6 max-sm:w-3.5 max-sm:h-3.5 stroke-[2.2]" />
               </div>
             </div>
 
             {/* Card 2: Yalpi foyda / Yalpi zarar */}
-            <div className={`bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md transition-all flex items-center justify-between group ${
+            <div className={`bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md transition-all flex items-center justify-between gap-2 group ${
               activePeriodData.isLoss ? 'hover:border-rose-200' : (activePeriodData.isProfit ?? (activePeriodData.profit > 0)) ? 'hover:border-emerald-200' : 'hover:border-slate-300'
             }`}>
-              <div className="space-y-1">
-                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
+              <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
+                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
                   {activePeriodData.isLoss ? t('grossLossTitle', 'Yalpi zarar') : (activePeriodData.isProfit ?? (activePeriodData.profit > 0)) ? t('grossProfitTitle', 'Yalpi foyda') : 'Yalpi natija'}
                 </span>
-                <div className={`text-2xl sm:text-[26px] font-black tracking-tight ${
+                <div className={`text-2xl sm:text-[26px] max-sm:text-sm font-black tracking-tight tabular-nums ${
                   activePeriodData.isLoss ? 'text-rose-600' : (activePeriodData.isProfit ?? (activePeriodData.profit > 0)) ? 'text-emerald-600' : 'text-slate-700'
                 }`}>
                   {activePeriodData.isLoss
@@ -452,9 +474,9 @@ export const Reports = () => {
                     : (activePeriodData.isProfit ?? (activePeriodData.profit > 0))
                     ? `+${activePeriodData.profit.toLocaleString()}`
                     : '0'}{' '}
-                  <span className={`text-sm font-bold ${activePeriodData.isLoss ? 'text-rose-700 dark:text-rose-300' : (activePeriodData.isProfit ?? (activePeriodData.profit > 0)) ? 'text-emerald-700 dark:text-emerald-300' : 'text-slate-600 dark:text-slate-300'}`}>{t('sum', 'so‘m')}</span>
+                  <span className={`text-sm max-sm:text-[10px] font-bold ${activePeriodData.isLoss ? 'text-rose-700 dark:text-rose-300' : (activePeriodData.isProfit ?? (activePeriodData.profit > 0)) ? 'text-emerald-700 dark:text-emerald-300' : 'text-slate-600 dark:text-slate-300'}`}>{t('sum', 'so‘m')}</span>
                 </div>
-                <div className={`text-[11px] font-bold flex items-center gap-1 mt-1 ${
+                <div className={`text-[11px] max-sm:text-[10px] font-bold flex items-center gap-1 mt-1 max-sm:mt-0.5 ${
                   activePeriodData.profitGrowthMetrics?.isNegative || activePeriodData.profitGrowthPct?.startsWith('↓')
                     ? 'text-rose-600'
                     : activePeriodData.profitGrowthMetrics?.isZero || activePeriodData.profitGrowthPct === '0%'
@@ -462,93 +484,93 @@ export const Reports = () => {
                     : 'text-emerald-600'
                 }`}>
                   <span>{activePeriodData.profitGrowthPct}</span>
-                  <span className="text-[10px] text-slate-600 dark:text-slate-300 font-medium">{activePeriodData.comparisonText}</span>
+                  <span className="text-[10px] text-slate-600 dark:text-slate-300 font-medium max-sm:hidden">{activePeriodData.comparisonText}</span>
                 </div>
                 {activePeriodData.hasUnverifiedCosts && (
-                  <div className="text-[10px] font-bold text-amber-600 bg-amber-50 px-2 py-0.5 rounded-lg border border-amber-200/60 inline-block mt-1">
-                    * {activePeriodData.unverifiedCount} ta tovar tannarxisiz
+                  <div className="text-[10px] font-bold text-amber-600 bg-amber-50 px-2 max-sm:px-1.5 py-0.5 rounded-lg border border-amber-200/60 inline-block mt-1 max-sm:mt-0.5 truncate max-w-full">
+                    * {activePeriodData.unverifiedCount} ta tannarxisiz
                   </div>
                 )}
               </div>
-              <div className={`w-12 h-12 rounded-2xl bg-gradient-to-br ${
+              <div className={`w-12 h-12 max-sm:w-7 max-sm:h-7 rounded-2xl max-sm:rounded-lg bg-gradient-to-br ${
                 activePeriodData.isLoss
                   ? 'from-rose-500 to-red-600 shadow-rose-500/25'
                   : (activePeriodData.isProfit ?? (activePeriodData.profit > 0))
                   ? 'from-emerald-500 to-teal-600 shadow-emerald-500/25'
                   : 'from-slate-500 to-slate-600 shadow-slate-500/25'
               } text-white flex items-center justify-center shadow-lg shrink-0 group-hover:scale-105 transition-transform`}>
-                <TrendingUp className="w-6 h-6 stroke-[2.2]" />
+                <TrendingUp className="w-6 h-6 max-sm:w-3.5 max-sm:h-3.5 stroke-[2.2]" />
               </div>
             </div>
 
             {/* Card 3: Rentabellik */}
-            <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-purple-200 transition-all flex items-center justify-between group">
-              <div className="space-y-1">
-                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
+            <div className="bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-purple-200 transition-all flex items-center justify-between gap-2 group">
+              <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
+                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
                   {t('profitMarginTitle', 'Rentabellik')}
                 </span>
-                <div className="text-2xl sm:text-[26px] font-black text-purple-700 dark:text-purple-300 tracking-tight">
+                <div className="text-2xl sm:text-[26px] max-sm:text-base font-black text-purple-700 dark:text-purple-300 tracking-tight tabular-nums">
                   {activePeriodData.profitMargin}
                 </div>
-                <div className="text-[11px] font-bold text-slate-600 dark:text-slate-300 mt-1">
+                <div className="text-[11px] max-sm:text-[10px] font-bold text-slate-600 dark:text-slate-300 mt-1 max-sm:mt-0.5 truncate">
                   {t('relativeToSalesTurnover', 'Savdo aylanmasiga nisbatan')}
                 </div>
               </div>
-              <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-purple-600 to-indigo-600 text-white flex items-center justify-center shadow-lg shadow-purple-600/25 shrink-0 group-hover:scale-105 transition-transform">
-                <Activity className="w-6 h-6 stroke-[2.2]" />
+              <div className="w-12 h-12 max-sm:w-7 max-sm:h-7 rounded-2xl max-sm:rounded-lg bg-gradient-to-br from-purple-600 to-indigo-600 text-white flex items-center justify-center shadow-lg shadow-purple-600/25 shrink-0 group-hover:scale-105 transition-transform">
+                <Activity className="w-6 h-6 max-sm:w-3.5 max-sm:h-3.5 stroke-[2.2]" />
               </div>
             </div>
 
             {/* Card 4: Xarajatlar */}
-            <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-amber-200 transition-all flex items-center justify-between group">
-              <div className="space-y-1">
-                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
+            <div className="bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-amber-200 transition-all flex items-center justify-between gap-2 group">
+              <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
+                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
                   {t('totalExpensesTitle', 'Xarajatlar')}
                 </span>
-                <div className="text-2xl sm:text-[26px] font-black text-amber-600 tracking-tight">
-                  {totalCost.toLocaleString()} <span className="text-sm font-bold text-amber-700 dark:text-amber-300">{t('sum', 'so‘m')}</span>
+                <div className="text-2xl sm:text-[26px] max-sm:text-sm font-black text-amber-600 tracking-tight tabular-nums">
+                  {totalCost.toLocaleString()} <span className="text-sm max-sm:text-[10px] font-bold text-amber-700 dark:text-amber-300">{t('sum', 'so‘m')}</span>
                 </div>
-                <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 mt-1">
+                <div className="text-[11px] max-sm:text-[10px] font-semibold text-slate-600 dark:text-slate-300 mt-1 max-sm:mt-0.5 truncate">
                   {periodExpenses > 0
-                    ? `Tannarx + ${periodExpenses.toLocaleString()} so'm qo'sh. xarajat`
-                    : t('costAndOperatingExpenses', 'Tannarx va operatsion xarajatlar')}
+                    ? `Tannarx + ${periodExpenses.toLocaleString()} so'm`
+                    : t('costAndOperatingExpenses', 'Tannarx va operatsion')}
                 </div>
               </div>
-              <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-amber-500 to-orange-500 text-white flex items-center justify-center shadow-lg shadow-amber-500/25 shrink-0 group-hover:scale-105 transition-transform">
-                <Wallet className="w-6 h-6 stroke-[2.2]" />
+              <div className="w-12 h-12 max-sm:w-7 max-sm:h-7 rounded-2xl max-sm:rounded-lg bg-gradient-to-br from-amber-500 to-orange-500 text-white flex items-center justify-center shadow-lg shadow-amber-500/25 shrink-0 group-hover:scale-105 transition-transform">
+                <Wallet className="w-6 h-6 max-sm:w-3.5 max-sm:h-3.5 stroke-[2.2]" />
               </div>
             </div>
           </div>
 
           {/* Main Chart Section: Tushum va Xarajatlar taqqoslashi */}
-          <div className="bg-white p-6 sm:p-7 rounded-3xl border border-slate-200/80 shadow-xs space-y-4">
-            <div className="flex items-center justify-between">
-              <div className="space-y-1">
-                <h3 className="font-black text-base sm:text-lg text-slate-900">
+          <div className="bg-white p-6 sm:p-7 max-sm:p-3.5 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs space-y-4 max-sm:space-y-2.5">
+            <div className="flex items-center justify-between max-sm:flex-col max-sm:items-start max-sm:gap-1.5">
+              <div className="space-y-1 max-sm:space-y-0">
+                <h3 className="font-black text-base sm:text-lg max-sm:text-sm text-slate-900">
                   {t('profitExpenseChart', 'Tushum va xarajatlar taqqoslashi')}
                 </h3>
-                <p className="text-xs text-slate-600 dark:text-slate-300">
+                <p className="text-xs max-sm:text-[11px] text-slate-600 dark:text-slate-300">
                   {t('selectedPeriod', 'Tanlangan davr')}: {timeFilter}
                 </p>
               </div>
 
-              <div className="flex flex-wrap items-center gap-3 sm:gap-4 text-xs font-bold">
-                <div className="flex items-center space-x-2">
-                  <span className="w-3 h-3 rounded-full bg-blue-600"></span>
+              <div className="flex flex-wrap items-center gap-3 sm:gap-4 max-sm:gap-2.5 text-xs max-sm:text-[11px] font-bold">
+                <div className="flex items-center space-x-2 max-sm:space-x-1.5">
+                  <span className="w-3 h-3 max-sm:w-2.5 max-sm:h-2.5 rounded-full bg-blue-600"></span>
                   <span className="text-slate-700">{t('revenueTitle', 'Tushum')}</span>
                 </div>
-                <div className="flex items-center space-x-2">
-                  <span className="w-3 h-3 rounded-full bg-amber-500"></span>
+                <div className="flex items-center space-x-2 max-sm:space-x-1.5">
+                  <span className="w-3 h-3 max-sm:w-2.5 max-sm:h-2.5 rounded-full bg-amber-500"></span>
                   <span className="text-slate-700">{t('totalExpensesTitle', 'Xarajat')}</span>
                 </div>
-                <div className="flex items-center space-x-2">
-                  <span className="w-3 h-3 rounded-full bg-emerald-500"></span>
+                <div className="flex items-center space-x-2 max-sm:space-x-1.5">
+                  <span className="w-3 h-3 max-sm:w-2.5 max-sm:h-2.5 rounded-full bg-emerald-500"></span>
                   <span className="text-slate-700">{t('grossProfitTitle', 'Yalpi foyda')}</span>
                 </div>
               </div>
             </div>
 
-            <div className="h-[320px] w-full pt-4">
+            <div className="h-[320px] max-sm:h-[200px] w-full pt-4 max-sm:pt-1">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart
                   data={adjustedChartData}
@@ -624,60 +646,60 @@ export const Reports = () => {
       {/* TAB 2: FOYDA VA ZARAR (P&L)                                               */}
       {/* ────────────────────────────────────────────────────────────────────────── */}
       {activeReportTab === 'profit' && (
-        <div className="space-y-6 sm:space-y-8">
+        <div className="space-y-6 sm:space-y-8 max-sm:space-y-3">
           {/* 4 P&L KPI Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
-            <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-emerald-200 transition-all flex items-center justify-between group">
-              <div className="space-y-1">
-                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
+          <div className="grid grid-cols-1 max-sm:grid-cols-2 sm:grid-cols-2 xl:grid-cols-4 gap-5 max-sm:gap-2">
+            <div className="bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-emerald-200 transition-all flex items-center justify-between gap-2 group">
+              <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
+                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
                   Jami Savdo Tushumi
                 </span>
-                <div className="text-2xl sm:text-[26px] font-black text-slate-900 tracking-tight">
-                  {baseRevenue.toLocaleString()} <span className="text-sm font-bold text-slate-600 dark:text-slate-300">{t('sum', 'so‘m')}</span>
+                <div className="text-2xl sm:text-[26px] max-sm:text-sm font-black text-slate-900 tracking-tight tabular-nums">
+                  {baseRevenue.toLocaleString()} <span className="text-sm max-sm:text-[10px] font-bold text-slate-600 dark:text-slate-300">{t('sum', 'so‘m')}</span>
                 </div>
-                <div className="text-[11px] font-bold text-emerald-600 flex items-center gap-1 mt-1">
-                  <span>{activePeriodData.salesCount} ta savdo tranzaksiyasi</span>
+                <div className="text-[11px] max-sm:text-[10px] font-bold text-emerald-600 flex items-center gap-1 mt-1 max-sm:mt-0.5 truncate">
+                  <span>{activePeriodData.salesCount} ta savdo</span>
                 </div>
                 {activePeriodData.cashReceipts !== baseRevenue && (
-                  <div className="text-[10px] font-semibold text-slate-600 dark:text-slate-300 mt-0.5">
-                    Haqiqiy kassa kirimi: {activePeriodData.cashReceipts.toLocaleString()} so‘m
+                  <div className="text-[10px] font-semibold text-slate-600 dark:text-slate-300 mt-0.5 truncate">
+                    Kassa: {activePeriodData.cashReceipts.toLocaleString()} so‘m
                   </div>
                 )}
               </div>
-              <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white flex items-center justify-center shadow-lg shadow-blue-600/25 shrink-0 group-hover:scale-105 transition-transform">
-                <Wallet className="w-6 h-6 stroke-[2.2]" />
+              <div className="w-12 h-12 max-sm:w-7 max-sm:h-7 rounded-2xl max-sm:rounded-lg bg-gradient-to-br from-blue-600 to-indigo-600 text-white flex items-center justify-center shadow-lg shadow-blue-600/25 shrink-0 group-hover:scale-105 transition-transform">
+                <Wallet className="w-6 h-6 max-sm:w-3.5 max-sm:h-3.5 stroke-[2.2]" />
               </div>
             </div>
 
-            <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-amber-200 transition-all flex items-center justify-between group">
-              <div className="space-y-1">
-                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
+            <div className="bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-amber-200 transition-all flex items-center justify-between gap-2 group">
+              <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
+                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
                   Jami Xarajatlar
                 </span>
-                <div className="text-2xl sm:text-[26px] font-black text-amber-600 tracking-tight">
-                  {totalCost.toLocaleString()} <span className="text-sm font-bold text-amber-700 dark:text-amber-300">{t('sum', 'so‘m')}</span>
+                <div className="text-2xl sm:text-[26px] max-sm:text-sm font-black text-amber-600 tracking-tight tabular-nums">
+                  {totalCost.toLocaleString()} <span className="text-sm max-sm:text-[10px] font-bold text-amber-700 dark:text-amber-300">{t('sum', 'so‘m')}</span>
                 </div>
-                <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 mt-1">
+                <div className="text-[11px] max-sm:text-[10px] font-semibold text-slate-600 dark:text-slate-300 mt-1 max-sm:mt-0.5 truncate">
 {periodExpenses > 0
-                    ? `Tannarx: ${realCost.toLocaleString()} + ${periodExpenses.toLocaleString()} so'm`
+                    ? `Tannarx: ${realCost.toLocaleString()} + ${periodExpenses.toLocaleString()}`
                     : activePeriodData.hasUnverifiedCosts
-                      ? <span className="text-amber-600 font-bold bg-amber-50 px-2 py-0.5 rounded-lg border border-amber-200/60 inline-block">* {activePeriodData.unverifiedCount} ta tovar tannarxisiz</span>
+                      ? <span className="text-amber-600 font-bold bg-amber-50 px-1.5 py-0.5 rounded-lg border border-amber-200/60 inline-block">* {activePeriodData.unverifiedCount} ta tannarxisiz</span>
                       : t('basedOnPurchasePrice', 'Xarid narxi asosida')}
                 </div>
               </div>
-              <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-amber-500 to-orange-500 text-white flex items-center justify-center shadow-lg shadow-amber-500/25 shrink-0 group-hover:scale-105 transition-transform">
-                <Layers className="w-6 h-6 stroke-[2.2]" />
+              <div className="w-12 h-12 max-sm:w-7 max-sm:h-7 rounded-2xl max-sm:rounded-lg bg-gradient-to-br from-amber-500 to-orange-500 text-white flex items-center justify-center shadow-lg shadow-amber-500/25 shrink-0 group-hover:scale-105 transition-transform">
+                <Layers className="w-6 h-6 max-sm:w-3.5 max-sm:h-3.5 stroke-[2.2]" />
               </div>
             </div>
 
-            <div className={`bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md transition-all flex items-center justify-between group ${
+            <div className={`bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md transition-all flex items-center justify-between gap-2 group ${
               isAdjustedLoss ? 'hover:border-rose-200' : isAdjustedProfit ? 'hover:border-emerald-200' : 'hover:border-slate-300'
             }`}>
-              <div className="space-y-1">
-                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 block">
+              <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
+                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-400 block truncate">
                   {isAdjustedLoss ? 'Yalpi zarar' : isAdjustedProfit ? 'Yalpi foyda' : 'Yalpi natija'}
                 </span>
-                <div className={`text-2xl sm:text-[26px] font-black tracking-tight ${
+                <div className={`text-2xl sm:text-[26px] max-sm:text-sm font-black tracking-tight tabular-nums ${
                   isAdjustedLoss ? 'text-rose-600' : isAdjustedProfit ? 'text-emerald-600' : 'text-slate-700'
                 }`}>
                   {isAdjustedLoss
@@ -685,67 +707,118 @@ export const Reports = () => {
                     : isAdjustedProfit
                     ? `+${adjustedProfit.toLocaleString()}`
                     : '0'}{' '}
-                  <span className={`text-sm font-bold ${
+                  <span className={`text-sm max-sm:text-[10px] font-bold ${
                     isAdjustedLoss ? 'text-rose-500' : isAdjustedProfit ? 'text-emerald-600/70' : 'text-slate-400'
                   }`}>{t('sum', 'so‘m')}</span>
                 </div>
-                <div className={`text-[11px] font-bold flex items-center gap-1 mt-1 ${
+                <div className={`text-[11px] max-sm:text-[10px] font-bold flex items-center gap-1 mt-1 max-sm:mt-0.5 truncate ${
                   isAdjustedLoss ? 'text-rose-600' : isAdjustedProfit ? 'text-emerald-600' : 'text-slate-500'
                 }`}>
                   <span>
-                    {isAdjustedLoss ? 'Zararli davr natijasi'
-                      : isAdjustedProfit ? 'Foydali davr natijasi'
-                      : 'Nol natija (daromad va xarajat teng)'}
+                    {isAdjustedLoss ? 'Zararli davr'
+                      : isAdjustedProfit ? 'Foydali davr'
+                      : 'Nol natija'}
                   </span>
                 </div>
               </div>
-              <div className={`w-12 h-12 rounded-2xl bg-gradient-to-br ${
+              <div className={`w-12 h-12 max-sm:w-7 max-sm:h-7 rounded-2xl max-sm:rounded-lg bg-gradient-to-br ${
                 isAdjustedLoss
                   ? 'from-rose-500 to-red-600 shadow-rose-500/25'
                   : isAdjustedProfit
                   ? 'from-emerald-500 to-teal-600 shadow-emerald-500/25'
                   : 'from-slate-500 to-slate-600 shadow-slate-500/25'
               } text-white flex items-center justify-center shadow-lg shrink-0 group-hover:scale-105 transition-transform`}>
-                <TrendingUp className="w-6 h-6 stroke-[2.2]" />
+                <TrendingUp className="w-6 h-6 max-sm:w-3.5 max-sm:h-3.5 stroke-[2.2]" />
               </div>
             </div>
 
-            <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-purple-200 transition-all flex items-center justify-between group">
-              <div className="space-y-1">
-                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
-                  {t('profitabilityRate', 'Rentabellik Ko‘rsatkichi')}
+            <div className="bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-purple-200 transition-all flex items-center justify-between gap-2 group">
+              <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
+                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
+                  {t('profitabilityRate', 'Rentabellik')}
                 </span>
-                <div className={`text-2xl sm:text-[26px] font-black tracking-tight ${
+                <div className={`text-2xl sm:text-[26px] max-sm:text-base font-black tracking-tight tabular-nums ${
                   isAdjustedLoss ? 'text-rose-600' : isAdjustedProfit ? 'text-purple-700 dark:text-purple-300' : 'text-slate-700'
                 }`}>
                   {adjustedMarginPct}
                 </div>
-                <div className="text-[11px] font-bold text-slate-600 dark:text-slate-300 mt-1">
-                  {"Jami xarajatlar hisobga olingan rentabellik"}
+                <div className="text-[11px] max-sm:text-[10px] font-bold text-slate-600 dark:text-slate-300 mt-1 max-sm:mt-0.5 truncate">
+                  {"Sof rentabellik"}
                 </div>
               </div>
-              <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-purple-600 to-indigo-600 text-white flex items-center justify-center shadow-lg shadow-purple-600/25 shrink-0 group-hover:scale-105 transition-transform">
-                <Activity className="w-6 h-6 stroke-[2.2]" />
+              <div className="w-12 h-12 max-sm:w-7 max-sm:h-7 rounded-2xl max-sm:rounded-lg bg-gradient-to-br from-purple-600 to-indigo-600 text-white flex items-center justify-center shadow-lg shadow-purple-600/25 shrink-0 group-hover:scale-105 transition-transform">
+                <Activity className="w-6 h-6 max-sm:w-3.5 max-sm:h-3.5 stroke-[2.2]" />
               </div>
             </div>
           </div>
 
           {/* Profit Breakdown Table */}
-          <div className="bg-white rounded-3xl border border-slate-200/80 shadow-xs overflow-hidden">
-            <div className="p-6 border-b border-slate-100 flex items-center justify-between">
-              <div>
-                <h3 className="font-black text-slate-900 text-base">
-                  {t('productProfitabilityTitle', 'Mahsulotlar Bo‘yicha Daromadlilik va Marja Tahlili')}
+          <div className="bg-white rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
+            <div className="p-6 max-sm:p-3.5 border-b border-slate-100 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h3 className="font-black text-slate-900 text-base max-sm:text-sm truncate">
+                  {t('productProfitabilityTitle', 'Mahsulotlar Bo‘yicha Daromadlilik')}
                 </h3>
-                <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
-                  Tanlangan davr ({timeFilter}) bo‘yicha sotilgan tovarlarning tushum, tannarx va foyda ko‘rsatkichlari
+                <p className="text-xs max-sm:text-[11px] text-slate-600 dark:text-slate-300 mt-0.5 truncate">
+                  Tanlangan davr ({timeFilter}) bo‘yicha foyda tahlili
                 </p>
               </div>
-              <span className="text-xs font-black px-3 py-1 bg-emerald-50 text-emerald-700 rounded-xl border border-emerald-200">
-                {periodProductBreakdown.length} ta sotilgan tovar
+              <span className="text-xs max-sm:text-[10px] font-black px-3 max-sm:px-2 py-1 max-sm:py-0.5 bg-emerald-50 text-emerald-700 rounded-xl max-sm:rounded-lg border border-emerald-200 shrink-0">
+                {periodProductBreakdown.length} ta
               </span>
             </div>
 
+            {isMobile ? (
+              <div className="p-2.5 space-y-2">
+                {periodProductBreakdown.length === 0 ? (
+                  <div className="py-8 text-center text-slate-500 dark:text-slate-300 font-semibold text-xs">
+                    <Package className="w-8 h-8 mx-auto text-slate-300 mb-1.5 stroke-[1.5]" />
+                    <span>Tanlangan davrda ({timeFilter}) tovar savdolari mavjud emas</span>
+                  </div>
+                ) : (
+                  periodProductBreakdown.map(p => (
+                    <div key={p.name} className="rounded-xl border border-slate-200/80 bg-slate-50/40 dark:bg-slate-900/30 p-2.5 space-y-1.5 text-xs">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="font-bold text-slate-900 flex items-center gap-1.5 truncate">
+                            <span>{p.emoji || '📦'}</span>
+                            <span className="truncate">{tProduct(p.name)}</span>
+                          </div>
+                          <div className="text-[10px] text-slate-500 dark:text-slate-300 mt-0.5 truncate">
+                            {tCategory(p.category || 'Asosiy')} • {p.isGramUnitSale || isGramUnit(p.unit) ? formatGramUnitDualQty(p.qty, p.soldGrams) : `${p.qty} ${tUnit(p.unit)}`}
+                          </div>
+                        </div>
+                        {p.isKnownCost ? (
+                          <span className={`inline-block px-2 py-0.5 rounded-lg text-[10px] font-black shrink-0 ${
+                            p.isLoss
+                              ? 'bg-rose-50 text-rose-700 border border-rose-200/80'
+                              : p.isZero
+                              ? 'bg-slate-100 text-slate-700 border border-slate-200'
+                              : 'bg-emerald-50 text-emerald-700 border border-emerald-200/80'
+                          }`}>
+                            {p.margin}%
+                          </span>
+                        ) : (
+                          <span className="inline-block px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200/80 text-[10px] font-bold shrink-0">
+                            Noma‘lum
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200/60 text-[11px]">
+                        <span className="font-bold text-slate-800 tabular-nums">{p.revenue.toLocaleString()} {t('sum', 'so‘m')}</span>
+                        {p.isKnownCost ? (
+                          <span className={`font-black tabular-nums ${p.isLoss ? 'text-rose-600' : p.isZero ? 'text-slate-700' : 'text-emerald-600'}`}>
+                            {p.isLoss ? `-${Math.abs(p.profit).toLocaleString()}` : p.isZero ? '0' : `+${p.profit.toLocaleString()}`} {t('sum', 'so‘m')}
+                          </span>
+                        ) : (
+                          <span className="text-slate-400 font-bold">—</span>
+                        )}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs sm:text-sm font-sans">
                 <thead>
@@ -779,12 +852,18 @@ export const Reports = () => {
                           </div>
                         </td>
                         <td className="py-4 px-6 font-bold text-slate-800">
-                          {p.qty} <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">{tUnit(p.unit)}</span>
+                          {p.isGramUnitSale || isGramUnit(p.unit) ? (
+                            <span>{formatGramUnitDualQty(p.qty, p.soldGrams)}</span>
+                          ) : (
+                            <>
+                              {p.qty} <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">{tUnit(p.unit)}</span>
+                            </>
+                          )}
                         </td>
                         <td className="py-4 px-6 font-bold text-slate-800">
                           <div>{p.revenue.toLocaleString()} {t('sum', 'so‘m')}</div>
                           <div className="text-[11px] text-slate-600 dark:text-slate-300 font-normal">
-                            {p.unitPrice.toLocaleString()} {t('sum', 'so‘m')}/{p.unit}
+                            {p.unitPrice.toLocaleString()} {t('sum', 'so‘m')}/{p.isGramUnitSale || isGramUnit(p.unit) ? 'dona' : p.unit}
                           </div>
                         </td>
                         <td className="py-4 px-6">
@@ -792,7 +871,7 @@ export const Reports = () => {
                             <div>
                               <div className="font-semibold text-slate-700">{p.cost.toLocaleString()} {t('sum', 'so‘m')}</div>
                               <div className="text-[11px] text-slate-600 dark:text-slate-300 font-normal">
-                                {p.unitCost.toLocaleString()} {t('sum', 'so‘m')}/{p.unit}
+                                {p.unitCost.toLocaleString()} {t('sum', 'so‘m')}/{p.isGramUnitSale || isGramUnit(p.unit) ? 'dona' : p.unit}
                               </div>
                             </div>
                           ) : (
@@ -840,6 +919,7 @@ export const Reports = () => {
                 </tbody>
               </table>
             </div>
+            )}
           </div>
         </div>
       )}
@@ -848,77 +928,107 @@ export const Reports = () => {
       {/* TAB 3: OMBOR HISOBOTI                                                     */}
       {/* ────────────────────────────────────────────────────────────────────────── */}
       {activeReportTab === 'inventory' && (
-        <div className="space-y-6 sm:space-y-8">
+        <div className="space-y-6 sm:space-y-8 max-sm:space-y-3">
           {/* 3 Inventory KPI Cards */}
           <div
             data-testid="reports-inventory-kpi-grid"
-            className="grid grid-cols-1 md:grid-cols-3 gap-5"
+            className="grid grid-cols-1 max-sm:grid-cols-2 md:grid-cols-3 gap-5 max-sm:gap-2"
           >
-            <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-purple-200 transition-all flex items-center justify-between group">
-              <div className="space-y-1">
-                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
+            <div className="bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-purple-200 transition-all flex items-center justify-between gap-2 group">
+              <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
+                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
                   {t('totalProductTypes', 'Jami Tovar Turlari')}
                 </span>
-                <div className="text-2xl sm:text-[26px] font-black text-slate-900 tracking-tight">
-                  {products.length} <span className="text-sm font-bold text-slate-600 dark:text-slate-300">{t('itemsUnit', 'ta')}</span>
+                <div className="text-2xl sm:text-[26px] max-sm:text-base font-black text-slate-900 tracking-tight tabular-nums">
+                  {products.length} <span className="text-sm max-sm:text-[10px] font-bold text-slate-600 dark:text-slate-300">{t('itemsUnit', 'ta')}</span>
                 </div>
-                <div className="text-[11px] font-bold text-purple-700 dark:text-purple-300 mt-1">
+                <div className="text-[11px] max-sm:text-[10px] font-bold text-purple-700 dark:text-purple-300 mt-1 max-sm:mt-0.5 truncate">
                   {t('activePositions', 'Faol pozitsiyalar')}
                 </div>
               </div>
-              <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-purple-600 to-indigo-600 text-white flex items-center justify-center shadow-lg shadow-purple-600/25 shrink-0 group-hover:scale-105 transition-transform">
-                <Package className="w-6 h-6 stroke-[2.2]" />
+              <div className="w-12 h-12 max-sm:w-7 max-sm:h-7 rounded-2xl max-sm:rounded-lg bg-gradient-to-br from-purple-600 to-indigo-600 text-white flex items-center justify-center shadow-lg shadow-purple-600/25 shrink-0 group-hover:scale-105 transition-transform">
+                <Package className="w-6 h-6 max-sm:w-3.5 max-sm:h-3.5 stroke-[2.2]" />
               </div>
             </div>
 
-            <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-emerald-200 transition-all flex items-center justify-between group">
-              <div className="space-y-1">
-                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
+            <div className="bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-emerald-200 transition-all flex items-center justify-between gap-2 group">
+              <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
+                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
                   {t('totalInventoryValue', 'Ombor Umumiy Qiymati')}
                 </span>
-                <div className="text-2xl sm:text-[26px] font-black text-slate-900 tracking-tight">
-                  {totalStockRetailValue.toLocaleString()} <span className="text-sm font-bold text-slate-600 dark:text-slate-300">{t('sum', 'so‘m')}</span>
+                <div className="text-2xl sm:text-[26px] max-sm:text-sm font-black text-slate-900 tracking-tight tabular-nums">
+                  {totalStockRetailValue.toLocaleString()} <span className="text-sm max-sm:text-[10px] font-bold text-slate-600 dark:text-slate-300">{t('sum', 'so‘m')}</span>
                 </div>
-                <div className="text-[11px] font-bold text-emerald-600 mt-1">
+                <div className="text-[11px] max-sm:text-[10px] font-bold text-emerald-600 mt-1 max-sm:mt-0.5 truncate">
                   {t('byRetailPrice', 'Sotish narxi bo‘yicha')}
                 </div>
               </div>
-              <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white flex items-center justify-center shadow-lg shadow-emerald-500/25 shrink-0 group-hover:scale-105 transition-transform">
-                <Wallet className="w-6 h-6 stroke-[2.2]" />
+              <div className="w-12 h-12 max-sm:w-7 max-sm:h-7 rounded-2xl max-sm:rounded-lg bg-gradient-to-br from-emerald-500 to-teal-600 text-white flex items-center justify-center shadow-lg shadow-emerald-500/25 shrink-0 group-hover:scale-105 transition-transform">
+                <Wallet className="w-6 h-6 max-sm:w-3.5 max-sm:h-3.5 stroke-[2.2]" />
               </div>
             </div>
 
-            <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-amber-200 transition-all flex items-center justify-between group">
-              <div className="space-y-1">
-                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
+            <div className="bg-white p-6 max-sm:p-3 max-sm:col-span-2 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-amber-200 transition-all flex items-center justify-between gap-2 group">
+              <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
+                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
                   {t('expectedGrossProfit', 'Kutilayotgan Yalpi Foyda')}
                 </span>
-                <div className="text-2xl sm:text-[26px] font-black text-amber-600 tracking-tight">
-                  {potentialInventoryProfit.toLocaleString()} <span className="text-sm font-bold text-amber-700 dark:text-amber-300">{t('sum', 'so‘m')}</span>
+                <div className="text-2xl sm:text-[26px] max-sm:text-sm font-black text-amber-600 tracking-tight tabular-nums">
+                  {potentialInventoryProfit.toLocaleString()} <span className="text-sm max-sm:text-[10px] font-bold text-amber-700 dark:text-amber-300">{t('sum', 'so‘m')}</span>
                 </div>
-                <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 mt-1">
+                <div className="text-[11px] max-sm:text-[10px] font-semibold text-slate-600 dark:text-slate-300 mt-1 max-sm:mt-0.5 truncate">
                   {t('ifFullyRealized', 'To‘liq realizatsiya qilinsa')}
                 </div>
               </div>
-              <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-amber-500 to-orange-500 text-white flex items-center justify-center shadow-lg shadow-amber-500/25 shrink-0 group-hover:scale-105 transition-transform">
-                <TrendingUp className="w-6 h-6 stroke-[2.2]" />
+              <div className="w-12 h-12 max-sm:w-7 max-sm:h-7 rounded-2xl max-sm:rounded-lg bg-gradient-to-br from-amber-500 to-orange-500 text-white flex items-center justify-center shadow-lg shadow-amber-500/25 shrink-0 group-hover:scale-105 transition-transform">
+                <TrendingUp className="w-6 h-6 max-sm:w-3.5 max-sm:h-3.5 stroke-[2.2]" />
               </div>
             </div>
           </div>
 
           {/* Inventory Table */}
-          <div className="bg-white rounded-3xl border border-slate-200/80 shadow-xs overflow-hidden">
-            <div className="p-6 border-b border-slate-100 flex items-center justify-between">
+          <div className="bg-white rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
+            <div className="p-6 max-sm:p-3.5 border-b border-slate-100 flex items-center justify-between">
               <div>
-                <h3 className="font-black text-slate-900 text-base">
+                <h3 className="font-black text-slate-900 text-base max-sm:text-sm">
                   {t('inventoryStockListTitle', 'Ombor Qoldig‘i va Tovar Zaxiralari Ro‘yxati')}
                 </h3>
-                <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
+                <p className="text-xs max-sm:text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
                   {t('inventoryStockListSubtitle', 'Mavjud ombor menyusi bilan to‘liq integratsiyalashgan hisobot')}
                 </p>
               </div>
             </div>
 
+            {isMobile ? (
+              <div className="p-2.5 space-y-2">
+                {products.map(p => {
+                  const price = Number(p.price) || 0;
+                  const stock = Number(p.stock) || 0;
+                  const totalVal = stock * price;
+                  const resolvedStatus = resolveProductStatus(p, p.storeType || currentStore?.type || storeConfig?.id);
+                  return (
+                    <div key={p.id} className="rounded-xl border border-slate-200/80 bg-slate-50/40 dark:bg-slate-900/30 p-2.5 space-y-1.5 text-xs">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="font-bold text-slate-900 flex items-center gap-1.5 truncate">
+                            <span>{p.emoji || '📦'}</span>
+                            <span className="truncate">{tProduct(p.name)}</span>
+                          </div>
+                          <div className="text-[10px] text-slate-500 mt-0.5 truncate">{tCategory(p.category || 'Boshqa')} • {isGramUnitProduct(p) ? formatProductStockDisplay(p) : `${stock} ${tUnit(p.unit || 'dona')}`}</div>
+                        </div>
+                        <span className={`inline-block px-2 py-0.5 rounded-lg text-[10px] font-extrabold shrink-0 ${getInventoryStatusBadge(resolvedStatus)}`}>
+                          {resolvedStatus === 'Yetarli' ? t('statusInStock', 'Yetarli') : resolvedStatus === 'Kam' ? t('statusLow', 'Kam') : resolvedStatus || t('statusOut', 'Tugagan')}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200/60 text-[11px]">
+                        <span className="font-semibold text-slate-700 tabular-nums">{price.toLocaleString()} {t('sum', 'so‘m')}</span>
+                        <span className="font-black text-slate-900 tabular-nums">{totalVal.toLocaleString()} {t('sum', 'so‘m')}</span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs sm:text-sm font-sans">
                 <thead>
@@ -945,7 +1055,7 @@ export const Reports = () => {
                         </td>
                         <td className="py-4 px-6 text-slate-500 font-medium">{tCategory(p.category || 'Boshqa')}</td>
                         <td className="py-4 px-6 font-bold text-slate-800">
-                          {stock} {tUnit(p.unit || 'dona')}
+                          {isGramUnitProduct(p) ? formatProductStockDisplay(p) : `${stock} ${tUnit(p.unit || 'dona')}`}
                         </td>
                         <td className="py-4 px-6 font-medium text-slate-600">{price.toLocaleString()} {t('sum', 'so‘m')}</td>
                         <td className="py-4 px-6 font-black text-slate-900">{totalVal.toLocaleString()} {t('sum', 'so‘m')}</td>
@@ -960,6 +1070,7 @@ export const Reports = () => {
                 </tbody>
               </table>
             </div>
+            )}
           </div>
         </div>
       )}
@@ -968,91 +1079,122 @@ export const Reports = () => {
       {/* TAB 4: QARZLAR HISOBOTI                                                   */}
       {/* ────────────────────────────────────────────────────────────────────────── */}
       {activeReportTab === 'debt' && isDebtsAllowed && (
-        <div className="space-y-6 sm:space-y-8">
+        <div className="space-y-6 sm:space-y-8 max-sm:space-y-3">
           {/* 4 Debts KPI Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
-            <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-amber-200 transition-all flex items-center justify-between group">
-              <div className="space-y-1">
-                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
+          <div className="grid grid-cols-1 max-sm:grid-cols-2 sm:grid-cols-2 xl:grid-cols-4 gap-5 max-sm:gap-2">
+            <div className="bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-amber-200 transition-all flex items-center justify-between gap-2 group">
+              <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
+                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
                   {t('totalActiveDebts', 'Jami Faol Qarzlar')}
                 </span>
-                <div className="text-2xl sm:text-[26px] font-black text-amber-600 tracking-tight">
-                  {totalActiveDebt.toLocaleString()} <span className="text-sm font-bold text-amber-700 dark:text-amber-300">{t('sum', 'so‘m')}</span>
+                <div className="text-2xl sm:text-[26px] max-sm:text-sm font-black text-amber-600 tracking-tight tabular-nums">
+                  {totalActiveDebt.toLocaleString()} <span className="text-sm max-sm:text-[10px] font-bold text-amber-700 dark:text-amber-300">{t('sum', 'so‘m')}</span>
                 </div>
-                <div className="text-[11px] font-bold text-slate-600 dark:text-slate-300 mt-1">
-                  {t('customerOutstandingDebt', 'Mijozlar zimmasidagi qarz')}
+                <div className="text-[11px] max-sm:text-[10px] font-bold text-slate-600 dark:text-slate-300 mt-1 max-sm:mt-0.5 truncate">
+                  {t('customerOutstandingDebt', 'Mijozlar qarzi')}
                 </div>
               </div>
-              <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-amber-500 to-orange-500 text-white flex items-center justify-center shadow-lg shadow-amber-500/25 shrink-0 group-hover:scale-105 transition-transform">
-                <Receipt className="w-6 h-6 stroke-[2.2]" />
+              <div className="w-12 h-12 max-sm:w-7 max-sm:h-7 rounded-2xl max-sm:rounded-lg bg-gradient-to-br from-amber-500 to-orange-500 text-white flex items-center justify-center shadow-lg shadow-amber-500/25 shrink-0 group-hover:scale-105 transition-transform">
+                <Receipt className="w-6 h-6 max-sm:w-3.5 max-sm:h-3.5 stroke-[2.2]" />
               </div>
             </div>
 
-            <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-emerald-200 transition-all flex items-center justify-between group">
-              <div className="space-y-1">
-                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
+            <div className="bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-emerald-200 transition-all flex items-center justify-between gap-2 group">
+              <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
+                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
                   {t('recoveredDebts', 'Qaytarilgan Qarzlar')}
                 </span>
-                <div className="text-2xl sm:text-[26px] font-black text-emerald-600 tracking-tight">
-                  {totalPaidDebt.toLocaleString()} <span className="text-sm font-bold text-emerald-700 dark:text-emerald-300">{t('sum', 'so‘m')}</span>
+                <div className="text-2xl sm:text-[26px] max-sm:text-sm font-black text-emerald-600 tracking-tight tabular-nums">
+                  {totalPaidDebt.toLocaleString()} <span className="text-sm max-sm:text-[10px] font-bold text-emerald-700 dark:text-emerald-300">{t('sum', 'so‘m')}</span>
                 </div>
-                <div className="text-[11px] font-bold text-emerald-600 mt-1">
-                  {t('successfullyRecovered', 'Muvaffaqiyatli undirilgan')}
+                <div className="text-[11px] max-sm:text-[10px] font-bold text-emerald-600 mt-1 max-sm:mt-0.5 truncate">
+                  {t('successfullyRecovered', 'Undirilgan')}
                 </div>
               </div>
-              <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white flex items-center justify-center shadow-lg shadow-emerald-500/25 shrink-0 group-hover:scale-105 transition-transform">
-                <CheckCircle2 className="w-6 h-6 stroke-[2.2]" />
+              <div className="w-12 h-12 max-sm:w-7 max-sm:h-7 rounded-2xl max-sm:rounded-lg bg-gradient-to-br from-emerald-500 to-teal-600 text-white flex items-center justify-center shadow-lg shadow-emerald-500/25 shrink-0 group-hover:scale-105 transition-transform">
+                <CheckCircle2 className="w-6 h-6 max-sm:w-3.5 max-sm:h-3.5 stroke-[2.2]" />
               </div>
             </div>
 
-            <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-blue-200 transition-all flex items-center justify-between group">
-              <div className="space-y-1">
-                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
-                  {t('activeDebtorsCount', 'Faol Qarzdorlar Soni')}
+            <div className="bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-blue-200 transition-all flex items-center justify-between gap-2 group">
+              <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
+                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
+                  {t('activeDebtorsCount', 'Faol Qarzdorlar')}
                 </span>
-                <div className="text-2xl sm:text-[26px] font-black text-slate-900 tracking-tight">
-                  {activeDebtsList.length} <span className="text-sm font-bold text-slate-600 dark:text-slate-300">{t('clientUnit', 'mijoz')}</span>
+                <div className="text-2xl sm:text-[26px] max-sm:text-base font-black text-slate-900 tracking-tight tabular-nums">
+                  {activeDebtsList.length} <span className="text-sm max-sm:text-[10px] font-bold text-slate-600 dark:text-slate-300">{t('clientUnit', 'mijoz')}</span>
                 </div>
-                <div className="text-[11px] font-bold text-blue-600 mt-1">
+                <div className="text-[11px] max-sm:text-[10px] font-bold text-blue-600 mt-1 max-sm:mt-0.5 truncate">
                   {t('activeAccounts', 'Faol hisoblar')}
                 </div>
               </div>
-              <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white flex items-center justify-center shadow-lg shadow-blue-600/25 shrink-0 group-hover:scale-105 transition-transform">
-                <User className="w-6 h-6 stroke-[2.2]" />
+              <div className="w-12 h-12 max-sm:w-7 max-sm:h-7 rounded-2xl max-sm:rounded-lg bg-gradient-to-br from-blue-600 to-indigo-600 text-white flex items-center justify-center shadow-lg shadow-blue-600/25 shrink-0 group-hover:scale-105 transition-transform">
+                <User className="w-6 h-6 max-sm:w-3.5 max-sm:h-3.5 stroke-[2.2]" />
               </div>
             </div>
 
-            <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-rose-200 transition-all flex items-center justify-between group">
-              <div className="space-y-1">
-                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
-                  {t('overdueDebts', 'Muddati O‘tgan Qarzlar')}
+            <div className="bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-rose-200 transition-all flex items-center justify-between gap-2 group">
+              <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
+                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
+                  {t('overdueDebts', 'Muddati O‘tgan')}
                 </span>
-                <div className="text-2xl sm:text-[26px] font-black text-rose-600 tracking-tight">
-                  {overdueDebtsCount} <span className="text-sm font-bold text-rose-700 dark:text-rose-300">{t('itemsUnit', 'ta')}</span>
+                <div className="text-2xl sm:text-[26px] max-sm:text-base font-black text-rose-600 tracking-tight tabular-nums">
+                  {overdueDebtsCount} <span className="text-sm max-sm:text-[10px] font-bold text-rose-700 dark:text-rose-300">{t('itemsUnit', 'ta')}</span>
                 </div>
-                <div className="text-[11px] font-bold text-rose-600 mt-1">
-                  {t('requiresUrgentAttention', 'Tezkor e\'tibor talab')}
+                <div className="text-[11px] max-sm:text-[10px] font-bold text-rose-600 mt-1 max-sm:mt-0.5 truncate">
+                  {t('requiresUrgentAttention', 'E\'tibor talab')}
                 </div>
               </div>
-              <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-rose-500 to-red-600 text-white flex items-center justify-center shadow-lg shadow-rose-600/25 shrink-0 group-hover:scale-105 transition-transform">
-                <AlertTriangle className="w-6 h-6 stroke-[2.2]" />
+              <div className="w-12 h-12 max-sm:w-7 max-sm:h-7 rounded-2xl max-sm:rounded-lg bg-gradient-to-br from-rose-500 to-red-600 text-white flex items-center justify-center shadow-lg shadow-rose-600/25 shrink-0 group-hover:scale-105 transition-transform">
+                <AlertTriangle className="w-6 h-6 max-sm:w-3.5 max-sm:h-3.5 stroke-[2.2]" />
               </div>
             </div>
           </div>
 
           {/* Debts Table */}
-          <div className="bg-white rounded-3xl border border-slate-200/80 shadow-xs overflow-hidden w-full">
-            <div className="p-6 border-b border-slate-100 flex items-center justify-between">
+          <div className="bg-white rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden w-full">
+            <div className="p-6 max-sm:p-3.5 border-b border-slate-100 flex items-center justify-between">
               <div>
-                <h3 className="font-black text-slate-900 text-base">
+                <h3 className="font-black text-slate-900 text-base max-sm:text-sm">
                   {t('debtorsRegistryTitle', 'Mijozlar Qarzdorlik Reestri va Holati')}
                 </h3>
-                <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
+                <p className="text-xs max-sm:text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
                   {t('debtorsRegistrySubtitle', 'Mavjud Qarzlar menyusi bilan bir xil shared state asosida')}
                 </p>
               </div>
             </div>
 
+            {isMobile ? (
+              <div className="p-2.5 space-y-2">
+                {debts.map(d => {
+                  const amount = Number(d.amount) || 0;
+                  return (
+                    <div key={d.id} className="rounded-xl border border-slate-200/80 bg-slate-50/40 dark:bg-slate-900/30 p-2.5 space-y-1.5 text-xs">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="font-bold text-slate-900 truncate">{d.name}</div>
+                          <div className="text-[10px] text-slate-500 font-mono truncate">{d.phone || '—'}</div>
+                          {d.note && <div className="text-[10px] text-slate-600 dark:text-slate-300 mt-0.5 truncate">{d.note}</div>}
+                        </div>
+                        <span className={`inline-block px-2 py-0.5 rounded-lg text-[10px] font-extrabold shrink-0 ${getDebtStatusBadge(d.status)}`}>
+                          {d.status === 'Qarz to‘landi'
+                            ? t('debtStatusPaid', 'Qarz to‘landi')
+                            : d.status === 'Kechikkan'
+                            ? t('debtStatusOverdue', 'Kechikkan')
+                            : d.status === 'Bugun to‘lanishi kerak'
+                            ? t('debtStatusDueToday', 'Bugun to‘lanishi kerak')
+                            : d.status || t('activeStatus', 'Faol')}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200/60 text-[11px]">
+                        <span className="font-black text-slate-900 tabular-nums">{amount.toLocaleString()} {t('sum', 'so‘m')}</span>
+                        <div className="text-[10px] text-slate-500">{d.givenDate || '—'} → <strong className="text-slate-700">{d.dueDate || '—'}</strong></div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
             <div className="w-full overflow-hidden">
               <table className="w-full text-left text-xs font-sans table-fixed border-collapse">
                 <colgroup>
@@ -1107,6 +1249,7 @@ export const Reports = () => {
                 </tbody>
               </table>
             </div>
+            )}
           </div>
         </div>
       )}
@@ -1115,95 +1258,146 @@ export const Reports = () => {
       {/* TAB 5: MUDDATLI TO‘LOV HISOBOTI                                           */}
       {/* ────────────────────────────────────────────────────────────────────────── */}
       {activeReportTab === 'installments' && isInstallmentAllowed && (
-        <div className="space-y-6 sm:space-y-8">
+        <div className="space-y-6 sm:space-y-8 max-sm:space-y-3">
           {/* 4 Installment KPI Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
+          <div className="grid grid-cols-1 max-sm:grid-cols-2 sm:grid-cols-2 xl:grid-cols-4 gap-5 max-sm:gap-2">
             {/* Card 1: Jami shartnomalar summasi */}
-            <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-blue-200 transition-all flex items-center justify-between group">
-              <div className="space-y-1">
-                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
+            <div className="bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-blue-200 transition-all flex items-center justify-between gap-2 group">
+              <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
+                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
                   Jami muddatli savdo
                 </span>
-                <div className="text-2xl sm:text-[26px] font-black text-slate-900 tracking-tight">
-                  {installmentReportStats.totalPrincipal.toLocaleString()} <span className="text-sm font-bold text-slate-600 dark:text-slate-300">{t('sum', 'so‘m')}</span>
+                <div className="text-2xl sm:text-[26px] max-sm:text-sm font-black text-slate-900 tracking-tight tabular-nums">
+                  {installmentReportStats.totalPrincipal.toLocaleString()} <span className="text-sm max-sm:text-[10px] font-bold text-slate-600 dark:text-slate-300">{t('sum', 'so‘m')}</span>
                 </div>
-                <div className="text-[11px] font-bold text-blue-600 mt-1">
+                <div className="text-[11px] max-sm:text-[10px] font-bold text-blue-600 mt-1 max-sm:mt-0.5 truncate">
                   {installmentReportStats.totalContracts} ta shartnoma
                 </div>
               </div>
-              <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white flex items-center justify-center shadow-lg shadow-blue-600/25 shrink-0 group-hover:scale-105 transition-transform">
-                <Wallet className="w-6 h-6 stroke-[2.2]" />
+              <div className="w-12 h-12 max-sm:w-7 max-sm:h-7 rounded-2xl max-sm:rounded-lg bg-gradient-to-br from-blue-600 to-indigo-600 text-white flex items-center justify-center shadow-lg shadow-blue-600/25 shrink-0 group-hover:scale-105 transition-transform">
+                <Wallet className="w-6 h-6 max-sm:w-3.5 max-sm:h-3.5 stroke-[2.2]" />
               </div>
             </div>
 
             {/* Card 2: Undirilgan to'lovlar */}
-            <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-emerald-200 transition-all flex items-center justify-between group">
-              <div className="space-y-1">
-                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
+            <div className="bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-emerald-200 transition-all flex items-center justify-between gap-2 group">
+              <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
+                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
                   Undirilgan to‘lovlar
                 </span>
-                <div className="text-2xl sm:text-[26px] font-black text-emerald-600 tracking-tight">
-                  {installmentReportStats.totalCollected.toLocaleString()} <span className="text-sm font-bold text-emerald-700 dark:text-emerald-300">{t('sum', 'so‘m')}</span>
+                <div className="text-2xl sm:text-[26px] max-sm:text-sm font-black text-emerald-600 tracking-tight tabular-nums">
+                  {installmentReportStats.totalCollected.toLocaleString()} <span className="text-sm max-sm:text-[10px] font-bold text-emerald-700 dark:text-emerald-300">{t('sum', 'so‘m')}</span>
                 </div>
-                <div className="text-[11px] font-bold text-emerald-600 mt-1">
+                <div className="text-[11px] max-sm:text-[10px] font-bold text-emerald-600 mt-1 max-sm:mt-0.5 truncate">
                   Haqiqiy pul tushumi
                 </div>
               </div>
-              <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white flex items-center justify-center shadow-lg shadow-emerald-500/25 shrink-0 group-hover:scale-105 transition-transform">
-                <CheckCircle2 className="w-6 h-6 stroke-[2.2]" />
+              <div className="w-12 h-12 max-sm:w-7 max-sm:h-7 rounded-2xl max-sm:rounded-lg bg-gradient-to-br from-emerald-500 to-teal-600 text-white flex items-center justify-center shadow-lg shadow-emerald-500/25 shrink-0 group-hover:scale-105 transition-transform">
+                <CheckCircle2 className="w-6 h-6 max-sm:w-3.5 max-sm:h-3.5 stroke-[2.2]" />
               </div>
             </div>
 
             {/* Card 3: Qolgan qarz summasi */}
-            <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-amber-200 transition-all flex items-center justify-between group">
-              <div className="space-y-1">
-                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
+            <div className="bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-amber-200 transition-all flex items-center justify-between gap-2 group">
+              <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
+                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
                   Kutilayotgan qoldiq
                 </span>
-                <div className="text-2xl sm:text-[26px] font-black text-amber-600 tracking-tight">
-                  {installmentReportStats.totalRemaining.toLocaleString()} <span className="text-sm font-bold text-amber-700 dark:text-amber-300">{t('sum', 'so‘m')}</span>
+                <div className="text-2xl sm:text-[26px] max-sm:text-sm font-black text-amber-600 tracking-tight tabular-nums">
+                  {installmentReportStats.totalRemaining.toLocaleString()} <span className="text-sm max-sm:text-[10px] font-bold text-amber-700 dark:text-amber-300">{t('sum', 'so‘m')}</span>
                 </div>
-                <div className="text-[11px] font-bold text-amber-600 mt-1">
-                  Muddati kelmagan majburiyat
+                <div className="text-[11px] max-sm:text-[10px] font-bold text-amber-600 mt-1 max-sm:mt-0.5 truncate">
+                  Kutilayotgan
                 </div>
               </div>
-              <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-amber-500 to-orange-600 text-white flex items-center justify-center shadow-lg shadow-amber-500/25 shrink-0 group-hover:scale-105 transition-transform">
-                <Clock className="w-6 h-6 stroke-[2.2]" />
+              <div className="w-12 h-12 max-sm:w-7 max-sm:h-7 rounded-2xl max-sm:rounded-lg bg-gradient-to-br from-amber-500 to-orange-600 text-white flex items-center justify-center shadow-lg shadow-amber-500/25 shrink-0 group-hover:scale-105 transition-transform">
+                <Clock className="w-6 h-6 max-sm:w-3.5 max-sm:h-3.5 stroke-[2.2]" />
               </div>
             </div>
 
             {/* Card 4: Kechikkan shartnomalar */}
-            <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-rose-200 transition-all flex items-center justify-between group">
-              <div className="space-y-1">
-                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
-                  Kechikkan shartnomalar
+            <div className="bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-rose-200 transition-all flex items-center justify-between gap-2 group">
+              <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
+                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
+                  Kechikkan
                 </span>
-                <div className="text-2xl sm:text-[26px] font-black text-rose-600 tracking-tight">
-                  {installmentReportStats.overdueContracts} <span className="text-sm font-bold text-rose-700 dark:text-rose-300">ta</span>
+                <div className="text-2xl sm:text-[26px] max-sm:text-base font-black text-rose-600 tracking-tight tabular-nums">
+                  {installmentReportStats.overdueContracts} <span className="text-sm max-sm:text-[10px] font-bold text-rose-700 dark:text-rose-300">ta</span>
                 </div>
-                <div className="text-[11px] font-bold text-rose-600 mt-1">
-                  Nazorat talab qiladi
+                <div className="text-[11px] max-sm:text-[10px] font-bold text-rose-600 mt-1 max-sm:mt-0.5 truncate">
+                  Nazorat talab
                 </div>
               </div>
-              <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-rose-500 to-red-600 text-white flex items-center justify-center shadow-lg shadow-rose-500/25 shrink-0 group-hover:scale-105 transition-transform">
-                <AlertTriangle className="w-6 h-6 stroke-[2.2]" />
+              <div className="w-12 h-12 max-sm:w-7 max-sm:h-7 rounded-2xl max-sm:rounded-lg bg-gradient-to-br from-rose-500 to-red-600 text-white flex items-center justify-center shadow-lg shadow-rose-500/25 shrink-0 group-hover:scale-105 transition-transform">
+                <AlertTriangle className="w-6 h-6 max-sm:w-3.5 max-sm:h-3.5 stroke-[2.2]" />
               </div>
             </div>
           </div>
 
           {/* Installment Contracts Monitoring Table */}
-          <div className="bg-white rounded-3xl border border-slate-200/80 shadow-xs overflow-hidden w-full">
-            <div className="p-6 border-b border-slate-100 flex items-center justify-between">
+          <div className="bg-white rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden w-full">
+            <div className="p-6 max-sm:p-3.5 border-b border-slate-100 flex items-center justify-between">
               <div>
-                <h3 className="text-base sm:text-lg font-black text-slate-900">
+                <h3 className="text-base sm:text-lg max-sm:text-sm font-black text-slate-900">
                   Muddatli Savdo Shartnomalari Monitoringi
                 </h3>
-                <p className="text-xs text-slate-600 dark:text-slate-300 font-medium mt-1">
+                <p className="text-xs max-sm:text-[11px] text-slate-600 dark:text-slate-300 font-medium mt-1 max-sm:mt-0.5">
                   Bo‘lib to‘lash shartnomalari, to‘langan va kutilayotgan mablag‘lar
                 </p>
               </div>
             </div>
 
+            {isMobile ? (
+              <div className="p-2.5 space-y-2">
+                {installments.length === 0 ? (
+                  <div className="py-8 text-center text-slate-500 dark:text-slate-300 font-semibold text-xs">
+                    Hozircha muddatli to‘lov shartnomalari mavjud emas.
+                  </div>
+                ) : (
+                  installments.map((c) => (
+                    <div key={c.id} className="rounded-xl border border-slate-200/80 bg-slate-50/40 dark:bg-slate-900/30 p-2.5 space-y-1.5 text-xs">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[10px] font-mono font-bold text-blue-600">{c.contractNumber || c.id}</span>
+                            <span className="text-[10px] text-slate-500 truncate">{c.customerPhone || ''}</span>
+                          </div>
+                          <div className="font-bold text-slate-900 truncate">{c.customerName}</div>
+                        </div>
+                        <span className={`inline-block px-2 py-0.5 rounded-lg text-[10px] font-extrabold shrink-0 ${getInstallmentStatusBadge(c.status)}`}>
+                          {c.status === 'completed'
+                            ? 'To‘liq to‘langan'
+                            : c.status === 'overdue'
+                            ? 'Muddati o‘tgan'
+                            : c.status === 'due'
+                            ? 'Bugun to‘lov'
+                            : c.status === 'cancelled'
+                            ? 'Bekor qilingan'
+                            : 'Faol'}
+                        </span>
+                      </div>
+                      {c.productsSummary && (
+                        <div className="text-[10px] text-slate-600 truncate">{c.productsSummary}</div>
+                      )}
+                      <div className="grid grid-cols-3 gap-1.5 pt-1 border-t border-slate-200/60 text-[10px]">
+                        <div>
+                          <span className="text-slate-400 font-bold block">Jami</span>
+                          <span className="font-bold text-slate-900 tabular-nums">{Number(c.totalAmount || 0).toLocaleString()}</span>
+                        </div>
+                        <div>
+                          <span className="text-slate-400 font-bold block">To‘langan</span>
+                          <span className="font-black text-emerald-600 tabular-nums">{Number(c.totalPaid || 0).toLocaleString()}</span>
+                        </div>
+                        <div className="text-right">
+                          <span className="text-slate-400 font-bold block">Qoldiq</span>
+                          <span className="font-black text-rose-600 tabular-nums">{Number(c.remainingAmount || 0).toLocaleString()}</span>
+                        </div>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            ) : (
             <div className="w-full overflow-hidden">
               <table className="w-full text-left border-collapse text-xs table-fixed">
                 <colgroup>
@@ -1274,6 +1468,7 @@ export const Reports = () => {
                 </tbody>
               </table>
             </div>
+            )}
           </div>
         </div>
       )}

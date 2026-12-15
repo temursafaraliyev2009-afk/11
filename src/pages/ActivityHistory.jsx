@@ -26,6 +26,12 @@ import {
   formatNumberUZS,
   normalizePaymentMethodLabel
 } from '../utils/activityUtils';
+import {
+  isGramUnit,
+  resolveProductUnitWeightGrams,
+  formatGramUnitDualQty,
+  formatDecimalCommaUZ
+} from '../utils/weightUtils';
 
 const PAGE_SIZE = 25;
 
@@ -33,6 +39,7 @@ const SNAPSHOT_FIELD_LABELS = {
   name: 'Nomi',
   category: 'Kategoriya',
   unit: "O‘lchov birligi",
+  unitWeightGrams: "1 dona og‘irligi (gramm)",
   price: 'Sotish narxi',
   costPrice: 'Tannarx',
   stock: 'Ombor qoldig‘i',
@@ -84,6 +91,7 @@ function formatSnapshotEntryValue(key, val) {
     return formatMoneyUZS(val);
   }
   if (key === 'discountPercent') return `${Number(val) || 0}%`;
+  if (key === 'unitWeightGrams') return `${formatDecimalCommaUZ(val, 3)} gramm`;
   if (key === 'paymentType') return normalizePaymentMethodLabel(val);
   if (typeof val === 'number') return formatNumberUZS(val);
   return String(val);
@@ -264,48 +272,48 @@ export const ActivityHistory = () => {
   }
 
   return (
-    <div className="space-y-6 sm:space-y-8 pb-16 font-sans select-none max-w-[1600px] mx-auto">
+    <div className="space-y-6 sm:space-y-8 max-sm:space-y-3 pb-16 max-sm:pb-8 font-sans select-none max-w-[1600px] mx-auto">
       {/* Top Header Row */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 max-sm:gap-2">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight flex items-center gap-3 flex-wrap">
+          <h1 className="text-2xl sm:text-3xl max-sm:text-lg max-sm:gap-1.5 font-black text-slate-900 tracking-tight flex items-center gap-3 flex-wrap">
             <span>{t('historyTitle', 'FAOLIYAT TARIXI')}</span>
-            <span className="text-xs font-black px-3 py-1 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-200 rounded-xl border border-blue-200 dark:border-blue-700/50 shadow-xs">
+            <span className="text-xs max-sm:text-[10px] font-black px-3 max-sm:px-2 py-1 max-sm:py-0.5 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-200 rounded-xl max-sm:rounded-lg border border-blue-200 dark:border-blue-700/50 shadow-xs">
               {currentStore?.name || storeConfig.name}
             </span>
           </h1>
-          <p className="text-xs font-medium text-slate-600 dark:text-slate-300 mt-1">
+          <p className="text-xs max-sm:text-[11px] font-medium text-slate-600 dark:text-slate-300 mt-1 max-sm:mt-0.5">
             Do‘konda kim, qachon va qanday ma’lumotni o‘zgartirganini batafsil ko‘ring.
           </p>
         </div>
 
-        <div className="flex items-center space-x-2.5 bg-white px-4 py-2.5 rounded-2xl border border-slate-200/80 shadow-xs text-xs sm:text-sm font-bold text-slate-700">
-          <Clock className="w-4 h-4 text-blue-600" />
+        <div className="flex items-center space-x-2.5 max-sm:space-x-2 bg-white px-4 max-sm:px-3 py-2.5 max-sm:py-1.5 rounded-2xl max-sm:rounded-xl border border-slate-200/80 shadow-xs text-xs sm:text-sm max-sm:text-xs font-bold text-slate-700 max-sm:w-full max-sm:justify-center">
+          <Clock className="w-4 h-4 max-sm:w-3.5 max-sm:h-3.5 text-blue-600" />
           <span>{t('totalAuditLogs', 'Jami qaydlar')}: {filteredActivities.length} {t('itemsUnit', 'ta')}</span>
         </div>
       </div>
 
       {/* Filter and Search Bar */}
-      <div className="bg-white p-5 rounded-3xl border border-slate-200/80 shadow-xs space-y-3.5">
-        <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
+      <div className="bg-white p-5 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs space-y-3.5 max-sm:space-y-2">
+        <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3 max-sm:gap-2">
           <div className="relative w-full lg:w-96">
-            <Search className="w-4 h-4 text-slate-400 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Search className="w-4 h-4 max-sm:w-3.5 max-sm:h-3.5 text-slate-400 absolute left-4 max-sm:left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               placeholder="Foydalanuvchi, mahsulot, amal yoki summa qidirish..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-11 pr-4 py-2.5 bg-slate-50 border border-slate-200/90 rounded-2xl text-xs sm:text-sm font-semibold text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all"
+              className="w-full pl-11 max-sm:pl-8 pr-4 py-2.5 max-sm:py-2 bg-slate-50 border border-slate-200/90 rounded-2xl max-sm:rounded-xl text-xs sm:text-sm max-sm:text-xs font-semibold text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all"
             />
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5 max-sm:grid max-sm:grid-cols-2 max-sm:gap-1.5 max-sm:w-full">
             {isOwner && (
               <select
                 aria-label="Xodim bo‘yicha filtr"
                 value={selectedUser}
                 onChange={(e) => setSelectedUser(e.target.value)}
-                className="px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-bold text-slate-700 focus:outline-none cursor-pointer"
+                className="px-3.5 py-2.5 max-sm:px-2.5 max-sm:py-1.5 max-sm:w-full bg-slate-50 border border-slate-200 rounded-2xl max-sm:rounded-xl text-xs font-bold text-slate-700 focus:outline-none cursor-pointer"
               >
                 <option value="all">{t('filterByUser', 'Xodim bo‘yicha')} ({t('all', 'Barchasi')})</option>
                 {userFilterOptions.map((uName) => (
@@ -318,7 +326,7 @@ export const ActivityHistory = () => {
               aria-label="Amal turi bo‘yicha filtr"
               value={selectedActionType}
               onChange={(e) => setSelectedActionType(e.target.value)}
-              className="px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-bold text-slate-700 focus:outline-none cursor-pointer"
+              className={`px-3.5 py-2.5 max-sm:px-2.5 max-sm:py-1.5 max-sm:w-full ${!isOwner ? 'max-sm:col-span-2' : ''} bg-slate-50 border border-slate-200 rounded-2xl max-sm:rounded-xl text-xs font-bold text-slate-700 focus:outline-none cursor-pointer`}
             >
               <option value="all">Amal turi (Barchasi)</option>
               <option value="create">Qo‘shish / Yaratish</option>
@@ -337,15 +345,15 @@ export const ActivityHistory = () => {
         </div>
 
         {/* Date range row */}
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100 text-xs">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <span className="font-bold text-slate-600 dark:text-slate-300">Sana oralig‘i:</span>
+        <div className="flex flex-wrap items-center justify-between gap-3 max-sm:gap-2 pt-2 border-t border-slate-100 text-xs">
+          <div className="flex flex-wrap items-center gap-2.5 max-sm:gap-1.5 max-sm:w-full">
+            <span className="font-bold text-slate-600 dark:text-slate-300 max-sm:hidden">Sana oralig‘i:</span>
             <input
               type="date"
               aria-label="Boshlanish sanasi"
               value={dateFrom}
               onChange={(e) => setDateFrom(e.target.value)}
-              className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none"
+              className="px-3 py-1.5 max-sm:px-2 max-sm:py-1.5 max-sm:flex-1 max-sm:min-w-[110px] bg-slate-50 border border-slate-200 rounded-xl text-xs max-sm:text-[11px] font-semibold text-slate-700 focus:outline-none"
             />
             <span className="text-slate-500 dark:text-slate-300 font-bold">—</span>
             <input
@@ -353,7 +361,7 @@ export const ActivityHistory = () => {
               aria-label="Tugash sanasi"
               value={dateTo}
               onChange={(e) => setDateTo(e.target.value)}
-              className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none"
+              className="px-3 py-1.5 max-sm:px-2 max-sm:py-1.5 max-sm:flex-1 max-sm:min-w-[110px] bg-slate-50 border border-slate-200 rounded-xl text-xs max-sm:text-[11px] font-semibold text-slate-700 focus:outline-none"
             />
           </div>
 
@@ -371,10 +379,10 @@ export const ActivityHistory = () => {
       </div>
 
       {/* Main Activity Log Feed */}
-      <div className="bg-white rounded-3xl border border-slate-200/80 shadow-xs overflow-hidden">
+      <div className="bg-white rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
         <div className="divide-y divide-slate-100">
           {paginatedActivities.length === 0 ? (
-            <div className="text-center py-16 text-slate-500 dark:text-slate-300 font-semibold text-sm">
+            <div className="text-center py-16 max-sm:py-10 text-slate-500 dark:text-slate-300 font-semibold text-sm max-sm:text-xs">
               Hech qanday faoliyat yozuvi topilmadi
             </div>
           ) : (
@@ -398,46 +406,46 @@ export const ActivityHistory = () => {
                 <div
                   key={act.id}
                   data-testid={`activity-row-${act.id}`}
-                  className="p-5 sm:p-6 hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors space-y-3.5"
+                  className="p-5 sm:p-6 max-sm:p-3 hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors space-y-3.5 max-sm:space-y-2"
                 >
-                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-                    <div className="flex items-start space-x-4 min-w-0">
+                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 max-sm:gap-1.5">
+                    <div className="flex items-start space-x-4 max-sm:space-x-2.5 min-w-0">
                       <div
-                        className={`w-11 h-11 rounded-2xl ${act.bg || 'bg-blue-600'} text-white font-black text-sm flex items-center justify-center shadow-md shadow-blue-500/20 shrink-0 mt-0.5`}
+                        className={`w-11 h-11 max-sm:w-8 max-sm:h-8 rounded-2xl max-sm:rounded-xl ${act.bg || 'bg-blue-600'} text-white font-black text-sm max-sm:text-xs flex items-center justify-center shadow-md shadow-blue-500/20 shrink-0 mt-0.5`}
                       >
                         {act.initial || act.user?.charAt(0)}
                       </div>
 
-                      <div className="space-y-1.5 min-w-0">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="font-extrabold text-slate-900 text-sm">{act.user}</span>
+                      <div className="space-y-1.5 max-sm:space-y-1 min-w-0 flex-1">
+                        <div className="flex items-center gap-2 max-sm:gap-1 flex-wrap">
+                          <span className="font-extrabold text-slate-900 text-sm max-sm:text-xs">{act.user}</span>
                           {act.actorRole && (
-                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+                            <span className="text-[10px] font-bold px-2 max-sm:px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
                               {act.actorRole}
                             </span>
                           )}
-                          <span className={`text-[10px] uppercase font-extrabold px-2.5 py-0.5 rounded-lg border flex items-center gap-1.5 ${getCategoryBadge(act.category)}`}>
+                          <span className={`text-[10px] uppercase font-extrabold px-2.5 max-sm:px-1.5 py-0.5 rounded-lg max-sm:rounded-md border flex items-center gap-1.5 max-sm:gap-1 ${getCategoryBadge(act.category)}`}>
                             {getCategoryIcon(act.category)}
                             <span>{getCategoryLabel(act.category)}</span>
                           </span>
                           {act.storeName && (
-                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-blue-50/70 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border border-blue-200/60 dark:border-blue-700/40">
+                            <span className="max-sm:hidden text-[10px] font-bold px-2 py-0.5 rounded-md bg-blue-50/70 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border border-blue-200/60 dark:border-blue-700/40">
                               {act.storeName}
                             </span>
                           )}
                           {act.paymentType && (
-                            <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700">
-                              To‘lov: {act.paymentType}
+                            <span className="text-[10px] font-extrabold px-2 max-sm:px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700">
+                              {act.paymentType}
                             </span>
                           )}
                           {act.status && (act.status === 'Bekor qilingan' || act.status === 'O‘chirilgan' || act.status === 'Rad etildi' || act.status === 'Bekor qilindi') && (
-                            <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-md bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border border-rose-200/70 dark:border-rose-700/40">
+                            <span className="text-[10px] font-extrabold px-2 max-sm:px-1.5 py-0.5 rounded-md bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border border-rose-200/70 dark:border-rose-700/40">
                               {act.status}
                             </span>
                           )}
                         </div>
 
-                        <div className="text-xs sm:text-sm font-bold text-slate-800 flex items-center gap-2 flex-wrap">
+                        <div className="text-xs sm:text-sm max-sm:text-xs font-bold text-slate-800 flex items-center gap-2 max-sm:gap-1 flex-wrap">
                           <span>{act.action}</span>
                           {act.entityName && !String(act.action || '').includes(act.entityName) && (
                             <span className="text-xs font-extrabold text-blue-700 dark:text-blue-300">
@@ -447,16 +455,16 @@ export const ActivityHistory = () => {
                         </div>
 
                         {act.detail && (
-                          <div className="text-xs text-slate-600 dark:text-slate-300 font-medium break-words">
+                          <div className="text-xs max-sm:text-[11px] text-slate-600 dark:text-slate-300 font-medium break-words">
                             {act.detail}
                           </div>
                         )}
                       </div>
                     </div>
 
-                    <div className="flex sm:flex-col items-center sm:items-end justify-between sm:justify-start text-xs text-slate-600 dark:text-slate-300 font-semibold shrink-0 pl-15 sm:pl-0">
-                      <div className="text-slate-700 dark:text-slate-200 font-bold">{act.exactTime || act.time}</div>
-                      <div className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">{act.date}</div>
+                    <div className="flex sm:flex-col items-center sm:items-end justify-between sm:justify-start text-xs max-sm:text-[11px] text-slate-600 dark:text-slate-300 font-semibold shrink-0 pl-15 sm:pl-0 max-sm:pl-10 max-sm:w-full max-sm:pt-0.5">
+                      <div className="text-slate-700 dark:text-slate-200 font-bold tabular-nums">{act.exactTime || act.time}</div>
+                      <div className="text-[11px] max-sm:text-[10px] text-slate-600 dark:text-slate-300 mt-0.5 max-sm:mt-0 tabular-nums">{act.date}</div>
                     </div>
                   </div>
 
@@ -464,7 +472,7 @@ export const ActivityHistory = () => {
                   {hasInlineDetails && (
                     <div
                       data-testid={`activity-details-${act.id}`}
-                      className="sm:ml-15 p-3.5 rounded-2xl bg-slate-50/80 dark:bg-slate-900/50 border border-slate-200/70 dark:border-slate-800 space-y-3 text-xs"
+                      className="sm:ml-15 p-3.5 max-sm:p-3 rounded-2xl bg-slate-50/80 dark:bg-slate-900/50 border border-slate-200/70 dark:border-slate-800 space-y-3 text-xs"
                     >
                       {act.reason && (
                         <div className="text-xs text-slate-700 dark:text-slate-200">
@@ -562,11 +570,20 @@ export const ActivityHistory = () => {
                                     </span>
                                   )}
                                 </div>
-                                <div className="text-slate-600 dark:text-slate-300 font-semibold flex items-center gap-3">
+                                <div className="text-slate-600 dark:text-slate-300 font-semibold flex items-center gap-3 max-sm:flex-wrap max-sm:gap-x-3 max-sm:gap-y-1">
                                   <span>
                                     {it.isWeighted
                                       ? `${it.weightGrams} gramm (1 kg: ${formatMoneyUZS(it.pricePerKg)})`
-                                      : `${formatNumberUZS(it.qty)} ${it.unit || 'dona'} × ${formatMoneyUZS(it.price)}`}
+                                      : (it.isGramUnitSale || isGramUnit(it.unit))
+                                        ? (() => {
+                                            const uw = resolveProductUnitWeightGrams(it.unitWeightGrams);
+                                            const sg = it.soldGrams !== undefined && it.soldGrams !== null
+                                              ? (Number(it.soldGrams) || 0)
+                                              : Math.round((Number(it.qty) || 0) * uw * 100) / 100;
+                                            const sp = Number(it.unitStandardPrice ?? it.price) || 0;
+                                            return `${formatGramUnitDualQty(it.qty, sg)} (1 dona = ${formatDecimalCommaUZ(uw, 3)} gramm: ${formatMoneyUZS(sp)})`;
+                                          })()
+                                        : `${formatNumberUZS(it.qty)} ${it.unit || 'dona'} × ${formatMoneyUZS(it.price)}`}
                                   </span>
                                   <span className="font-extrabold text-slate-900 dark:text-slate-100">
                                     {it.isBonus ? '0 so‘m' : formatMoneyUZS(it.total)}

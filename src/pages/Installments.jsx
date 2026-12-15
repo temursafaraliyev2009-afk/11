@@ -47,6 +47,7 @@ import {
   addMonthsSafe,
   addYearsSafe
 } from '../utils/installmentUtils';
+import { useIsMobile } from '../utils/useIsMobile';
 
 // ─── Status badge helper ────────────────────────────────────────────────────
 const STATUS_CONFIG = {
@@ -90,6 +91,7 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
 
   const { t } = useLanguage();
   const { notifySuccess, notifyError, showUndoDelete } = useToast();
+  const isMobile = useIsMobile();
 
   const todayStr = getTashkentDateString();
 
@@ -639,24 +641,24 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
   }
 
   return (
-    <div className="space-y-6 sm:space-y-8 pb-16 font-sans select-none w-full max-w-[1600px] min-w-0 mx-auto">
+    <div className="space-y-6 sm:space-y-8 max-sm:space-y-3 pb-16 max-sm:pb-8 font-sans select-none w-full max-w-[1600px] min-w-0 mx-auto">
       {/* ─── Top Header Row ──────────────────────────────────────────────────── */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 max-sm:gap-2.5">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight flex items-center gap-3">
+          <h1 className="text-2xl sm:text-3xl max-sm:text-lg max-sm:flex-wrap max-sm:gap-1.5 font-black text-slate-900 tracking-tight flex items-center gap-3">
             <span>{t('navInstallments', 'MUDDATLI TO\'LOV')}</span>
-            <span className="text-xs font-black px-3 py-1 bg-blue-50 text-blue-700 rounded-xl border border-blue-200 shadow-xs">
+            <span className="text-xs max-sm:text-[11px] font-black px-3 py-1 max-sm:px-2 max-sm:py-0.5 bg-blue-50 text-blue-700 rounded-xl max-sm:rounded-lg border border-blue-200 shadow-xs">
               {currentStore?.name || storeConfig.name}
             </span>
           </h1>
-          <p className="text-xs font-medium text-slate-600 dark:text-slate-300 mt-1">
+          <p className="text-xs font-medium text-slate-600 dark:text-slate-300 mt-1 max-sm:hidden">
             Mahsulotlarni bo'lib to'lash asosida sotish, to'lov jadvallarini nazorat qilish va pul tushumini hisoblash.
           </p>
         </div>
 
         <button
           onClick={handleOpenAddModal}
-          className="bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-extrabold text-xs sm:text-sm py-3.5 px-6 rounded-2xl shadow-lg shadow-blue-600/25 flex items-center justify-center space-x-2 transition-all active:scale-[0.98] cursor-pointer"
+          className="bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-extrabold text-xs sm:text-sm py-3.5 px-6 max-sm:w-full max-sm:py-2.5 max-sm:px-4 max-sm:min-h-[40px] rounded-2xl max-sm:rounded-xl shadow-lg shadow-blue-600/25 flex items-center justify-center space-x-2 transition-all active:scale-[0.98] cursor-pointer"
         >
           <Plus className="w-4 h-4 sm:w-5 sm:h-5 stroke-[2.5]" />
           <span>Yangi muddatli savdo</span>
@@ -664,113 +666,113 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
       </div>
 
       {/* ─── 4 STAT CARDS ────────────────────────────────────────────────────── */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5 max-sm:grid-cols-2 max-sm:gap-2">
         {/* Card 1: Jami shartnomalar */}
-        <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-blue-200 transition-all duration-200 flex flex-col justify-between group relative overflow-hidden">
+        <div className="bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-blue-200 transition-all duration-200 flex flex-col justify-between group relative overflow-hidden">
           <div className="absolute -right-6 -top-6 w-24 h-24 bg-blue-50 rounded-full blur-2xl group-hover:bg-blue-100/70 transition-colors pointer-events-none" />
-          <div className="flex items-start justify-between relative z-10">
-            <div className="space-y-1">
-              <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
+          <div className="flex items-start justify-between relative z-10 gap-1.5">
+            <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
+              <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
                 Jami shartnomalar
               </span>
-              <div className="text-2xl sm:text-[26px] font-black text-slate-900 tracking-tight leading-tight">
-                {stats.totalContracts} <span className="text-sm font-bold text-slate-600 dark:text-slate-300">ta</span>
+              <div className="text-2xl sm:text-[26px] max-sm:text-lg font-black text-slate-900 tracking-tight leading-tight tabular-nums">
+                {stats.totalContracts} <span className="text-sm max-sm:text-xs font-bold text-slate-600 dark:text-slate-300">ta</span>
               </div>
-              <span className="text-[10px] text-blue-600 font-bold block">Barcha vaqtlar bo‘yicha</span>
+              <span className="text-[10px] text-blue-600 font-bold block max-sm:hidden">Barcha vaqtlar bo‘yicha</span>
             </div>
-            <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white flex items-center justify-center shadow-lg shadow-blue-600/25 shrink-0 group-hover:scale-105 transition-transform duration-200">
-              <FileText className="w-6 h-6 stroke-[2.2]" />
+            <div className="w-12 h-12 max-sm:w-7 max-sm:h-7 rounded-2xl max-sm:rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white flex items-center justify-center shadow-lg shadow-blue-600/25 shrink-0 group-hover:scale-105 transition-transform duration-200">
+              <FileText className="w-6 h-6 max-sm:w-3.5 max-sm:h-3.5 stroke-[2.2]" />
             </div>
           </div>
         </div>
 
         {/* Card 2: Faol shartnomalar */}
-        <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-emerald-200 transition-all duration-200 flex flex-col justify-between group relative overflow-hidden">
+        <div className="bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-emerald-200 transition-all duration-200 flex flex-col justify-between group relative overflow-hidden">
           <div className="absolute -right-6 -top-6 w-24 h-24 bg-emerald-50 rounded-full blur-2xl group-hover:bg-emerald-100/70 transition-colors pointer-events-none" />
-          <div className="flex items-start justify-between relative z-10">
-            <div className="space-y-1">
-              <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
+          <div className="flex items-start justify-between relative z-10 gap-1.5">
+            <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
+              <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
                 Faol shartnomalar
               </span>
-              <div className="text-2xl sm:text-[26px] font-black text-emerald-600 tracking-tight leading-tight">
-                {stats.activeContracts} <span className="text-sm font-bold text-emerald-700 dark:text-emerald-300">ta</span>
+              <div className="text-2xl sm:text-[26px] max-sm:text-lg font-black text-emerald-600 tracking-tight leading-tight tabular-nums">
+                {stats.activeContracts} <span className="text-sm max-sm:text-xs font-bold text-emerald-700 dark:text-emerald-300">ta</span>
               </div>
-              <span className="text-[10px] text-emerald-600 font-bold block">Amaldagi shartnomalar</span>
+              <span className="text-[10px] text-emerald-600 font-bold block max-sm:hidden">Amaldagi shartnomalar</span>
             </div>
-            <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white flex items-center justify-center shadow-lg shadow-emerald-500/25 shrink-0 group-hover:scale-105 transition-transform duration-200">
-              <Clock className="w-6 h-6 stroke-[2.2]" />
+            <div className="w-12 h-12 max-sm:w-7 max-sm:h-7 rounded-2xl max-sm:rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white flex items-center justify-center shadow-lg shadow-emerald-500/25 shrink-0 group-hover:scale-105 transition-transform duration-200">
+              <Clock className="w-6 h-6 max-sm:w-3.5 max-sm:h-3.5 stroke-[2.2]" />
             </div>
           </div>
         </div>
 
         {/* Card 3: Muddati o'tgan to'lovlar */}
-        <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-rose-200 transition-all duration-200 flex flex-col justify-between group relative overflow-hidden">
+        <div className="bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-rose-200 transition-all duration-200 flex flex-col justify-between group relative overflow-hidden">
           <div className="absolute -right-6 -top-6 w-24 h-24 bg-rose-50 rounded-full blur-2xl group-hover:bg-rose-100/70 transition-colors pointer-events-none" />
-          <div className="flex items-start justify-between relative z-10">
-            <div className="space-y-1">
-              <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
+          <div className="flex items-start justify-between relative z-10 gap-1.5">
+            <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
+              <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
                 Muddati o'tgan to'lovlar
               </span>
-              <div className="text-2xl sm:text-[26px] font-black text-rose-600 tracking-tight leading-tight">
-                {stats.overduePaymentsCount} <span className="text-sm font-bold text-rose-700 dark:text-rose-300">ta to‘lov</span>
+              <div className="text-2xl sm:text-[26px] max-sm:text-lg font-black text-rose-600 tracking-tight leading-tight tabular-nums">
+                {stats.overduePaymentsCount} <span className="text-sm max-sm:text-xs font-bold text-rose-700 dark:text-rose-300">ta <span className="max-sm:hidden">to‘lov</span></span>
               </div>
-              <span className="text-[10px] text-rose-600 font-bold block">Kechikkan to‘lov bosqichlari</span>
+              <span className="text-[10px] text-rose-600 font-bold block max-sm:hidden">Kechikkan to‘lov bosqichlari</span>
             </div>
-            <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-rose-500 to-red-600 text-white flex items-center justify-center shadow-lg shadow-rose-500/25 shrink-0 group-hover:scale-105 transition-transform duration-200">
-              <AlertTriangle className="w-6 h-6 stroke-[2.2]" />
+            <div className="w-12 h-12 max-sm:w-7 max-sm:h-7 rounded-2xl max-sm:rounded-xl bg-gradient-to-br from-rose-500 to-red-600 text-white flex items-center justify-center shadow-lg shadow-rose-500/25 shrink-0 group-hover:scale-105 transition-transform duration-200">
+              <AlertTriangle className="w-6 h-6 max-sm:w-3.5 max-sm:h-3.5 stroke-[2.2]" />
             </div>
           </div>
         </div>
 
         {/* Card 4: Qolgan umumiy summa */}
-        <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-amber-200 transition-all duration-200 flex flex-col justify-between group relative overflow-hidden">
+        <div className="bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-amber-200 transition-all duration-200 flex flex-col justify-between group relative overflow-hidden">
           <div className="absolute -right-6 -top-6 w-24 h-24 bg-amber-50 rounded-full blur-2xl group-hover:bg-amber-100/70 transition-colors pointer-events-none" />
-          <div className="flex items-start justify-between relative z-10">
-            <div className="space-y-1">
-              <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
+          <div className="flex items-start justify-between relative z-10 gap-1.5">
+            <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
+              <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
                 Jami qolgan summa
               </span>
-              <div className="text-2xl sm:text-[26px] font-black text-amber-600 tracking-tight leading-tight">
+              <div className="text-2xl sm:text-[26px] max-sm:text-[15px] font-black text-amber-600 tracking-tight leading-tight tabular-nums truncate">
                 {stats.remainingTotalSum.toLocaleString()}
               </div>
-              <span className="text-[10px] text-slate-600 dark:text-slate-300 font-bold">so'm (Kutilayotgan tushum)</span>
+              <span className="text-[10px] text-slate-600 dark:text-slate-300 font-bold block max-sm:hidden">so'm (Kutilayotgan tushum)</span>
             </div>
-            <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-amber-500 to-orange-600 text-white flex items-center justify-center shadow-lg shadow-amber-500/25 shrink-0 group-hover:scale-105 transition-transform duration-200">
-              <Wallet className="w-6 h-6 stroke-[2.2]" />
+            <div className="w-12 h-12 max-sm:w-7 max-sm:h-7 rounded-2xl max-sm:rounded-xl bg-gradient-to-br from-amber-500 to-orange-600 text-white flex items-center justify-center shadow-lg shadow-amber-500/25 shrink-0 group-hover:scale-105 transition-transform duration-200">
+              <Wallet className="w-6 h-6 max-sm:w-3.5 max-sm:h-3.5 stroke-[2.2]" />
             </div>
           </div>
         </div>
       </div>
 
       {/* ─── Toolbar: Search & 6 Filter Tabs ─────────────────────────────────── */}
-      <div className="bg-white p-5 rounded-3xl border border-slate-200/80 shadow-xs space-y-4">
+      <div className="bg-white p-5 max-sm:p-2.5 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs space-y-4 max-sm:space-y-2">
         {/* Top: Search bar & Counter */}
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 max-sm:gap-1.5">
           <div className="relative flex-1 max-w-lg">
-            <Search className="w-4 h-4 text-slate-400 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Search className="w-4 h-4 text-slate-400 absolute left-4 max-sm:left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               placeholder="Shartnoma #, mijoz ismi, telefon, mahsulot..."
               value={searchQuery}
               onChange={(e) => handleSearchChange(e.target.value)}
-              className="w-full pl-11 pr-10 py-3 bg-slate-50 border border-slate-200/90 rounded-2xl text-xs sm:text-sm font-semibold text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all"
+              className="w-full pl-11 pr-10 py-3 max-sm:pl-9 max-sm:pr-8 max-sm:py-2 bg-slate-50 border border-slate-200/90 rounded-2xl max-sm:rounded-xl text-xs sm:text-sm font-semibold text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all"
             />
             {searchQuery && (
               <button
                 onClick={() => handleSearchChange('')}
-                className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1 cursor-pointer"
+                className="absolute right-3.5 max-sm:right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             )}
           </div>
-          <div className="text-xs font-bold text-slate-400 px-1 shrink-0 self-center sm:self-auto">
+          <div className="text-xs max-sm:text-[11px] font-bold text-slate-400 px-1 shrink-0 self-center max-sm:self-start sm:self-auto">
             Ko'rsatilmoqda: <span className="font-black text-slate-700">{filteredContracts.length}</span> ta shartnoma
           </div>
         </div>
 
         {/* 6 Filter Buttons */}
-        <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 pt-1 border-t border-slate-100">
+        <div className="flex flex-wrap max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:scrollbar-none items-center gap-2 sm:gap-2.5 max-sm:gap-1.5 pt-1 border-t border-slate-100">
           {[
             { key: 'all', label: 'Barchasi', count: tabCounts.all, variant: 'btn-pill-blue' },
             { key: 'active', label: 'Faol', count: tabCounts.active, variant: 'btn-pill-emerald' },
@@ -785,12 +787,12 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
                 key={tab.key}
                 type="button"
                 onClick={() => handleTabChange(tab.key)}
-                className={`btn-pill-base px-3.5 sm:px-4 py-2.5 rounded-2xl text-xs sm:text-sm ${
+                className={`btn-pill-base px-3.5 sm:px-4 py-2.5 max-sm:shrink-0 max-sm:px-2.5 max-sm:py-1.5 max-sm:min-h-[34px] rounded-2xl max-sm:rounded-xl text-xs sm:text-sm max-sm:text-[11px] ${
                   isSelected ? `${tab.variant} font-black` : 'btn-pill-inactive'
                 }`}
               >
                 <span>{tab.label}</span>
-                <span className={`px-2 py-0.5 rounded-lg text-[11px] font-black transition-colors ${
+                <span className={`px-2 py-0.5 max-sm:px-1.5 rounded-lg text-[11px] max-sm:text-[10px] font-black transition-colors tabular-nums ${
                   isSelected ? 'btn-pill-badge-active' : 'btn-pill-badge-inactive'
                 }`}>
                   {tab.count}
@@ -802,14 +804,14 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
       </div>
 
       {/* ─── CONTRACTS TABLE ─────────────────────────────────────────────────── */}
-      <div className="bg-white rounded-3xl border border-slate-200/80 shadow-xs overflow-hidden w-full">
+      <div className="bg-white rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden w-full">
         {filteredContracts.length === 0 ? (
-          <div className="p-12 text-center flex flex-col items-center justify-center space-y-3">
-            <div className="w-16 h-16 rounded-2xl bg-blue-50 text-blue-500 flex items-center justify-center border border-blue-100">
-              <FileText className="w-8 h-8" />
+          <div className="p-12 max-sm:p-6 text-center flex flex-col items-center justify-center space-y-3 max-sm:space-y-2">
+            <div className="w-16 h-16 max-sm:w-11 max-sm:h-11 rounded-2xl max-sm:rounded-xl bg-blue-50 text-blue-500 flex items-center justify-center border border-blue-100">
+              <FileText className="w-8 h-8 max-sm:w-5 max-sm:h-5" />
             </div>
-            <h3 className="text-base font-black text-slate-800">Shartnomalar topilmadi</h3>
-            <p className="text-xs text-slate-400 max-w-sm">
+            <h3 className="text-base max-sm:text-sm font-black text-slate-800">Shartnomalar topilmadi</h3>
+            <p className="text-xs max-sm:text-[11px] text-slate-400 max-w-sm">
               {searchQuery
                 ? "Qidiruv so'rovingiz bo'yicha hech qanday shartnoma topilmadi. Qidiruvni tozalab ko'ring."
                 : "Ushbu do'konda hali muddatli savdo shartnomalari rasmiylashtirilmagan. Yangi shartnoma qo'shish uchun yuqoridagi tugmani bosing."}
@@ -822,6 +824,81 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
                 Qidiruvni tozalash
               </button>
             )}
+          </div>
+        ) : isMobile ? (
+          <div className="p-3 max-sm:p-2 space-y-3 max-sm:space-y-2">
+            {paginatedContracts.map((c) => {
+              const status = getStatus(c);
+              const nextDate = getNextPaymentDate(c);
+              return (
+                <div
+                  key={c.id}
+                  onClick={() => handleOpenDetails(c)}
+                  className="rounded-2xl max-sm:rounded-xl border border-slate-200/90 bg-slate-50/40 dark:bg-slate-900/30 p-3.5 max-sm:p-2.5 space-y-2.5 max-sm:space-y-1.5 text-xs cursor-pointer"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 font-extrabold text-slate-900 text-xs max-sm:text-[11px]">
+                        <Hash className="w-3.5 h-3.5 max-sm:w-3 max-sm:h-3 text-indigo-600 shrink-0" />
+                        <span className="truncate">{c.contractNumber || c.id}</span>
+                        <span className="text-[10px] text-slate-500 font-medium shrink-0">• {c.createdAt || '—'}</span>
+                      </div>
+                      <div className="font-extrabold text-slate-900 text-sm max-sm:text-[13px] mt-1 max-sm:mt-0.5 truncate">{c.customerName}</div>
+                      <div className="text-[11px] max-sm:text-[10px] text-slate-500 font-mono flex items-center gap-1">
+                        <Phone className="w-3 h-3 shrink-0" />
+                        <span className="truncate">{c.customerPhone || 'Telefon yo\'q'}</span>
+                      </div>
+                    </div>
+                    <div className="shrink-0">
+                      <StatusBadge status={status} />
+                    </div>
+                  </div>
+
+                  {c.productsSummary && (
+                    <div className="bg-white/70 dark:bg-slate-800/40 rounded-xl max-sm:rounded-lg px-2.5 py-1.5 max-sm:px-2 max-sm:py-1 border border-slate-200/60">
+                      <div className="font-bold text-slate-800 max-sm:text-[11px] truncate">{c.productsSummary}</div>
+                      <div className="text-[10px] text-slate-500">
+                        {c.paymentCount || 0} bo'lib • {c.frequency === 'yearly' ? 'yillik' : 'oylik'}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-3 gap-2 pt-1 max-sm:pt-0.5 text-[11px] tabular-nums">
+                    <div>
+                      <span className="text-[10px] text-slate-400 font-bold block">Jami</span>
+                      <span className="font-extrabold text-slate-900">{Number(c.totalAmount || 0).toLocaleString()}</span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-slate-400 font-bold block">To'langan</span>
+                      <span className="font-bold text-emerald-600">{Number(c.totalPaid || 0).toLocaleString()}</span>
+                    </div>
+                    <div className="text-right">
+                      <span className="text-[10px] text-slate-400 font-bold block">Qoldiq</span>
+                      <span className={`font-extrabold ${(c.remainingAmount || 0) > 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
+                        {Number(c.remainingAmount || 0).toLocaleString()}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 pt-2 max-sm:pt-1.5 border-t border-slate-200/70">
+                    <div className="text-[11px] max-sm:text-[10px] tabular-nums">
+                      <span className="text-slate-400">Keyingi: </span>
+                      <span className={`font-bold ${status === 'overdue' ? 'text-rose-600' : status === 'due' ? 'text-amber-600' : 'text-slate-700'}`}>
+                        {nextDate}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={(e) => { e.stopPropagation(); handleOpenDetails(c); }}
+                      className="min-h-[36px] max-sm:min-h-[32px] px-3 max-sm:px-2.5 py-1.5 max-sm:py-1 rounded-xl max-sm:rounded-lg bg-blue-50 text-blue-600 hover:bg-blue-100 font-bold text-xs max-sm:text-[11px] inline-flex items-center justify-center gap-1 border border-blue-200/60 transition-colors cursor-pointer"
+                    >
+                      <Eye className="w-3.5 h-3.5 shrink-0" />
+                      <span>Batafsil</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         ) : (
           <div className="w-full overflow-hidden">
@@ -969,7 +1046,7 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
 
         {/* Pagination */}
         {totalPages > 1 && (
-          <div className="flex items-center justify-between px-6 py-4 border-t border-slate-100 bg-slate-50/30">
+          <div className="flex items-center justify-between max-sm:flex-col max-sm:gap-2 px-6 max-sm:px-3 py-4 border-t border-slate-100 bg-slate-50/30">
             <span className="text-xs font-bold text-slate-600 dark:text-slate-300">
               {filteredContracts.length} ta shartnomadan {((currentPage - 1) * pageSize) + 1}–{Math.min(currentPage * pageSize, filteredContracts.length)} ko'rsatilmoqda
             </span>
@@ -1001,11 +1078,11 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
          ═══════════════════════════════════════════════════════════════════════ */}
       {isAddModalOpen && (
         <ModalPortal>
-          <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4">
+          <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 max-sm:p-2.5">
             <div className="fixed inset-0 bg-slate-950/70 backdrop-blur-sm" onClick={() => setIsAddModalOpen(false)} />
-            <div className="relative bg-white rounded-3xl shadow-2xl w-full max-w-2xl max-h-[92vh] overflow-y-auto border border-slate-200/60 z-10">
+            <div className="relative bg-white rounded-3xl max-sm:rounded-2xl shadow-2xl w-full max-w-2xl max-h-[92vh] max-sm:max-h-[92dvh] overflow-y-auto border border-slate-200/60 z-10">
               {/* Modal Header */}
-              <div className="sticky top-0 bg-white/95 backdrop-blur-md px-7 py-5 border-b border-slate-100 flex items-center justify-between z-20 rounded-t-3xl">
+              <div className="sticky top-0 bg-white/95 backdrop-blur-md px-7 max-sm:px-4 py-5 max-sm:py-3.5 border-b border-slate-100 flex items-center justify-between z-20 rounded-t-3xl max-sm:rounded-t-2xl">
                 <div>
                   <h2 className="text-lg font-black text-slate-900">Yangi muddatli savdo</h2>
                   <p className="text-xs text-slate-600 dark:text-slate-300 font-medium mt-0.5">Mahsulotni bo'lib to'lash shartnomasi asosida sotish</p>
@@ -1018,30 +1095,30 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
                 </button>
               </div>
 
-              <form onSubmit={handleSubmitContract} className="px-7 py-5 space-y-6">
+              <form onSubmit={handleSubmitContract} className="px-7 max-sm:px-3.5 py-5 max-sm:py-3 space-y-6 max-sm:space-y-3">
                 {/* Error */}
                 {formError && (
-                  <div className="flex items-start gap-3 p-4 bg-rose-50 border border-rose-200 rounded-2xl">
+                  <div className="flex items-start gap-3 p-4 max-sm:p-2.5 bg-rose-50 border border-rose-200 rounded-2xl max-sm:rounded-xl">
                     <AlertCircle className="w-5 h-5 text-rose-500 shrink-0 mt-0.5" />
                     <p className="text-xs font-bold text-rose-700">{formError}</p>
                   </div>
                 )}
 
                 {/* ── 1. Mijoz tanlash ──────────────────────────────────────────── */}
-                <div className="space-y-3">
-                  <label className="text-sm font-black text-slate-800 flex items-center gap-2">
+                <div className="space-y-3 max-sm:space-y-2">
+                  <label className="text-sm max-sm:text-xs font-black text-slate-800 flex items-center gap-2">
                     <User className="w-4 h-4 text-blue-500" />
                     Mijoz ma'lumotlari
                   </label>
 
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-3 max-sm:gap-2 max-sm:flex-wrap">
                     <button
                       type="button"
                       onClick={() => {
                         setIsNewCustomer(false);
                         if (existingCustomers[0]) handleSelectExistingCustomer(existingCustomers[0].id);
                       }}
-                      className={`px-4 py-2 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                      className={`px-4 py-2 max-sm:px-3 max-sm:py-1.5 max-sm:flex-1 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
                         !isNewCustomer ? 'bg-blue-50 border-blue-300 text-blue-700' : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
                       }`}
                     >
@@ -1050,7 +1127,7 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
                     <button
                       type="button"
                       onClick={() => { setIsNewCustomer(true); setCustomerName(''); setCustomerPhone(''); }}
-                      className={`px-4 py-2 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                      className={`px-4 py-2 max-sm:px-3 max-sm:py-1.5 max-sm:flex-1 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
                         isNewCustomer ? 'bg-blue-50 border-blue-300 text-blue-700' : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
                       }`}
                     >
@@ -1062,7 +1139,7 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
                     <select
                       value={selectedCustomerId}
                       onChange={(e) => handleSelectExistingCustomer(e.target.value)}
-                      className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                      className="w-full p-3 max-sm:p-2.5 bg-slate-50 border border-slate-200 rounded-2xl max-sm:rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                     >
                       {existingCustomers.map(c => (
                         <option key={c.id} value={c.id}>{c.name} {c.phone ? `(${c.phone})` : ''}</option>
@@ -1070,7 +1147,7 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
                     </select>
                   )}
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 max-sm:grid-cols-2 gap-3 max-sm:gap-2">
                     <div>
                       <label className="text-[10px] font-bold text-slate-500 mb-1 block">Mijoz to‘liq ismi</label>
                       <input
@@ -1078,7 +1155,7 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
                         placeholder="Masalan: Sardor Rahimov"
                         value={customerName}
                         onChange={(e) => setCustomerName(e.target.value)}
-                        className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-bold text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                        className="w-full p-3 max-sm:p-2 bg-slate-50 border border-slate-200 rounded-2xl max-sm:rounded-xl text-xs font-bold text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                       />
                     </div>
                     <div>
@@ -1088,15 +1165,15 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
                         placeholder="+998 90 123 45 67"
                         value={customerPhone}
                         onChange={(e) => setCustomerPhone(e.target.value)}
-                        className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-bold text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                        className="w-full p-3 max-sm:p-2 bg-slate-50 border border-slate-200 rounded-2xl max-sm:rounded-xl text-xs font-bold text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                       />
                     </div>
                   </div>
                 </div>
 
                 {/* ── 2. Mahsulot tanlash ───────────────────────────────────────── */}
-                <div className="space-y-3">
-                  <label className="text-sm font-black text-slate-800 flex items-center gap-2">
+                <div className="space-y-3 max-sm:space-y-2">
+                  <label className="text-sm max-sm:text-xs font-black text-slate-800 flex items-center gap-2">
                     <Package className="w-4 h-4 text-blue-500" />
                     Ombordagi mahsulotlar
                   </label>
@@ -1109,12 +1186,12 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
                       placeholder="Mahsulot nomi yoki toifasi bo'yicha qidirish..."
                       value={productSearchQuery}
                       onChange={(e) => setProductSearchQuery(e.target.value)}
-                      className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-semibold text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                      className="w-full pl-10 pr-4 py-2.5 max-sm:py-2 bg-slate-50 border border-slate-200 rounded-2xl max-sm:rounded-xl text-xs font-semibold text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                     />
                   </div>
 
                   {/* Product list to select from */}
-                  <div className="max-h-44 overflow-y-auto space-y-1.5 border border-slate-100 rounded-2xl p-2.5 bg-slate-50/50">
+                  <div className="max-h-44 max-sm:max-h-36 overflow-y-auto space-y-1.5 border border-slate-100 rounded-2xl max-sm:rounded-xl p-2.5 max-sm:p-1.5 bg-slate-50/50">
                     {filteredAvailableProducts.length === 0 ? (
                       <p className="text-xs text-slate-400 font-medium text-center py-3">
                         {productSearchQuery ? 'Qidiruv bo‘yicha mahsulot topilmadi' : 'Faol do‘kon omborida sotish uchun mahsulot yo‘q'}
@@ -1127,30 +1204,34 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
                             key={prod.id}
                             type="button"
                             onClick={() => handleAddProduct(prod)}
-                            className={`w-full flex items-center justify-between p-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                            className={`w-full flex items-center justify-between gap-2 p-2.5 max-sm:p-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                               isSelected
                                 ? 'bg-blue-50 border border-blue-200 text-blue-700'
                                 : 'bg-white border border-slate-100 text-slate-700 hover:bg-blue-50/50 hover:border-blue-100'
                             }`}
                           >
-                            <div className="flex items-center gap-2.5 truncate">
+                            <div className="flex items-center gap-2.5 max-sm:gap-2 min-w-0 flex-1 text-left">
                               <span className="text-base shrink-0">{prod.emoji || '📦'}</span>
-                              <span className="truncate">{prod.name}</span>
-                              {prod.size && (
-                                <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-bold shrink-0">
-                                  {prod.size}
-                                </span>
-                              )}
-                              {prod.color && (
-                                <span className="px-1.5 py-0.5 rounded bg-purple-50 dark:bg-purple-950/50 text-purple-700 dark:text-purple-200 text-[10px] font-bold shrink-0">
-                                  {prod.color}
-                                </span>
-                              )}
-                              <span className="text-[10px] font-medium text-slate-600 dark:text-slate-300 shrink-0">
-                                (Omborda: {prod.stock} {prod.unit || 'dona'})
-                              </span>
+                              <div className="min-w-0 flex-1 flex sm:items-center sm:gap-2 max-sm:flex-col max-sm:items-start">
+                                <span className="truncate max-w-full">{prod.name}</span>
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  {prod.size && (
+                                    <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-bold shrink-0">
+                                      {prod.size}
+                                    </span>
+                                  )}
+                                  {prod.color && (
+                                    <span className="px-1.5 py-0.5 rounded bg-purple-50 dark:bg-purple-950/50 text-purple-700 dark:text-purple-200 text-[10px] font-bold shrink-0">
+                                      {prod.color}
+                                    </span>
+                                  )}
+                                  <span className="text-[10px] font-medium text-slate-600 dark:text-slate-300 shrink-0">
+                                    (Omborda: {prod.stock} {prod.unit || 'dona'})
+                                  </span>
+                                </div>
+                              </div>
                             </div>
-                            <span className="font-extrabold shrink-0 ml-2">
+                            <span className="font-extrabold shrink-0 ml-2 max-sm:ml-1 tabular-nums">
                               {Number(prod.price || 0).toLocaleString()} so'm
                             </span>
                           </button>
@@ -1223,44 +1304,44 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
                 </div>
 
                 {/* ── 3. Chegirma va Boshlang'ich to'lov ───────────────────────── */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 max-sm:grid-cols-2 gap-4 max-sm:gap-2">
                   <div>
-                    <label className="text-xs font-bold text-slate-600 mb-1 block">Chegirma (so'm)</label>
+                    <label className="text-xs max-sm:text-[11px] font-bold text-slate-600 mb-1 block">Chegirma (so'm)</label>
                     <input
                       type="number"
                       value={discount}
                       onChange={(e) => setDiscount(e.target.value)}
                       min="0"
-                      className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                      className="w-full p-3 max-sm:p-2 bg-slate-50 border border-slate-200 rounded-2xl max-sm:rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                     />
                   </div>
                   <div>
-                    <label className="text-xs font-bold text-slate-600 mb-1 block">Boshlang'ich to'lov (so'm)</label>
+                    <label className="text-xs max-sm:text-[11px] font-bold text-slate-600 mb-1 block">Boshlang'ich to'lov (so'm)</label>
                     <input
                       type="number"
                       value={downPayment}
                       onChange={(e) => setDownPayment(e.target.value)}
                       min="0"
-                      className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                      className="w-full p-3 max-sm:p-2 bg-slate-50 border border-slate-200 rounded-2xl max-sm:rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                     />
                   </div>
                 </div>
 
                 {/* ── 4. To'lov jadvali sozlamalari ─────────────────────────────── */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-3 max-sm:grid-cols-2 gap-4 max-sm:gap-2">
                   <div>
-                    <label className="text-xs font-bold text-slate-600 mb-1 block">Davriyligi</label>
+                    <label className="text-xs max-sm:text-[11px] font-bold text-slate-600 mb-1 block">Davriyligi</label>
                     <select
                       value={frequency}
                       onChange={(e) => handleFrequencyChange(e.target.value)}
-                      className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                      className="w-full p-3 max-sm:p-2 bg-slate-50 border border-slate-200 rounded-2xl max-sm:rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                     >
                       <option value="monthly">Oylik</option>
                       <option value="yearly">Yillik</option>
                     </select>
                   </div>
                   <div>
-                    <label className="text-xs font-bold text-slate-600 mb-1 block">
+                    <label className="text-xs max-sm:text-[11px] font-bold text-slate-600 mb-1 block">
                       To‘lov soni ({frequency === 'yearly' ? '1–15 yil' : '1–48 oy'})
                     </label>
                     <input
@@ -1270,17 +1351,17 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
                       onBlur={handlePaymentCountBlur}
                       min="1"
                       max={frequency === 'yearly' ? 15 : 48}
-                      className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                      className="w-full p-3 max-sm:p-2 bg-slate-50 border border-slate-200 rounded-2xl max-sm:rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                       placeholder={frequency === 'yearly' ? '1–15' : '1–48'}
                     />
                   </div>
-                  <div>
-                    <label className="text-xs font-bold text-slate-600 mb-1 block">Birinchi to'lov sanasi</label>
+                  <div className="max-sm:col-span-2">
+                    <label className="text-xs max-sm:text-[11px] font-bold text-slate-600 mb-1 block">Birinchi to'lov sanasi</label>
                     <input
                       type="date"
                       value={firstPaymentDate}
                       onChange={(e) => setFirstPaymentDate(e.target.value)}
-                      className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                      className="w-full p-3 max-sm:p-2 bg-slate-50 border border-slate-200 rounded-2xl max-sm:rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                     />
                   </div>
                 </div>
@@ -1289,21 +1370,21 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
                 {Number(downPayment) > 0 && (
                   <div>
                     <label className="text-xs font-bold text-slate-600 mb-1.5 block">Boshlang'ich to'lov usuli</label>
-                    <div className="flex items-center gap-2.5">
+                    <div className="flex items-center gap-2.5 max-sm:flex-wrap max-sm:gap-1.5">
                       {['Naqd', 'Karta', 'O\'tkazma'].map(method => (
                         <button
                           key={method}
                           type="button"
                           onClick={() => setPaymentMethod(method)}
-                          className={`px-4 py-2.5 rounded-xl text-xs font-bold border flex items-center gap-2 transition-all cursor-pointer ${
+                          className={`px-4 py-2.5 max-sm:px-2.5 max-sm:py-2 max-sm:flex-1 max-sm:justify-center rounded-xl text-xs max-sm:text-[11px] font-bold border flex items-center gap-2 max-sm:gap-1.5 transition-all cursor-pointer ${
                             paymentMethod === method
                               ? 'bg-blue-50 border-blue-300 text-blue-700 font-extrabold'
                               : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
                           }`}
                         >
-                          {method === 'Naqd' && <Banknote className="w-4 h-4" />}
-                          {method === 'Karta' && <CreditCard className="w-4 h-4" />}
-                          {method === 'O\'tkazma' && <Wallet className="w-4 h-4" />}
+                          {method === 'Naqd' && <Banknote className="w-4 h-4 max-sm:w-3.5 max-sm:h-3.5" />}
+                          {method === 'Karta' && <CreditCard className="w-4 h-4 max-sm:w-3.5 max-sm:h-3.5" />}
+                          {method === 'O\'tkazma' && <Wallet className="w-4 h-4 max-sm:w-3.5 max-sm:h-3.5" />}
                           {method}
                         </button>
                       ))}
@@ -1318,17 +1399,17 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
                     value={contractNotes}
                     onChange={(e) => setContractNotes(e.target.value)}
                     rows={2}
-                    className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-semibold text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 resize-none"
+                    className="w-full p-3 max-sm:p-2 bg-slate-50 border border-slate-200 rounded-2xl max-sm:rounded-xl text-xs font-semibold text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 resize-none"
                     placeholder="Qo'shimcha shartlar yoki kafolat ma'lumotlari..."
                   />
                 </div>
 
                 {/* ── LIVE SUMMARY ──────────────────────────────────────────── */}
-                <div className="p-4 bg-gradient-to-br from-blue-50 to-indigo-50 rounded-2xl border border-blue-100 space-y-3">
+                <div className="p-4 max-sm:p-3 bg-gradient-to-br from-blue-50 to-indigo-50 rounded-2xl max-sm:rounded-xl border border-blue-100 space-y-3 max-sm:space-y-2">
                   <span className="text-[11px] font-black uppercase tracking-wider text-blue-700 block">
                     Hisob-kitob va to‘lovlar rejasi
                   </span>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 max-sm:gap-2 text-xs max-sm:text-[11px] tabular-nums">
                     <div>
                       <span className="text-slate-500 font-medium block">Tovarlar summasi</span>
                       <span className="font-black text-slate-900">{formSummary.subtotal.toLocaleString()} so'm</span>
@@ -1363,7 +1444,7 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
                       </span>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-32 overflow-y-auto pr-1">
                         {previewSchedule.map(sch => (
-                          <div key={sch.installmentIndex} className="flex items-center justify-between p-2 bg-white/80 rounded-xl text-[11px] font-semibold border border-blue-100/60">
+                          <div key={sch.installmentIndex} className="flex items-center justify-between p-2 max-sm:p-1.5 bg-white/80 rounded-xl text-[11px] font-semibold border border-blue-100/60 tabular-nums">
                             <span className="text-slate-600">{sch.installmentIndex}-to‘lov ({sch.dueDate})</span>
                             <span className="font-extrabold text-slate-900">{Number(sch.amount).toLocaleString()} so‘m</span>
                           </div>
@@ -1377,7 +1458,7 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
                 <button
                   type="submit"
                   disabled={isSubmitting || selectedItems.length === 0}
-                  className="w-full py-4 rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-extrabold text-sm shadow-lg shadow-blue-600/25 flex items-center justify-center gap-2 transition-all active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                  className="w-full py-4 max-sm:py-3 max-sm:min-h-[42px] rounded-2xl max-sm:rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-extrabold text-sm max-sm:text-xs shadow-lg shadow-blue-600/25 flex items-center justify-center gap-2 transition-all active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                 >
                   {isSubmitting ? (
                     <span className="animate-pulse">Shartnoma rasmiylashtirilmoqda...</span>
@@ -1399,13 +1480,13 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
          ═══════════════════════════════════════════════════════════════════════ */}
       {selectedContract && (
         <ModalPortal>
-          <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4">
+          <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 max-sm:p-2.5">
             <div className="fixed inset-0 bg-slate-950/70 backdrop-blur-sm" onClick={() => setSelectedContract(null)} />
-            <div className="relative bg-white rounded-3xl shadow-2xl w-full max-w-2xl max-h-[92vh] overflow-y-auto border border-slate-200/60 z-10">
+            <div className="relative bg-white rounded-3xl max-sm:rounded-2xl shadow-2xl w-full max-w-2xl max-h-[92vh] max-sm:max-h-[92dvh] overflow-y-auto border border-slate-200/60 z-10">
               {/* Header */}
-              <div className="sticky top-0 bg-white/95 backdrop-blur-md px-7 py-5 border-b border-slate-100 flex items-center justify-between z-20 rounded-t-3xl">
-                <div>
-                  <h2 className="text-lg font-black text-slate-900 flex items-center gap-2.5">
+              <div className="sticky top-0 bg-white/95 backdrop-blur-md px-7 max-sm:px-4 py-5 max-sm:py-3.5 border-b border-slate-100 flex items-center justify-between gap-2 z-20 rounded-t-3xl max-sm:rounded-t-2xl">
+                <div className="min-w-0">
+                  <h2 className="text-lg max-sm:text-base font-black text-slate-900 flex items-center gap-2.5 flex-wrap">
                     <span>Shartnoma: {selectedContract.contractNumber || selectedContract.id}</span>
                     <StatusBadge status={getStatus(selectedContract)} />
                   </h2>
@@ -1421,9 +1502,9 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
                 </button>
               </div>
 
-              <div className="px-7 py-5 space-y-6">
+              <div className="px-7 max-sm:px-3.5 py-5 max-sm:py-3 space-y-6 max-sm:space-y-3">
                 {/* ── Contract Info Cards ──────────────────────────────────── */}
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3.5 text-xs bg-slate-50/70 dark:bg-slate-800/70 p-4 rounded-2xl border border-slate-100">
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3.5 max-sm:gap-2 text-xs max-sm:text-[11px] bg-slate-50/70 dark:bg-slate-800/70 p-4 max-sm:p-2.5 rounded-2xl max-sm:rounded-xl border border-slate-100 tabular-nums">
                   <div className="space-y-0.5">
                     <span className="text-slate-600 dark:text-slate-300 font-medium block">Mijoz</span>
                     <span className="font-black text-slate-900">{selectedContract.customerName}</span>
@@ -1549,7 +1630,7 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
                     <div className="space-y-1.5 max-h-48 overflow-y-auto">
                       {(selectedContract.payments || []).map((pay, idx) => (
                         <div key={pay.id || idx} className="flex items-center justify-between p-2.5 bg-slate-50 rounded-xl border border-slate-100 text-xs">
-                          <div className="flex items-center gap-3">
+                          <div className="flex items-center gap-3 max-sm:flex-wrap">
                             <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center border border-emerald-200 shrink-0">
                               <Banknote className="w-4 h-4" />
                             </div>
@@ -1631,8 +1712,8 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
                           })()}
                         </div>
 
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                          <div>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 max-sm:grid-cols-2 gap-3 max-sm:gap-2">
+                          <div className="max-sm:col-span-2">
                             <label className="text-[10px] font-bold text-slate-500 mb-1 block">To‘lov summasi (so'm)</label>
                             <input
                               type="number"
@@ -1641,7 +1722,7 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
                               placeholder={`Maks: ${(selectedContract.remainingAmount || 0).toLocaleString()}`}
                               min="1"
                               max={selectedContract.remainingAmount || 0}
-                              className="w-full p-2.5 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                              className="w-full p-2.5 max-sm:p-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
                             />
                           </div>
                           <div>
@@ -1650,7 +1731,7 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
                               type="date"
                               value={paymentInputDate}
                               onChange={(e) => setPaymentInputDate(e.target.value)}
-                              className="w-full p-2.5 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                              className="w-full p-2.5 max-sm:p-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
                             />
                           </div>
                           <div>
@@ -1658,7 +1739,7 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
                             <select
                               value={paymentInputMethod}
                               onChange={(e) => setPaymentInputMethod(e.target.value)}
-                              className="w-full p-2.5 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                              className="w-full p-2.5 max-sm:p-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
                             >
                               <option value="Naqd">Naqd pul</option>
                               <option value="Karta">Bank kartasi</option>
@@ -1674,22 +1755,22 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
                             value={paymentInputNote}
                             onChange={(e) => setPaymentInputNote(e.target.value)}
                             placeholder="To'lov haqida qo'shimcha ma'lumot..."
-                            className="w-full p-2.5 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                            className="w-full p-2.5 max-sm:p-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
                           />
                         </div>
 
-                        <div className="flex items-center gap-2.5 pt-1">
+                        <div className="flex items-center gap-2.5 max-sm:grid max-sm:grid-cols-2 max-sm:gap-2 pt-1">
                           <button
                             type="submit"
                             disabled={isAddingPayment}
-                            className="flex-1 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs shadow-md shadow-emerald-600/20 flex items-center justify-center gap-2 transition-all active:scale-[0.98] disabled:opacity-50 cursor-pointer"
+                            className="flex-1 py-3 max-sm:py-2.5 max-sm:min-h-[40px] rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs shadow-md shadow-emerald-600/20 flex items-center justify-center gap-2 transition-all active:scale-[0.98] disabled:opacity-50 cursor-pointer"
                           >
                             {isAddingPayment ? 'Saqlanmoqda...' : 'To\'lovni tasdiqlash'}
                           </button>
                           <button
                             type="button"
                             onClick={() => { setShowPaymentForm(false); setPaymentError(''); }}
-                            className="px-4 py-3 rounded-xl bg-slate-100 text-slate-600 font-bold text-xs hover:bg-slate-200 transition-colors cursor-pointer"
+                            className="px-4 py-3 max-sm:py-2.5 max-sm:min-h-[40px] rounded-xl bg-slate-100 text-slate-600 font-bold text-xs hover:bg-slate-200 transition-colors cursor-pointer"
                           >
                             Bekor qilish
                           </button>
@@ -1774,8 +1855,8 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
          ═══════════════════════════════════════════════════════════════════════ */}
       {deletingContract && (
         <ModalPortal>
-          <div className="fixed inset-0 z-[99999] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 font-sans select-none animate-in fade-in duration-150">
-            <div className="bg-white rounded-3xl p-6 w-full max-w-sm shadow-2xl border border-slate-100 space-y-4 text-center">
+          <div className="fixed inset-0 z-[99999] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 max-sm:p-2.5 font-sans select-none animate-in fade-in duration-150">
+            <div className="bg-white rounded-3xl max-sm:rounded-2xl p-6 max-sm:p-4 w-full max-w-sm shadow-2xl border border-slate-100 space-y-4 text-center max-sm:max-h-[92dvh] max-sm:overflow-y-auto">
               <div className="w-14 h-14 rounded-2xl bg-rose-50 border border-rose-100 text-rose-600 flex items-center justify-center mx-auto shadow-sm">
                 <Trash2 className="w-7 h-7" />
               </div>
@@ -1848,9 +1929,9 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
          ═══════════════════════════════════════════════════════════════════════ */}
       {cancelModal && (
         <ModalPortal>
-          <div className="fixed inset-0 z-[99999] flex items-center justify-center p-4">
+          <div className="fixed inset-0 z-[99999] flex items-center justify-center p-4 max-sm:p-2.5">
             <div className="fixed inset-0 bg-slate-950/70 backdrop-blur-sm" onClick={() => setCancelModal(null)} />
-            <div className="relative bg-white rounded-3xl shadow-2xl w-full max-w-md p-7 z-10 space-y-5">
+            <div className="relative bg-white rounded-3xl max-sm:rounded-2xl shadow-2xl w-full max-w-md p-7 max-sm:p-4 z-10 space-y-5 max-sm:space-y-4 max-sm:max-h-[92dvh] max-sm:overflow-y-auto">
               <div className="text-center">
                 <div className="w-16 h-16 rounded-2xl bg-rose-50 text-rose-500 flex items-center justify-center mx-auto mb-3 border border-rose-200">
                   <XCircle className="w-8 h-8" />
@@ -1908,9 +1989,9 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
          ═══════════════════════════════════════════════════════════════════════ */}
       {restoreModal && (
         <ModalPortal>
-          <div className="fixed inset-0 z-[99999] flex items-center justify-center p-4">
+          <div className="fixed inset-0 z-[99999] flex items-center justify-center p-4 max-sm:p-2.5">
             <div className="fixed inset-0 bg-slate-950/70 backdrop-blur-sm" onClick={() => !isRestoring && setRestoreModal(null)} />
-            <div className="relative bg-white rounded-3xl shadow-2xl w-full max-w-md p-6 sm:p-7 z-10 space-y-5 border border-slate-200/80">
+            <div className="relative bg-white rounded-3xl max-sm:rounded-2xl shadow-2xl w-full max-w-md p-6 sm:p-7 max-sm:p-4 z-10 space-y-5 max-sm:space-y-4 border border-slate-200/80 max-sm:max-h-[92dvh] max-sm:overflow-y-auto">
               <div className="text-center">
                 <div className="w-16 h-16 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center mx-auto mb-3 border border-blue-200 shadow-xs">
                   <RotateCcw className="w-8 h-8" />
@@ -1987,12 +2068,12 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
                 Shartnomaning barcha to‘lovlar tarixi, qoldiq summasi va to‘lov jadvali to‘liq saqlanadi.
               </p>
 
-              <div className="flex items-center gap-2.5 pt-2">
+              <div className="flex items-center gap-2.5 max-sm:flex-col-reverse max-sm:items-stretch pt-2">
                 <button
                   type="button"
                   disabled={!restoreStockCheck.canRestore || isRestoring}
                   onClick={handleRestoreConfirm}
-                  className="flex-1 py-3 rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-black text-xs shadow-lg shadow-blue-600/25 flex items-center justify-center gap-2 transition-all active:scale-[0.98] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                  className="flex-1 py-3 max-sm:min-h-[44px] rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-black text-xs shadow-lg shadow-blue-600/25 flex items-center justify-center gap-2 transition-all active:scale-[0.98] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                 >
                   {isRestoring ? (
                     <span>Tiklanmoqda...</span>
@@ -2007,7 +2088,7 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
                   type="button"
                   disabled={isRestoring}
                   onClick={() => setRestoreModal(null)}
-                  className="px-5 py-3 rounded-2xl bg-slate-100 text-slate-600 hover:bg-slate-200 font-bold text-xs transition-colors cursor-pointer"
+                  className="px-5 py-3 max-sm:min-h-[44px] rounded-2xl bg-slate-100 text-slate-600 hover:bg-slate-200 font-bold text-xs transition-colors cursor-pointer"
                 >
                   Bekor qilish
                 </button>

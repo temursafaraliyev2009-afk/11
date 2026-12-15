@@ -136,19 +136,19 @@ export const CreateStoreModal = ({ isOpen, onClose }) => {
 
   return (
     <ModalPortal>
-      <div className="fixed inset-0 z-[99999] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 font-sans select-none animate-in fade-in duration-150">
-        <div className="bg-white rounded-3xl p-6 sm:p-7 w-full max-w-lg shadow-2xl border border-slate-100 space-y-5 max-h-[92vh] overflow-y-auto">
+      <div className="fixed inset-0 z-[99999] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 max-sm:p-2.5 font-sans select-none animate-in fade-in duration-150">
+        <div className="bg-white rounded-3xl max-sm:rounded-2xl p-6 sm:p-7 max-sm:p-3.5 w-full max-w-lg shadow-2xl border border-slate-100 space-y-5 max-sm:space-y-3 max-h-[92vh] max-sm:max-h-[92dvh] overflow-y-auto">
           {/* Header */}
-          <div className="flex items-center justify-between border-b border-slate-100 pb-4">
-            <div className="flex items-center space-x-3.5">
-              <div className="w-11 h-11 rounded-2xl bg-gradient-to-tr from-blue-600 via-indigo-600 to-purple-600 text-white flex items-center justify-center shadow-lg shadow-blue-500/25 shrink-0">
-                <Store className="w-5 h-5" />
+          <div className="flex items-center justify-between border-b border-slate-100 pb-4 max-sm:pb-2.5">
+            <div className="flex items-center space-x-3.5 max-sm:space-x-2.5">
+              <div className="w-11 h-11 max-sm:w-9 max-sm:h-9 rounded-2xl max-sm:rounded-xl bg-gradient-to-tr from-blue-600 via-indigo-600 to-purple-600 text-white flex items-center justify-center shadow-lg shadow-blue-500/25 shrink-0">
+                <Store className="w-5 h-5 max-sm:w-4 max-sm:h-4" />
               </div>
               <div>
-                <h3 className="font-black text-slate-900 text-base leading-tight">
+                <h3 className="font-black text-slate-900 text-base max-sm:text-sm leading-tight">
                   {t('openNewStore', 'Yangi do‘kon ochish')}
                 </h3>
-                <p className="text-xs text-slate-400 font-medium mt-0.5">
+                <p className="text-xs max-sm:text-[11px] text-slate-400 font-medium mt-0.5">
                   {t('chooseBusinessTypeDesc', 'Biznesingiz yo‘nalishini tanlang va nomlang')}
                 </p>
               </div>
@@ -157,22 +157,22 @@ export const CreateStoreModal = ({ isOpen, onClose }) => {
             <button
               type="button"
               onClick={onClose}
-              className="p-2 rounded-2xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+              className="p-2 max-sm:p-1.5 rounded-2xl max-sm:rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
               title={t('close', 'Yopish')}
             >
-              <X className="w-5 h-5" />
+              <X className="w-5 h-5 max-sm:w-4 max-sm:h-4" />
             </button>
           </div>
 
           {/* Form */}
-          <form onSubmit={handleSubmit} className="space-y-5 text-xs">
+          <form onSubmit={handleSubmit} className="space-y-5 max-sm:space-y-3 text-xs">
             {/* Store Type Selection Cards */}
             <div>
-              <label className="font-extrabold text-slate-800 block mb-2 text-xs">
+              <label className="font-extrabold text-slate-800 block mb-2 max-sm:mb-1.5 text-xs">
                 {t('selectBusinessType', 'Do‘kon yo‘nalishi *')}
               </label>
 
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-3 max-sm:grid-cols-3 gap-2 max-sm:gap-1.5">
                 {STORE_TYPE_OPTIONS.map((opt) => {
                   const isSelected = selectedType === opt.id;
                   return (
@@ -180,21 +180,21 @@ export const CreateStoreModal = ({ isOpen, onClose }) => {
                       key={opt.id}
                       type="button"
                       onClick={() => handleSelectType(opt.id)}
-                      className={`relative flex flex-col items-center justify-center p-3 rounded-2xl border transition-all cursor-pointer text-center ${
+                      className={`relative flex flex-col items-center justify-center p-3 max-sm:p-2 rounded-2xl max-sm:rounded-xl border transition-all cursor-pointer text-center ${
                         isSelected
                           ? 'bg-blue-50/80 border-blue-500 text-blue-700 shadow-sm ring-2 ring-blue-500/20'
                           : 'bg-slate-50/70 border-slate-200/80 hover:bg-slate-100/70 text-slate-700'
                       }`}
                     >
                       {isSelected && (
-                        <div className="absolute top-1.5 right-1.5 w-4 h-4 rounded-full bg-blue-600 text-white flex items-center justify-center">
+                        <div className="absolute top-1.5 right-1.5 max-sm:top-1 max-sm:right-1 w-4 h-4 rounded-full bg-blue-600 text-white flex items-center justify-center">
                           <Check className="w-2.5 h-2.5 stroke-[3]" />
                         </div>
                       )}
-                      <div className="w-9 h-9 rounded-xl bg-white border border-slate-200/80 flex items-center justify-center mb-1.5 shadow-xs shrink-0">
-                        <StoreIcon type={opt.id} className="w-4 h-4" />
+                      <div className="w-9 h-9 max-sm:w-7 max-sm:h-7 rounded-xl max-sm:rounded-lg bg-white border border-slate-200/80 flex items-center justify-center mb-1.5 max-sm:mb-1 shadow-xs shrink-0">
+                        <StoreIcon type={opt.id} className="w-4 h-4 max-sm:w-3.5 max-sm:h-3.5" />
                       </div>
-                      <span className="font-extrabold text-[11px] leading-tight line-clamp-1">
+                      <span className="font-extrabold text-[11px] max-sm:text-[10px] leading-tight line-clamp-1">
                         {t(opt.nameKey, opt.defaultName)}
                       </span>
                     </button>
@@ -205,7 +205,7 @@ export const CreateStoreModal = ({ isOpen, onClose }) => {
 
             {/* Store Name Input */}
             <div>
-              <label className="font-extrabold text-slate-800 block mb-1.5 text-xs">
+              <label className="font-extrabold text-slate-800 block mb-1.5 max-sm:mb-1 text-xs">
                 {t('storeNameLabel', 'Do‘kon nomi *')}
               </label>
               <input
@@ -215,7 +215,7 @@ export const CreateStoreModal = ({ isOpen, onClose }) => {
                 onChange={handleNameChange}
                 placeholder={t('storeNamePlaceholder', 'Masalan: Savatchi Markaz')}
                 maxLength={60}
-                className="w-full p-3.5 bg-slate-50 border border-slate-200 rounded-2xl font-bold text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all placeholder:text-slate-400 placeholder:font-normal"
+                className="w-full p-3.5 max-sm:p-2.5 bg-slate-50 border border-slate-200 rounded-2xl max-sm:rounded-xl font-bold text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all placeholder:text-slate-400 placeholder:font-normal"
               />
               <p className="text-[10px] text-slate-400 mt-1 font-medium">
                 {t('storeNameTip', 'Do‘kon nomi chek va hisobotlarda ko‘rsatiladi')}
@@ -223,12 +223,12 @@ export const CreateStoreModal = ({ isOpen, onClose }) => {
             </div>
 
             {/* Action Buttons */}
-            <div className="flex items-center space-x-3 pt-2">
+            <div className="flex items-center space-x-3 max-sm:space-x-2 pt-2 max-sm:pt-1">
               <button
                 type="button"
                 onClick={onClose}
                 disabled={isSubmitting}
-                className="flex-1 py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-colors cursor-pointer disabled:opacity-50"
+                className="flex-1 py-3 max-sm:py-2.5 rounded-2xl max-sm:rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-colors cursor-pointer disabled:opacity-50"
               >
                 {t('cancel', 'Bekor qilish')}
               </button>
@@ -236,7 +236,7 @@ export const CreateStoreModal = ({ isOpen, onClose }) => {
               <button
                 type="submit"
                 disabled={isSubmitting}
-                className="flex-1 py-3 rounded-2xl bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 hover:from-blue-500 hover:to-indigo-500 text-white font-extrabold text-xs shadow-lg shadow-blue-600/25 transition-all cursor-pointer flex items-center justify-center space-x-1.5 disabled:opacity-50"
+                className="flex-1 py-3 max-sm:py-2.5 rounded-2xl max-sm:rounded-xl bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 hover:from-blue-500 hover:to-indigo-500 text-white font-extrabold text-xs shadow-lg shadow-blue-600/25 transition-all cursor-pointer flex items-center justify-center space-x-1.5 disabled:opacity-50"
               >
                 <Plus className="w-4 h-4" />
                 <span>{isSubmitting ? t('saving', 'Yaratilmoqda...') : t('btnCreateStore', 'Do‘konni yaratish')}</span>

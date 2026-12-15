@@ -1,5 +1,5 @@
 // src/context/AuthContext.jsx
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { registerSystemAccount, syncProfileToCloud, findAccountByIdentifier, updateUserRoleInSystem } from '../services/accountService';
 import {
@@ -12,45 +12,92 @@ import {
 
 const AuthContext = createContext();
 
+const normalizeRoleLabel = (role) => {
+  if (typeof role !== 'string') return '';
+  return role.trim().replace(/['`’‘]/g, '‘');
+};
+
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [accounts, setAccounts] = useState([]);
   const [loading, setLoading] = useState(true);
 
+  const userRef = useRef(null);
+  userRef.current = user;
+  const reconcileInFlightRef = useRef(new Map());
+  const lastReconciledAtRef = useRef(new Map());
+  const initialSessionHandledForRef = useRef(null);
+  const authUpdateInFlightRef = useRef(null);
+  const authUpdateCooldownUntilRef = useRef(0);
+
   // Cloud profiles jadvalidan haqiqiy rolni sinxronlash (boshqa qurilmadagi o'zgarishlar uchun)
-  const reconcileRoleFromCloud = async (sessionUser) => {
+  const reconcileRoleFromCloud = async (sessionUser, { force = false } = {}) => {
     if (!isSupabaseConfigured || !sessionUser?.id) return;
-    try {
-      const normEmail = (sessionUser.email || '').trim().toLowerCase();
-      const [{ data: cloudProfile, error: profErr }, { data: allActiveEmps, error: empErr }] = await Promise.all([
-        supabase.from('profiles').select('role').eq('id', sessionUser.id).maybeSingle(),
-        supabase.from('store_employees').select('id, role, user_id, email').eq('status', 'Faol')
-      ]);
-      if (profErr && empErr) return;
+    const uid = String(sessionUser.id);
+    if (!force) {
+      const inFlight = reconcileInFlightRef.current.get(uid);
+      if (inFlight) return await inFlight;
+      const lastAt = lastReconciledAtRef.current.get(uid) || 0;
+      if (Date.now() - lastAt < 5000) return;
+    }
 
-      const activeEmps = Array.isArray(allActiveEmps)
-        ? allActiveEmps.filter(
-            (e) =>
-              (e.user_id && String(e.user_id) === String(sessionUser.id)) ||
-              (normEmail && e.email && e.email.trim().toLowerCase() === normEmail)
-          )
-        : null;
+    const task = (async () => {
+      try {
+        const normEmail = (sessionUser.email || '').trim().toLowerCase();
+        const [{ data: cloudProfile, error: profErr }, { data: allActiveEmps, error: empErr }] = await Promise.all([
+          supabase.from('profiles').select('role').eq('id', sessionUser.id).maybeSingle(),
+          supabase.from('store_employees').select('id, role, user_id, email, owner_id').eq('status', 'Faol')
+        ]);
+        if (profErr && empErr) return;
+        lastReconciledAtRef.current.set(uid, Date.now());
 
-      let authoritativeRole = cloudProfile?.role || null;
-      if (!empErr && Array.isArray(activeEmps)) {
-        if (activeEmps.length > 0) {
-          authoritativeRole = activeEmps[0].role || 'Xodim';
-        } else if (authoritativeRole === 'Xodim') {
-          authoritativeRole = 'Foydalanuvchi';
+        const activeEmps = Array.isArray(allActiveEmps)
+          ? allActiveEmps.filter(
+              (e) =>
+                (e.user_id && String(e.user_id) === String(sessionUser.id)) ||
+                (normEmail && e.email && e.email.trim().toLowerCase() === normEmail)
+            )
+          : null;
+
+        let authoritativeRole = cloudProfile?.role || null;
+        if (!empErr && Array.isArray(activeEmps)) {
+          if (activeEmps.length > 0) {
+            authoritativeRole = activeEmps[0].role || 'Xodim';
+          } else if (authoritativeRole === 'Xodim') {
+            authoritativeRole = 'Foydalanuvchi';
+          } else if (normalizeRoleLabel(authoritativeRole) === normalizeRoleLabel("Do‘kon egasi") || normalizeRoleLabel(authoritativeRole) === normalizeRoleLabel('Magazin egasi')) {
+            const ownerActiveEmps = allActiveEmps.filter(
+              (e) => e.owner_id && String(e.owner_id) === String(sessionUser.id)
+            );
+            if (ownerActiveEmps.length === 0) {
+              authoritativeRole = 'Foydalanuvchi';
+            }
+          }
         }
-      }
 
-      if (authoritativeRole) {
-        updateUserRoleInSystem(sessionUser.id, authoritativeRole);
-        if (sessionUser.email) updateUserRoleInSystem(sessionUser.email.trim().toLowerCase(), authoritativeRole);
-        setUser((prev) => (prev && prev.id === sessionUser.id && prev.role !== authoritativeRole ? { ...prev, role: authoritativeRole } : prev));
+        if (authoritativeRole) {
+          const currentRole = userRef.current?.role;
+          if (normalizeRoleLabel(currentRole) !== normalizeRoleLabel(authoritativeRole)) {
+            updateUserRoleInSystem(sessionUser.id, authoritativeRole);
+            if (sessionUser.email) updateUserRoleInSystem(sessionUser.email.trim().toLowerCase(), authoritativeRole);
+            setUser((prev) =>
+              prev && prev.id === sessionUser.id && normalizeRoleLabel(prev.role) !== normalizeRoleLabel(authoritativeRole)
+                ? { ...prev, role: authoritativeRole }
+                : prev
+            );
+          }
+        }
+      } catch (e) {}
+    })();
+
+    reconcileInFlightRef.current.set(uid, task);
+    try {
+      await task;
+    } finally {
+      if (reconcileInFlightRef.current.get(uid) === task) {
+        reconcileInFlightRef.current.delete(uid);
       }
-    } catch (e) {}
+    }
   };
 
   // Supabase session'ni boshlang'ich yuklash
@@ -71,7 +118,9 @@ export const AuthProvider = ({ children }) => {
 
       if (session?.user) {
         sessionStorage.setItem('savatchi_session_active', 'true');
-        const formatted = formatUser(session.user);
+        const alreadyHandled = initialSessionHandledForRef.current === session.user.id;
+        initialSessionHandledForRef.current = session.user.id;
+        const formatted = formatUser(session.user, { skipCloudSync: alreadyHandled });
         if (rememberMe) {
           saveVerifiedOfflineAuthProof({
             userId: session.user.id,
@@ -133,7 +182,14 @@ export const AuthProvider = ({ children }) => {
         }
         if (session?.user) {
           sessionStorage.setItem('savatchi_session_active', 'true');
-          const formatted = formatUser(session.user);
+          if (event === 'INITIAL_SESSION' && initialSessionHandledForRef.current === session.user.id) {
+            return;
+          }
+          if (event === 'INITIAL_SESSION') {
+            initialSessionHandledForRef.current = session.user.id;
+          }
+          const skipSync = event === 'USER_UPDATED' || event === 'TOKEN_REFRESHED';
+          const formatted = formatUser(session.user, { skipCloudSync: skipSync });
           if (rememberMe) {
             saveVerifiedOfflineAuthProof({
               userId: session.user.id,
@@ -147,6 +203,7 @@ export const AuthProvider = ({ children }) => {
             reconcileRoleFromCloud(session.user);
           }
         } else if (event === 'SIGNED_OUT') {
+          initialSessionHandledForRef.current = null;
           clearVerifiedOfflineAuthProof();
           setUser(null);
         }
@@ -204,7 +261,7 @@ export const AuthProvider = ({ children }) => {
   };
 
   // Supabase User ob'ektini ilova formatiga o'tkazish
-  const formatUser = (supabaseUser) => {
+  const formatUser = (supabaseUser, { skipCloudSync = false } = {}) => {
     const meta = supabaseUser.user_metadata || {};
     const userEmail = (meta.email || supabaseUser.email || '').trim().toLowerCase();
     const userId = supabaseUser.id;
@@ -302,9 +359,11 @@ export const AuthProvider = ({ children }) => {
     } catch (e) { }
 
     // Cloud sinxronizatsiya (fon rejimida, UI'ni bloklamasdan)
-    try {
-      syncProfileToCloud(u).catch(() => { });
-    } catch (e) { }
+    if (!skipCloudSync) {
+      try {
+        syncProfileToCloud(u).catch(() => { });
+      } catch (e) { }
+    }
 
     return u;
   };
@@ -408,14 +467,16 @@ export const AuthProvider = ({ children }) => {
   /**
    * Foydalanuvchi profilini yangilash
    */
-  const updateUserProfile = async (updates) => {
-    const currentUserId = user?.id || 'current_user';
-    const currentUserEmail = user?.email || '';
+  const updateUserProfile = useCallback(async (updates = {}, options = {}) => {
+    const { syncAuthMetadata = true } = options || {};
+    const currentUser = userRef.current;
+    const currentUserId = currentUser?.id || 'current_user';
+    const currentUserEmail = currentUser?.email || '';
 
     // Akkauntning mavjud shaxsiy ma'lumotlarini qat'iy saqlab qolamiz (Talab 3 va 4)
-    const existingFirstName = user?.firstName || '';
-    const existingLastName = user?.lastName || '';
-    const existingDisplayName = user?.displayName || `${existingFirstName} ${existingLastName}`.trim() || (currentUserEmail ? currentUserEmail.split('@')[0] : '');
+    const existingFirstName = currentUser?.firstName || '';
+    const existingLastName = currentUser?.lastName || '';
+    const existingDisplayName = currentUser?.displayName || `${existingFirstName} ${existingLastName}`.trim() || (currentUserEmail ? currentUserEmail.split('@')[0] : '');
 
     const firstName = updates.firstName !== undefined
       ? updates.firstName
@@ -434,10 +495,26 @@ export const AuthProvider = ({ children }) => {
       : (existingDisplayName || `${firstName} ${lastName}`.trim() || (currentUserEmail ? currentUserEmail.split('@')[0] : 'Foydalanuvchi'));
 
     const email = updates.email || currentUserEmail || '';
-    const phone = updates.phone !== undefined ? updates.phone : (user?.phone || '');
-    const photoURL = updates.photoURL !== undefined ? updates.photoURL : (user?.photoURL || null);
-    const storeName = updates.storeName !== undefined ? updates.storeName : (user?.storeName || '');
-    const role = updates.role !== undefined && updates.role !== null ? updates.role : (user?.role || 'Foydalanuvchi');
+    const phone = updates.phone !== undefined ? updates.phone : (currentUser?.phone || '');
+    const photoURL = updates.photoURL !== undefined ? updates.photoURL : (currentUser?.photoURL || null);
+    const storeName = updates.storeName !== undefined ? updates.storeName : (currentUser?.storeName || '');
+    const role = updates.role !== undefined && updates.role !== null ? updates.role : (currentUser?.role || 'Foydalanuvchi');
+
+    const isNoOpUpdate = Boolean(
+      currentUser &&
+      firstName === existingFirstName &&
+      lastName === existingLastName &&
+      displayName === (currentUser.displayName || '') &&
+      email === currentUserEmail &&
+      phone === (currentUser.phone || '') &&
+      photoURL === (currentUser.photoURL || null) &&
+      storeName === (currentUser.storeName || '') &&
+      normalizeRoleLabel(role) === normalizeRoleLabel(currentUser.role || 'Foydalanuvchi')
+    );
+
+    if (isNoOpUpdate && !syncAuthMetadata) {
+      return currentUser;
+    }
 
     const profileData = {
       firstName,
@@ -458,7 +535,7 @@ export const AuthProvider = ({ children }) => {
 
     // Holatni zudlik bilan yangilash (Header va UI darhol aks etishi uchun)
     const formatted = {
-      ...(user || {}),
+      ...(currentUser || {}),
       ...profileData,
       id: currentUserId,
       uid: currentUserId
@@ -466,39 +543,79 @@ export const AuthProvider = ({ children }) => {
     try {
       registerSystemAccount(formatted);
     } catch (e) { }
-    setUser(formatted);
+    if (!isNoOpUpdate) {
+      setUser(formatted);
+    }
 
-    // 2. Agar backend (Supabase) mavjud bo'lsa, backendga sinxronlashtirish
-    try {
-      const metadataUpdates = {
-        first_name: firstName,
-        last_name: lastName,
-        display_name: displayName,
-        full_name: displayName,
-        email: email,
-        avatar_url: photoURL,
-        phone: phone,
-        store_name: storeName,
-        role: role
-      };
+    const hasExplicitProfileFields = ['firstName', 'lastName', 'displayName', 'email', 'phone', 'photoURL', 'storeName'].some(
+      (k) => updates[k] !== undefined
+    );
 
-      const { data, error } = await supabase.auth.updateUser({
-        data: metadataUpdates
-      });
-      if (error) {
-        console.warn('Supabase profile update warning:', error);
-      } else if (data?.user) {
-        await syncProfileToCloud({ ...formatted, id: data.user.id }, { includeRole: true }).catch(() => {});
-        const backendFormatted = formatUser(data.user);
-        setUser(backendFormatted);
-        return backendFormatted;
+    // 2. Agar backend (Supabase) mavjud bo'lsa, profil jadvaliga (dedup bilan) sinxronlashtirish
+    if (isSupabaseConfigured && currentUserId && currentUserId !== 'current_user') {
+      await syncProfileToCloud(
+        { ...formatted, id: currentUserId },
+        { includeRole: updates.role !== undefined }
+      ).catch(() => {});
+    }
+
+    // 3. Auth metadata (PUT /auth/v1/user) faqat haqiqiy profil maydonlari o'zgarganda chaqiriladi
+    //    (avtomatik rol sinxronizatsiyasi Auth rate-limit 429 ga urilmasligi uchun).
+    if (
+      isSupabaseConfigured &&
+      syncAuthMetadata &&
+      hasExplicitProfileFields &&
+      !isNoOpUpdate &&
+      Date.now() >= authUpdateCooldownUntilRef.current
+    ) {
+      try {
+        const { data: sessionRes } = await supabase.auth.getSession();
+        const activeAuthUser = sessionRes?.session?.user;
+        if (activeAuthUser) {
+          const metadataUpdates = {
+            first_name: firstName,
+            last_name: lastName,
+            display_name: displayName,
+            full_name: displayName,
+            email: email,
+            avatar_url: photoURL,
+            phone: phone,
+            store_name: storeName,
+            role: role
+          };
+          const prevMeta = activeAuthUser.user_metadata || {};
+          const hasMetaDiff = Object.entries(metadataUpdates).some(
+            ([k, v]) => (prevMeta[k] ?? null) !== (v ?? null)
+          );
+
+          if (hasMetaDiff) {
+            if (!authUpdateInFlightRef.current) {
+              authUpdateInFlightRef.current = supabase.auth
+                .updateUser({ data: metadataUpdates })
+                .finally(() => {
+                  authUpdateInFlightRef.current = null;
+                });
+            }
+            const { data, error } = await authUpdateInFlightRef.current;
+            if (error) {
+              if (error.status === 429 || String(error.message || '').includes('429') || error.code === 'over_request_rate_limit') {
+                authUpdateCooldownUntilRef.current = Date.now() + 60_000;
+              }
+              console.warn('Supabase profile update warning:', error);
+            } else if (data?.user) {
+              const backendFormatted = formatUser(data.user, { skipCloudSync: true });
+              setUser(backendFormatted);
+              return backendFormatted;
+            }
+          }
+        }
+      } catch (backendError) {
+        console.warn('Backend profile update note:', backendError);
       }
-    } catch (backendError) {
-      console.warn('Backend profile update note:', backendError);
     }
 
     return formatted;
-  };
+  }, []);
 
   // Eski tizim bilan muvofiqlik uchun stub funksiyalar
   const loginWithGoogle = async () => {

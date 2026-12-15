@@ -106,24 +106,24 @@ export const SettingsModal = ({ isOpen, onClose }) => {
   return (
     <ModalPortal>
       <div
-        className="fixed inset-0 z-[99999] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 font-sans select-none animate-in fade-in duration-150"
+        className="fixed inset-0 z-[99999] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 max-sm:p-2 font-sans select-none animate-in fade-in duration-150"
         onClick={onClose}
       >
         <div
-          className="bg-white rounded-3xl w-full max-w-lg shadow-2xl border border-slate-100 overflow-hidden flex flex-col"
+          className="bg-white rounded-3xl max-sm:rounded-2xl w-full max-w-lg shadow-2xl border border-slate-100 overflow-hidden flex flex-col max-sm:max-h-[92dvh]"
           onClick={(e) => e.stopPropagation()}
         >
           {/* Header */}
-          <div className="flex items-center justify-between px-6 py-5 border-b border-slate-100">
-            <div className="flex items-center space-x-3">
-              <div className="w-10 h-10 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
-                <User className="w-5 h-5" />
+          <div className="flex items-center justify-between px-6 py-5 max-sm:px-3.5 max-sm:py-2.5 border-b border-slate-100 shrink-0">
+            <div className="flex items-center space-x-3 max-sm:space-x-2">
+              <div className="w-10 h-10 max-sm:w-8 max-sm:h-8 rounded-2xl max-sm:rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+                <User className="w-5 h-5 max-sm:w-4 max-sm:h-4" />
               </div>
               <div>
-                <h3 className="font-black text-slate-900 text-base leading-snug">
+                <h3 className="font-black text-slate-900 text-base max-sm:text-sm leading-snug">
                   {t('profileDetails', 'Profil ma’lumotlari')}
                 </h3>
-                <p className="text-xs text-slate-600 dark:text-slate-300 font-medium">
+                <p className="text-xs text-slate-600 dark:text-slate-300 font-medium max-sm:hidden">
                   Foydalanuvchining shaxsiy akkaunt ma’lumotlari
                 </p>
               </div>
@@ -139,25 +139,25 @@ export const SettingsModal = ({ isOpen, onClose }) => {
           </div>
 
           {/* Body */}
-          <div className="p-6 overflow-y-auto max-h-[80vh] space-y-6">
+          <div className="p-6 max-sm:p-3.5 overflow-y-auto max-h-[80vh] max-sm:max-h-none flex-1 space-y-6 max-sm:space-y-3">
             {saveSuccess && (
-              <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-2xl text-emerald-700 text-xs font-bold flex items-center space-x-2.5">
+              <div className="p-3.5 max-sm:p-2.5 bg-emerald-50 border border-emerald-200 rounded-2xl max-sm:rounded-xl text-emerald-700 text-xs font-bold flex items-center space-x-2.5">
                 <CheckCircle2 className="w-4 h-4 shrink-0" />
                 <span>{t('saved', 'Profil ma’lumotlari muvaffaqiyatli saqlandi!')}</span>
               </div>
             )}
 
             {/* Profile Avatar & Info Card */}
-            <div className="flex items-center space-x-4 p-4 rounded-2xl bg-slate-50 border border-slate-100">
+            <div className="flex items-center space-x-4 max-sm:space-x-3 p-4 max-sm:p-2.5 rounded-2xl max-sm:rounded-xl bg-slate-50 border border-slate-100">
               <div className="relative shrink-0">
                 {photoURL ? (
                   <img
                     src={photoURL}
                     alt="Profile"
-                    className="w-16 h-16 rounded-2xl object-cover border-2 border-white shadow-md"
+                    className="w-16 h-16 max-sm:w-12 max-sm:h-12 rounded-2xl max-sm:rounded-xl object-cover border-2 border-white shadow-md"
                   />
                 ) : (
-                  <div className="w-16 h-16 rounded-2xl bg-gradient-to-tr from-blue-600 via-indigo-600 to-purple-600 text-white font-black text-xl flex items-center justify-center shadow-md">
+                  <div className="w-16 h-16 max-sm:w-12 max-sm:h-12 rounded-2xl max-sm:rounded-xl bg-gradient-to-tr from-blue-600 via-indigo-600 to-purple-600 text-white font-black text-xl max-sm:text-base flex items-center justify-center shadow-md">
                     {getInitials()}
                   </div>
                 )}
@@ -199,8 +199,8 @@ export const SettingsModal = ({ isOpen, onClose }) => {
             </div>
 
             {/* Profile Form */}
-            <form onSubmit={handleProfileSave} className="space-y-4 text-xs font-sans">
-              <div className="grid grid-cols-2 gap-3.5">
+            <form onSubmit={handleProfileSave} className="space-y-4 max-sm:space-y-2.5 text-xs font-sans">
+              <div className="grid grid-cols-2 max-sm:grid-cols-2 gap-3.5 max-sm:gap-2">
                 <div>
                   <label className="font-bold text-slate-700 block mb-1">
                     {t('firstNameLabel', 'Ism')} *
@@ -210,7 +210,7 @@ export const SettingsModal = ({ isOpen, onClose }) => {
                     required
                     value={firstName}
                     onChange={(e) => setFirstName(e.target.value)}
-                    className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                    className="w-full p-3 max-sm:p-2 bg-slate-50 border border-slate-200 rounded-2xl max-sm:rounded-xl font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                   />
                 </div>
                 <div>
@@ -221,7 +221,7 @@ export const SettingsModal = ({ isOpen, onClose }) => {
                     type="text"
                     value={lastName}
                     onChange={(e) => setLastName(e.target.value)}
-                    className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                    className="w-full p-3 max-sm:p-2 bg-slate-50 border border-slate-200 rounded-2xl max-sm:rounded-xl font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                   />
                 </div>
               </div>
@@ -237,7 +237,7 @@ export const SettingsModal = ({ isOpen, onClose }) => {
                     required
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    className="w-full pl-10 pr-3.5 py-3 bg-slate-50 border border-slate-200 rounded-2xl font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                    className="w-full pl-10 pr-3.5 py-3 max-sm:py-2 bg-slate-50 border border-slate-200 rounded-2xl max-sm:rounded-xl font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                   />
                 </div>
               </div>
@@ -252,7 +252,7 @@ export const SettingsModal = ({ isOpen, onClose }) => {
                     type="text"
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
-                    className="w-full pl-10 pr-3.5 py-3 bg-slate-50 border border-slate-200 rounded-2xl font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                    className="w-full pl-10 pr-3.5 py-3 max-sm:py-2 bg-slate-50 border border-slate-200 rounded-2xl max-sm:rounded-xl font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                   />
                 </div>
               </div>
@@ -267,7 +267,7 @@ export const SettingsModal = ({ isOpen, onClose }) => {
                     type="text"
                     value={storeName}
                     onChange={(e) => setStoreName(e.target.value)}
-                    className="w-full pl-10 pr-3.5 py-3 bg-slate-50 border border-slate-200 rounded-2xl font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                    className="w-full pl-10 pr-3.5 py-3 max-sm:py-2 bg-slate-50 border border-slate-200 rounded-2xl max-sm:rounded-xl font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                   />
                 </div>
               </div>
@@ -283,7 +283,7 @@ export const SettingsModal = ({ isOpen, onClose }) => {
                     readOnly
                     disabled
                     value={userRole || user?.role || 'Foydalanuvchi'}
-                    className="w-full pl-10 pr-3.5 py-3 bg-slate-100 border border-slate-200 rounded-2xl font-semibold text-slate-600 cursor-not-allowed select-none"
+                    className="w-full pl-10 pr-3.5 py-3 max-sm:py-2 bg-slate-100 border border-slate-200 rounded-2xl max-sm:rounded-xl font-semibold text-slate-600 cursor-not-allowed select-none"
                   />
                 </div>
                 <p className="text-[10px] text-slate-600 dark:text-slate-300 mt-1">
@@ -291,18 +291,18 @@ export const SettingsModal = ({ isOpen, onClose }) => {
                 </p>
               </div>
 
-              <div className="flex items-center space-x-3 pt-3">
+              <div className="flex items-center space-x-3 max-sm:space-x-2 pt-3 max-sm:pt-2">
                 <button
                   type="button"
                   onClick={onClose}
-                  className="flex-1 py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-colors cursor-pointer"
+                  className="flex-1 py-3 max-sm:py-2.5 max-sm:min-h-[40px] rounded-2xl max-sm:rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-colors cursor-pointer"
                 >
                   {t('cancel', 'Bekor qilish')}
                 </button>
                 <button
                   type="submit"
                   disabled={isSaving}
-                  className="flex-1 py-3 rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 active:scale-[0.98] text-white font-extrabold text-xs shadow-lg shadow-blue-600/25 transition-all cursor-pointer"
+                  className="flex-1 py-3 max-sm:py-2.5 max-sm:min-h-[40px] rounded-2xl max-sm:rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 active:scale-[0.98] text-white font-extrabold text-xs shadow-lg shadow-blue-600/25 transition-all cursor-pointer"
                 >
                   {isSaving ? t('saving', 'Saqlanmoqda...') : t('save', 'Saqlash')}
                 </button>

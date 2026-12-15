@@ -420,24 +420,24 @@ export const HelpModal = ({ isOpen, onClose }) => {
   return (
     <ModalPortal>
       <div
-        className="fixed inset-0 z-[99999] bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 font-sans select-none animate-in fade-in duration-150"
+        className="fixed inset-0 z-[99999] bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 max-sm:p-2 font-sans select-none animate-in fade-in duration-150"
         onClick={onClose}
       >
         <div
-          className={`rounded-3xl w-full max-w-3xl max-h-[92vh] border flex flex-col overflow-hidden animate-in zoom-in-95 duration-150 transition-colors ${modalStyles.dialog}`}
+          className={`rounded-3xl max-sm:rounded-2xl w-full max-w-3xl max-h-[92vh] max-sm:max-h-[92dvh] border flex flex-col overflow-hidden animate-in zoom-in-95 duration-150 transition-colors ${modalStyles.dialog}`}
           onClick={(e) => e.stopPropagation()}
         >
           {/* Header */}
-          <div className={`flex items-center justify-between px-6 py-4 border-b shrink-0 transition-colors ${modalStyles.header}`}>
-            <div className="flex items-center space-x-3.5">
-              <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white flex items-center justify-center shadow-lg shadow-blue-500/25 shrink-0">
-                <HelpCircle className="w-5 h-5" />
+          <div className={`flex items-center justify-between px-6 max-sm:px-3.5 py-4 max-sm:py-2.5 border-b shrink-0 transition-colors ${modalStyles.header}`}>
+            <div className="flex items-center space-x-3.5 max-sm:space-x-2">
+              <div className="w-10 h-10 max-sm:w-8 max-sm:h-8 rounded-2xl max-sm:rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white flex items-center justify-center shadow-lg shadow-blue-500/25 shrink-0">
+                <HelpCircle className="w-5 h-5 max-sm:w-4 max-sm:h-4" />
               </div>
               <div>
-                <h3 className={`font-black text-base sm:text-lg leading-tight ${modalStyles.headerTitle}`}>
+                <h3 className={`font-black text-base sm:text-lg max-sm:text-sm leading-tight ${modalStyles.headerTitle}`}>
                   {t('help', 'Yordam va qo‘llab-quvvatlash')}
                 </h3>
-                <p className={`text-xs font-semibold mt-0.5 ${modalStyles.headerSubtitle}`}>
+                <p className={`text-xs font-semibold mt-0.5 max-sm:hidden ${modalStyles.headerSubtitle}`}>
                   Savatchi tizimidan to‘g‘ri va xavfsiz foydalanish bo‘yicha to‘liq qo‘llanma
                 </p>
               </div>
@@ -453,8 +453,8 @@ export const HelpModal = ({ isOpen, onClose }) => {
           </div>
 
           {/* Navigation Tabs Bar */}
-          <div className={`px-6 pt-3 pb-2 border-b shrink-0 transition-colors ${modalStyles.tabBar}`}>
-            <div className={`flex items-center gap-1.5 p-1 rounded-2xl border overflow-x-auto scrollbar-none transition-colors ${modalStyles.tabTrack}`}>
+          <div className={`px-6 max-sm:px-3.5 pt-3 max-sm:pt-2 pb-2 max-sm:pb-1.5 border-b shrink-0 transition-colors ${modalStyles.tabBar}`}>
+            <div className={`flex items-center gap-1.5 p-1 rounded-2xl max-sm:rounded-xl border overflow-x-auto scrollbar-none transition-colors ${modalStyles.tabTrack}`}>
               {navTabs.map((tab) => {
                 const TabIcon = tab.icon;
                 const isActive = activeTab === tab.id;
@@ -462,7 +462,7 @@ export const HelpModal = ({ isOpen, onClose }) => {
                   <button
                     key={tab.id}
                     onClick={() => setActiveTab(tab.id)}
-                    className={`flex items-center gap-2 px-3.5 py-1.5 rounded-xl text-xs font-black transition-all whitespace-nowrap cursor-pointer shrink-0 ${
+                    className={`flex items-center gap-2 px-3.5 py-1.5 max-sm:px-2.5 rounded-xl max-sm:rounded-lg text-xs font-black transition-all whitespace-nowrap cursor-pointer shrink-0 ${
                       isActive ? modalStyles.tabActive : modalStyles.tabInactive
                     }`}
                   >
@@ -475,7 +475,7 @@ export const HelpModal = ({ isOpen, onClose }) => {
           </div>
 
           {/* Modal Body */}
-          <div className="p-5 sm:p-6 space-y-5 overflow-y-auto max-h-[calc(92vh-140px)]">
+          <div className="p-5 sm:p-6 max-sm:p-3 space-y-5 max-sm:space-y-3 overflow-y-auto max-h-[calc(92vh-140px)] max-sm:max-h-none flex-1">
             {/* ── TAB 1: GUIDES ────────────────────────────────────────────── */}
             {activeTab === 'guides' && (
               <div className="space-y-4">

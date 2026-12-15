@@ -2,6 +2,12 @@
 // Savatchi — Yagona Faoliyat Tarixi (Audit Log) formatlash, diff, snapshot va filtrlash utilitlari
 
 import { calculateProductDiscountPricing, normalizeDiscountPercent } from './discountUtils.js';
+import {
+  isGramUnit,
+  resolveProductUnitWeightGrams,
+  formatGramUnitDualQty,
+  formatDecimalCommaUZ
+} from './weightUtils.js';
 
 const MONTHS_UZ = [
   'yanvar', 'fevral', 'mart', 'aprel', 'may', 'iyun',
@@ -301,6 +307,21 @@ export function buildProductDiffDetails(oldProd, newProd, reason = '') {
     changes.push({ field: 'unit', label: "O‘lchov birligi", before: before.unit, after: after.unit });
   }
 
+  const isGramOld = isGramUnit(oldProd.unit);
+  const isGramNew = isGramUnit(newProd.unit);
+  const oldUnitWeight = isGramOld ? resolveProductUnitWeightGrams(oldProd) : null;
+  const newUnitWeight = isGramNew ? resolveProductUnitWeightGrams(newProd) : null;
+  if (oldUnitWeight !== newUnitWeight && (isGramOld || isGramNew)) {
+    before.unitWeightGrams = oldUnitWeight;
+    after.unitWeightGrams = newUnitWeight;
+    changes.push({
+      field: 'unitWeightGrams',
+      label: '1 dona og‘irligi (gramm)',
+      before: oldUnitWeight ? `${formatDecimalCommaUZ(oldUnitWeight, 3)} gramm` : '—',
+      after: newUnitWeight ? `${formatDecimalCommaUZ(newUnitWeight, 3)} gramm` : '—'
+    });
+  }
+
   const oldPrice = Number(oldProd.price) || 0;
   const newPrice = Number(newProd.price) || 0;
   if (oldPrice !== newPrice) {
@@ -337,12 +358,21 @@ export function buildProductDiffDetails(oldProd, newProd, reason = '') {
     const diff = Number((newStock - oldStock).toFixed(3));
     before.stock = oldStock;
     after.stock = newStock;
+    const oldStockDisplay = isGramOld
+      ? formatGramUnitDualQty(oldStock, oldStock * oldUnitWeight)
+      : `${formatNumberUZS(oldStock)} ${oldProd.unit || unit}`;
+    const newStockDisplay = isGramNew
+      ? formatGramUnitDualQty(newStock, newStock * newUnitWeight)
+      : `${formatNumberUZS(newStock)} ${newProd.unit || unit}`;
+    const diffStockDisplay = isGramNew
+      ? `${diff > 0 ? '+' : '−'}${formatGramUnitDualQty(Math.abs(diff), Math.abs(diff) * newUnitWeight)}`
+      : `${diff > 0 ? '+' : '−'}${formatNumberUZS(Math.abs(diff))} ${unit}`;
     changes.push({
       field: 'stock',
       label: 'Ombor qoldig‘i',
-      before: `${formatNumberUZS(oldStock)} ${unit}`,
-      after: `${formatNumberUZS(newStock)} ${unit}`,
-      diff: `${diff > 0 ? '+' : '−'}${formatNumberUZS(Math.abs(diff))} ${unit}`
+      before: oldStockDisplay,
+      after: newStockDisplay,
+      diff: diffStockDisplay
     });
   }
 
@@ -354,8 +384,8 @@ export function buildProductDiffDetails(oldProd, newProd, reason = '') {
     changes.push({
       field: 'lowStockThreshold',
       label: 'Miqdor hisobi ("Kam" chegarasi)',
-      before: `${formatNumberUZS(oldLow)} ${unit}`,
-      after: `${formatNumberUZS(newLow)} ${unit}`
+      before: isGramOld ? formatGramUnitDualQty(oldLow, Number(oldLow) * oldUnitWeight) : `${formatNumberUZS(oldLow)} ${unit}`,
+      after: isGramNew ? formatGramUnitDualQty(newLow, Number(newLow) * newUnitWeight) : `${formatNumberUZS(newLow)} ${unit}`
     });
   }
 
@@ -367,8 +397,8 @@ export function buildProductDiffDetails(oldProd, newProd, reason = '') {
     changes.push({
       field: 'sufficientStockThreshold',
       label: 'Miqdor hisobi ("Yetarli" chegarasi)',
-      before: `${formatNumberUZS(oldSuff)} ${unit}`,
-      after: `${formatNumberUZS(newSuff)} ${unit}`
+      before: isGramOld ? formatGramUnitDualQty(oldSuff, Number(oldSuff) * oldUnitWeight) : `${formatNumberUZS(oldSuff)} ${unit}`,
+      after: isGramNew ? formatGramUnitDualQty(newSuff, Number(newSuff) * newUnitWeight) : `${formatNumberUZS(newSuff)} ${unit}`
     });
   }
 
@@ -457,6 +487,12 @@ export function buildSaleActivitySummary(sale, stockChanges = []) {
         weightGrams: sale.weightGrams,
         pricePerKg: sale.pricePerKg
       } : {}),
+      ...(sale.isGramUnitSale ? {
+        isGramUnitSale: true,
+        soldGrams: sale.soldGrams,
+        unitWeightGrams: sale.unitWeightGrams,
+        unitStandardPrice: sale.unitStandardPrice
+      } : {}),
       ...(Number(sale.discountPercent) > 0 ? {
         discountPercent: sale.discountPercent,
         originalPrice: sale.originalPrice,
@@ -469,7 +505,14 @@ export function buildSaleActivitySummary(sale, stockChanges = []) {
     const isWeighted = it.isWeighted === true;
     const discPct = normalizeDiscountPercent(it.discountPercent);
     const unitLabel = String(it.unit || 'dona').trim() || 'dona';
+    const isGramUnitSale = !isWeighted && (it.isGramUnitSale === true || isGramUnit(unitLabel));
     const grams = isWeighted ? (Number(it.weightGrams) || Math.round((Number(it.qty) || 0) * 1000)) : null;
+    const unitWeightGrams = isGramUnitSale ? resolveProductUnitWeightGrams(it.unitWeightGrams) : null;
+    const soldGrams = isGramUnitSale
+      ? (it.soldGrams !== undefined && it.soldGrams !== null
+        ? (Number(it.soldGrams) || 0)
+        : Math.round((Number(it.qty) || 0) * unitWeightGrams * 100) / 100)
+      : null;
 
     return {
       name: it.productName || it.product || 'Mahsulot',
@@ -480,6 +523,12 @@ export function buildSaleActivitySummary(sale, stockChanges = []) {
         isWeighted: true,
         weightGrams: grams,
         pricePerKg: isBonus ? 0 : (Number(it.pricePerKg) || 0)
+      } : {}),
+      ...(isGramUnitSale ? {
+        isGramUnitSale: true,
+        soldGrams,
+        unitWeightGrams,
+        unitStandardPrice: isBonus ? 0 : (Number(it.unitStandardPrice ?? it.price) || 0)
       } : {}),
       price: isBonus ? 0 : (Number(it.price) || 0),
       ...(discPct > 0 && !isBonus ? {
@@ -498,11 +547,18 @@ export function buildSaleActivitySummary(sale, stockChanges = []) {
 
   const itemDescriptions = formattedItems.map((it) => {
     if (it.isBonus) {
+      if (it.isGramUnitSale) {
+        return `${it.name} (${formatGramUnitDualQty(it.qty, it.soldGrams)} BONUS — 0 so‘m)`;
+      }
       return `${it.name} (${formatNumberUZS(it.qty)} ${it.unit} BONUS — 0 so‘m)`;
     }
     if (it.isWeighted) {
       const discText = it.discountPercent ? `, −${it.discountPercent}% chegirma` : '';
       return `${it.name} (${it.weightGrams} gramm / 1 kg: ${formatMoneyUZS(it.pricePerKg)}${discText} = ${formatMoneyUZS(it.total)})`;
+    }
+    if (it.isGramUnitSale) {
+      const discText = it.discountPercent ? `, −${it.discountPercent}% chegirma` : '';
+      return `${it.name} (${formatGramUnitDualQty(it.qty, it.soldGrams)} • 1 dona = ${formatDecimalCommaUZ(it.unitWeightGrams, 3)} gramm: ${formatMoneyUZS(it.unitStandardPrice)}${discText} = ${formatMoneyUZS(it.total)})`;
     }
     const discText = it.discountPercent
       ? ` (−${it.discountPercent}%, ${formatMoneyUZS(it.originalPrice)} → ${formatMoneyUZS(it.discountedPrice)})`
@@ -529,13 +585,18 @@ export function buildSaleActivitySummary(sale, stockChanges = []) {
       ...(hasAgreed ? { agreedTotal: Number(sale.agreedTotal) } : {}),
       finalTotal
     },
-    changes: stockChangesList.map((sc) => ({
-      field: 'stock',
-      label: `Zaxira (${sc.name})`,
-      before: `${formatNumberUZS(sc.oldStock)} ${sc.unit || 'dona'}`,
-      after: `${formatNumberUZS(sc.newStock)} ${sc.unit || 'dona'}`,
-      diff: `−${formatNumberUZS(Math.abs((sc.oldStock || 0) - (sc.newStock || 0)))} ${sc.unit || 'dona'}`
-    }))
+    changes: stockChangesList.map((sc) => {
+      const isGram = isGramUnit(sc.unit);
+      const unitW = isGram ? resolveProductUnitWeightGrams(sc.unitWeightGrams) : null;
+      const diffAbs = Math.abs((sc.oldStock || 0) - (sc.newStock || 0));
+      return {
+        field: 'stock',
+        label: `Zaxira (${sc.name})`,
+        before: isGram ? formatGramUnitDualQty(sc.oldStock, (sc.oldStock || 0) * unitW) : `${formatNumberUZS(sc.oldStock)} ${sc.unit || 'dona'}`,
+        after: isGram ? formatGramUnitDualQty(sc.newStock, (sc.newStock || 0) * unitW) : `${formatNumberUZS(sc.newStock)} ${sc.unit || 'dona'}`,
+        diff: isGram ? `−${formatGramUnitDualQty(diffAbs, diffAbs * unitW)}` : `−${formatNumberUZS(diffAbs)} ${sc.unit || 'dona'}`
+      };
+    })
   };
 }
 

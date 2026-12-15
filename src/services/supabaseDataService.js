@@ -12,6 +12,10 @@ import { supabase, isSupabaseConfigured } from '../lib/supabase.js';
 import { normalizeDiscountPercent } from '../utils/discountUtils.js';
 import { resolveProductStatus } from '../utils/stockThresholdUtils.js';
 import { toDBOrderStatus, fromDBOrderStatus } from '../utils/orderStatusUtils.js';
+import {
+  isGramUnit,
+  resolveProductUnitWeightGrams
+} from '../utils/weightUtils.js';
 
 // ═══════════════════════════════════════════════════════════════════
 // UUID VA XAVFSIZLIK YORDAMCHILARI
@@ -183,6 +187,15 @@ export function toDBProduct(p, storeId) {
   if (meta.sufficientStockThreshold !== undefined && Number.isFinite(Number(meta.sufficientStockThreshold))) {
     meta.sufficientStockThreshold = Math.max(0, Number(meta.sufficientStockThreshold));
   }
+  if (isGramUnit(p.unit)) {
+    meta.unitWeightGrams = resolveProductUnitWeightGrams(meta.unitWeightGrams ?? p.unitWeightGrams);
+    if (p.stockGrams !== undefined && p.stockGrams !== null && Number.isFinite(Number(p.stockGrams))) {
+      meta.stockGrams = Math.max(0, Math.round(Number(p.stockGrams) * 1000) / 1000);
+    }
+  } else {
+    delete meta.unitWeightGrams;
+    delete meta.stockGrams;
+  }
   const effectiveMinStock = meta.lowStockThreshold !== undefined
     ? meta.lowStockThreshold
     : (p.minStock !== undefined && p.minStock !== null ? Math.max(0, Number(p.minStock) || 0) : 5);
@@ -225,6 +238,20 @@ export function fromDBProduct(row) {
   const stockNum = Number(row.stock) || 0;
   const unitVal = row.unit || 'dona';
   const storeTypeVal = row.store_type || null;
+  if (isGramUnit(unitVal)) {
+    meta.unitWeightGrams = resolveProductUnitWeightGrams(meta.unitWeightGrams);
+    if (meta.stockGrams !== undefined && meta.stockGrams !== null && Number.isFinite(Number(meta.stockGrams))) {
+      const sg = Math.max(0, Math.round(Number(meta.stockGrams) * 1000) / 1000);
+      if (Math.abs((sg / meta.unitWeightGrams) - stockNum) <= 0.002) {
+        meta.stockGrams = sg;
+      } else {
+        delete meta.stockGrams;
+      }
+    }
+  } else {
+    delete meta.unitWeightGrams;
+    delete meta.stockGrams;
+  }
   const resolvedStatus = resolveProductStatus(
     { ...meta, stock: stockNum, unit: unitVal, storeType: storeTypeVal },
     storeTypeVal
@@ -281,6 +308,12 @@ export function encodeSaleNoteWithItems(plainNote, items, extraMeta = null) {
         weightGrams: Number(it.weightGrams) || Math.round((Number(it.qty) || 0) * 1000),
         pricePerKg: it.isBonus ? 0 : (Number(it.pricePerKg) || 0)
       } : {}),
+      ...(it.isGramUnitSale ? {
+        isGramUnitSale: true,
+        soldGrams: Number(it.soldGrams) || 0,
+        unitWeightGrams: resolveProductUnitWeightGrams(it.unitWeightGrams),
+        unitStandardPrice: it.isBonus ? 0 : (Number(it.unitStandardPrice ?? it.price) || 0)
+      } : {}),
       price: it.isBonus ? 0 : (Number(it.price) || 0),
       total: it.isBonus ? 0 : (Number(it.total) || 0),
       ...(!it.isBonus && Number(it.discountPercent) > 0 ? {
@@ -329,8 +362,11 @@ export function toDBSale(s, storeId) {
   const hasDiscountMeta = normalizeDiscountPercent(s.discountPercent) > 0;
   const paidOnlyItems = Array.isArray(s.items) ? s.items.filter(it => !it?.isBonus) : [];
   const singleWeightedItem = paidOnlyItems.length === 1 && paidOnlyItems[0]?.isWeighted === true ? paidOnlyItems[0] : null;
+  const singleGramUnitItem = paidOnlyItems.length === 1 && paidOnlyItems[0]?.isGramUnitSale === true ? paidOnlyItems[0] : null;
   const resolvedIsWeighted = s.isWeighted === true || Boolean(singleWeightedItem);
-  const needsExactQty = resolvedIsWeighted || (Number(s.qty) > 0 && Number(s.qty) % 1 !== 0);
+  const resolvedIsGramUnitSale = !resolvedIsWeighted && (s.isGramUnitSale === true || Boolean(singleGramUnitItem));
+  const needsExactQty = resolvedIsWeighted || resolvedIsGramUnitSale || (Number(s.qty) > 0 && Number(s.qty) % 1 !== 0);
+  const resolvedUnitWeight = resolveProductUnitWeightGrams(s.unitWeightGrams ?? singleGramUnitItem?.unitWeightGrams);
   const extraMeta = {
     agreedTotal: hasAgreedTotal ? Number(s.agreedTotal) : undefined,
     autoTotal: hasAgreedTotal && s.autoTotal !== undefined ? Number(s.autoTotal) : undefined,
@@ -340,6 +376,12 @@ export function toDBSale(s, storeId) {
         isWeighted: true,
         weightGrams: Number(s.weightGrams ?? singleWeightedItem?.weightGrams) || Math.round((Number(s.qty) || 0) * 1000),
         pricePerKg: Number(s.pricePerKg ?? singleWeightedItem?.pricePerKg ?? s.price) || 0
+      } : {}),
+      ...(resolvedIsGramUnitSale ? {
+        isGramUnitSale: true,
+        soldGrams: Number(s.soldGrams ?? singleGramUnitItem?.soldGrams) || Math.round((Number(s.qty) || 0) * resolvedUnitWeight),
+        unitWeightGrams: resolvedUnitWeight,
+        unitStandardPrice: Number(s.unitStandardPrice ?? singleGramUnitItem?.unitStandardPrice ?? s.price) || 0
       } : {})
     } : {}),
     ...(hasDiscountMeta ? {
@@ -402,6 +444,12 @@ export function fromDBSale(row) {
       isWeighted: true,
       weightGrams: Number(meta.weightGrams) || 0,
       pricePerKg: Number(meta.pricePerKg) || 0
+    } : {}),
+    ...(meta?.isGramUnitSale ? {
+      isGramUnitSale: true,
+      soldGrams: Number(meta.soldGrams) || 0,
+      unitWeightGrams: resolveProductUnitWeightGrams(meta.unitWeightGrams),
+      unitStandardPrice: Number(meta.unitStandardPrice ?? row.unit_price) || 0
     } : {}),
     unit: row.unit || 'dona',
     price: Number(row.unit_price) || 0,
@@ -936,21 +984,51 @@ export const products = {
     if (options?.preserveServerStock === true) {
       checkReady();
       const { stock: _omitStock, status: _omitStatus, store_id: _omitStore, id: _omitId, ...metadataPatch } = dbRow;
+      const clientMeta = { ...(metadataPatch.metadata || {}) };
+      delete clientMeta.stockGrams;
       if (product?.status === 'Nofaol') {
         metadataPatch.status = 'Nofaol';
       }
-      const { data: updatedRows, error: updErr } = await supabase
-        .from('products')
-        .update(metadataPatch)
-        .eq('store_id', storeId)
-        .eq('id', dbRow.id)
-        .select('id');
-      if (updErr) {
-        notifySyncEvent('error', { table: 'products', action: 'update', id: dbRow.id, message: updErr.message });
-        throw updErr;
-      }
-      if (Array.isArray(updatedRows) && updatedRows.length > 0) {
-        return updatedRows;
+      const rpcRowPayload = {
+        ...dbRow,
+        metadata: clientMeta,
+        ...(metadataPatch.status ? { status: metadataPatch.status } : { status: undefined })
+      };
+      const rpcRes = await callRpcWithFallback(
+        'pos_upsert_product_metadata_preserve_stock_rpc',
+        { p_store_id: storeId, p_product: rpcRowPayload },
+        async () => {
+          // Fallback (agar yangi RPC hali o'rnatilmagan bo'lsa): avval serverdagi metadata.stockGrams ni saqlab olamiz
+          const { data: curRow, error: readErr } = await supabase
+            .from('products')
+            .select('id, metadata')
+            .eq('store_id', storeId)
+            .eq('id', dbRow.id)
+            .maybeSingle();
+          if (readErr) throw readErr;
+          if (!curRow) return { not_found: true };
+          const serverMeta = (curRow.metadata && typeof curRow.metadata === 'object' && !Array.isArray(curRow.metadata))
+            ? curRow.metadata
+            : {};
+          const mergedMeta = { ...clientMeta };
+          if (serverMeta.stockGrams !== undefined && serverMeta.stockGrams !== null) {
+            mergedMeta.stockGrams = serverMeta.stockGrams;
+          }
+          const { data: updatedRows, error: updErr } = await supabase
+            .from('products')
+            .update({ ...metadataPatch, metadata: mergedMeta })
+            .eq('store_id', storeId)
+            .eq('id', dbRow.id)
+            .select('id');
+          if (updErr) throw updErr;
+          return (Array.isArray(updatedRows) && updatedRows.length > 0)
+            ? { ok: true, id: dbRow.id }
+            : { not_found: true };
+        }
+      );
+      const rpcData = rpcRes?.data || rpcRes;
+      if (rpcData && !rpcData.not_found) {
+        return rpcData;
       }
     }
     await upsertRow('products', dbRow);
@@ -962,9 +1040,26 @@ export const products = {
       { ...(options?.product || {}), stock: numericStock },
       options?.storeType || options?.product?.storeType || null
     );
+    const hasGramTarget = Boolean(
+      options?.product &&
+      isGramUnit(options.product.unit) &&
+      options.product.stockGrams !== undefined &&
+      options.product.stockGrams !== null &&
+      Number.isFinite(Number(options.product.stockGrams))
+    );
+    const updatePatch = { stock: numericStock, status, updated_at: new Date().toISOString() };
+    if (hasGramTarget) {
+      const unitW = resolveProductUnitWeightGrams(options.product);
+      const nextMeta = extractProductMetadata({
+        ...options.product,
+        unitWeightGrams: unitW,
+        stockGrams: Math.max(0, Math.round(Number(options.product.stockGrams) * 1000) / 1000)
+      });
+      updatePatch.metadata = nextMeta;
+    }
     const { error } = await supabase
       .from('products')
-      .update({ stock: numericStock, status, updated_at: new Date().toISOString() })
+      .update(updatePatch)
       .eq('store_id', storeId)
       .eq('id', id);
     if (error) throw error;
@@ -1335,13 +1430,17 @@ export const storeEmployees = {
 // KO'P JADVALLI ATOMIK OPERATSIYALAR (RPC + FALLBACK)
 // ═══════════════════════════════════════════════════════════════════
 
-function formatRpcStockUpdates(stockUpdates = []) {
+export function formatRpcStockUpdates(stockUpdates = []) {
   return (stockUpdates || []).map((u) => {
     const numStock = Math.max(0, Number(u.newStock) || 0);
     const hasFiniteDelta = u.delta !== undefined && u.delta !== null && Number.isFinite(Number(u.delta));
+    const hasFiniteDeltaGrams = u.deltaGrams !== undefined && u.deltaGrams !== null && Number.isFinite(Number(u.deltaGrams));
+    const hasFiniteNewStockGrams = u.newStockGrams !== undefined && u.newStockGrams !== null && Number.isFinite(Number(u.newStockGrams));
     return {
       id: u.id,
       ...(hasFiniteDelta ? { delta: Number(u.delta) } : {}),
+      ...(hasFiniteDeltaGrams ? { delta_grams: Number(u.deltaGrams) } : {}),
+      ...(hasFiniteNewStockGrams ? { new_stock_grams: Number(u.newStockGrams) } : {}),
       ...(u.opId ? { op_id: String(u.opId) } : {}),
       new_stock: numStock,
       status: u.status || resolveProductStatus({ ...(u.product || {}), stock: numStock }, u.storeType || u.product?.storeType || null)

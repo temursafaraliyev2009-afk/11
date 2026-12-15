@@ -7,11 +7,19 @@ import { resolvePromotionsForPaidItems } from '../utils/promotionUtils';
 import { calculateProductDiscountPricing, formatProductNameWithDiscount } from '../utils/discountUtils';
 import {
   isKgProductForGramSale,
+  isGramUnitProduct,
+  resolveProductUnitWeightGrams,
   parseGramWeightInput,
   getMaxGramsForKgStock,
+  getMaxGramsForGramUnitStock,
   gramsToKg,
+  gramsToGramUnitDona,
   roundStockQty,
-  calculateWeightedProductPricing
+  calculateWeightedProductPricing,
+  calculateGramUnitProductPricing,
+  formatProductStockDisplay,
+  formatGramUnitDualQty,
+  formatDecimalCommaUZ
 } from '../utils/weightUtils';
 
 export const SalesPage = () => {
@@ -38,6 +46,21 @@ export const SalesPage = () => {
       }
       return;
     }
+    if (isGramUnitProduct(product)) {
+      if (!existing) {
+        setCart([
+          ...cart,
+          {
+            ...product,
+            isGramUnitSale: true,
+            soldGrams: '',
+            unitWeightGrams: resolveProductUnitWeightGrams(product),
+            qty: 0
+          }
+        ]);
+      }
+      return;
+    }
     if (existing) {
       if (existing.qty >= availStock) {
         notifyError('Cheklov', `"${product.name}" dan faqat ${availStock} ${product.unit || 'dona'} mavjud.`);
@@ -52,6 +75,21 @@ export const SalesPage = () => {
   const updateCartWeight = (id, rawGrams) => {
     setCart(cart.map(item => {
       if (item.id !== id) return item;
+      if (item.isGramUnitSale) {
+        const unitW = resolveProductUnitWeightGrams(item);
+        if (rawGrams === '') {
+          return { ...item, soldGrams: '', qty: 0 };
+        }
+        const clean = String(rawGrams).trim();
+        if (!/^\d+$/.test(clean)) return item;
+        const maxG = getMaxGramsForGramUnitStock(item.stock, unitW);
+        const numG = Number(clean);
+        const clamped = numG > maxG ? maxG : numG;
+        if (numG > maxG) {
+          notifyError('Cheklov', `"${item.name}" uchun maksimal ${formatDecimalCommaUZ(maxG, 0)} gramm (${formatProductStockDisplay(item)}) qolgan.`);
+        }
+        return { ...item, soldGrams: clamped, qty: gramsToGramUnitDona(clamped, unitW) };
+      }
       if (rawGrams === '') {
         return { ...item, weightGrams: '', qty: 0 };
       }
@@ -106,6 +144,12 @@ export const SalesPage = () => {
             if (!wCheck.ok) return null;
             return { slotNumber: idx + 1, productId: item.id, qty: gramsToKg(wCheck.grams), isWeighted: true };
           }
+          if (item.isGramUnitSale) {
+            const wCheck = parseGramWeightInput(item.soldGrams);
+            if (!wCheck.ok) return null;
+            const unitW = resolveProductUnitWeightGrams(item);
+            return { slotNumber: idx + 1, productId: item.id, qty: gramsToGramUnitDona(wCheck.grams, unitW), isGramUnitSale: true };
+          }
           return { slotNumber: idx + 1, productId: item.id, qty: Number(item.qty) || 0 };
         })
         .filter(Boolean),
@@ -114,11 +158,17 @@ export const SalesPage = () => {
     });
   }, [cart, activePromotions, products]);
 
-  const hasInvalidCartWeight = cart.some(item => item.isWeighted && !parseGramWeightInput(item.weightGrams).ok);
+  const hasInvalidCartWeight = cart.some(item =>
+    (item.isWeighted && !parseGramWeightInput(item.weightGrams).ok) ||
+    (item.isGramUnitSale && !parseGramWeightInput(item.soldGrams).ok)
+  );
 
   const total = cart.reduce((sum, item) => {
     if (item.isWeighted) {
       return sum + calculateWeightedProductPricing(item, item.weightGrams).finalTotal;
+    }
+    if (item.isGramUnitSale) {
+      return sum + calculateGramUnitProductPricing(item, item.soldGrams, item.unitWeightGrams).finalTotal;
     }
     const pr = calculateProductDiscountPricing(item);
     return sum + pr.discountedPrice * item.qty;
@@ -150,6 +200,33 @@ export const SalesPage = () => {
             discountPercent: wp.discountPercent,
             discountAmount: wp.discountAmount,
             discountedPrice: wp.finalTotal,
+            costPrice: item.costPrice !== undefined ? item.costPrice : null,
+            isBonus: false,
+            ...(slotPromos && slotPromos.length > 0
+              ? { isPromoMain: true, promoTypes: [...new Set(slotPromos.map(p => p.promoType))] }
+              : {})
+          };
+        }
+        if (item.isGramUnitSale) {
+          const gp = calculateGramUnitProductPricing(item, item.soldGrams, item.unitWeightGrams);
+          return {
+            slotNumber: slotNum,
+            productId: item.id,
+            productName: item.name,
+            emoji: item.emoji || '📦',
+            unit: item.unit || 'gramm',
+            qty: gp.donaQty,
+            exactQty: gp.donaQty,
+            isGramUnitSale: true,
+            soldGrams: gp.grams,
+            unitWeightGrams: gp.unitWeightGrams,
+            unitStandardPrice: gp.unitStandardPrice,
+            price: gp.discountedUnitPrice,
+            total: gp.finalTotal,
+            originalPrice: gp.originalWeightTotal,
+            discountPercent: gp.discountPercent,
+            discountAmount: gp.discountAmount,
+            discountedPrice: gp.finalTotal,
             costPrice: item.costPrice !== undefined ? item.costPrice : null,
             isBonus: false,
             ...(slotPromos && slotPromos.length > 0
@@ -276,7 +353,7 @@ export const SalesPage = () => {
                       <span className="text-[10px] text-slate-400 line-through">{pr.originalPrice.toLocaleString()}</span>
                     )}
                   </div>
-                  <span className="text-[10px] font-bold text-slate-400 shrink-0">{p.stock || 0} {p.unit || 'dona'}</span>
+                  <span className="text-[10px] font-bold text-slate-400 shrink-0">{formatProductStockDisplay(p)}</span>
                 </div>
               </div>
             </div>
@@ -302,6 +379,9 @@ export const SalesPage = () => {
                 const isMainPromo = cartPromoResult.mainSlotPromoMap.has(idx + 1);
                 const pr = calculateProductDiscountPricing(item);
                 const wp = item.isWeighted ? calculateWeightedProductPricing(item, item.weightGrams) : null;
+                const gp = item.isGramUnitSale
+                  ? calculateGramUnitProductPricing(item, item.soldGrams, item.unitWeightGrams)
+                  : null;
                 return (
                   <div
                     key={item.id}
@@ -318,12 +398,24 @@ export const SalesPage = () => {
                           </span>
                         )}
                       </div>
-                      <div className="text-[11px] text-slate-500 flex items-baseline gap-1.5">
+                      <div className="text-[11px] text-slate-500 flex items-baseline gap-1.5 flex-wrap">
                         {item.isWeighted ? (
                           <>
                             <span className="font-bold text-slate-800">{(wp?.finalTotal || 0).toLocaleString()} {t('sum', "so'm")}</span>
                             {wp?.hasDiscount && (
                               <span className="text-[10px] text-slate-400 line-through">{(wp?.originalWeightTotal || 0).toLocaleString()}</span>
+                            )}
+                          </>
+                        ) : item.isGramUnitSale ? (
+                          <>
+                            <span className="font-bold text-slate-800">{(gp?.finalTotal || 0).toLocaleString()} {t('sum', "so'm")}</span>
+                            {gp?.hasDiscount && (
+                              <span className="text-[10px] text-slate-400 line-through">{(gp?.originalWeightTotal || 0).toLocaleString()}</span>
+                            )}
+                            {gp && gp.grams > 0 && (
+                              <span className="text-[10px] font-bold text-blue-600">
+                                ({formatGramUnitDualQty(gp.donaQty, gp.grams)})
+                              </span>
                             )}
                           </>
                         ) : (
@@ -337,15 +429,15 @@ export const SalesPage = () => {
                       </div>
                     </div>
                     <div className="flex items-center space-x-2">
-                      {item.isWeighted ? (
+                      {item.isWeighted || item.isGramUnitSale ? (
                         <>
                           <input
                             type="number"
                             min={1}
                             step="1"
-                            placeholder="500"
+                            placeholder={item.isGramUnitSale ? '700' : '500'}
                             data-testid={`seller-cart-weight-${item.id}`}
-                            value={item.weightGrams}
+                            value={item.isGramUnitSale ? item.soldGrams : item.weightGrams}
                             onChange={(e) => updateCartWeight(item.id, e.target.value)}
                             className="w-16 px-1.5 py-1 text-center bg-slate-50 border border-slate-200 rounded-lg font-bold text-slate-900"
                           />

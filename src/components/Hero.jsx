@@ -71,46 +71,46 @@ export const Hero = ({ selectedCategory, onSelectCategory }) => {
   const currentBanner = BANNERS[activeBannerIndex];
 
   return (
-    <section className="relative overflow-hidden pt-6 pb-4">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6">
+    <section className="relative overflow-hidden pt-6 max-sm:pt-3 pb-4 max-sm:pb-2">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 max-sm:px-2.5">
         {/* Banner Carousel */}
-        <div className={`relative rounded-3xl overflow-hidden bg-gradient-to-r ${currentBanner.bgGradient} text-white shadow-2xl transition-all duration-700 p-8 sm:p-12 border border-white/10 min-h-[340px] flex flex-col justify-between`}>
+        <div className={`relative rounded-3xl max-sm:rounded-2xl overflow-hidden bg-gradient-to-r ${currentBanner.bgGradient} text-white shadow-2xl transition-all duration-700 p-8 sm:p-12 max-sm:p-4 border border-white/10 min-h-[340px] max-sm:min-h-0 flex flex-col justify-between`}>
           {/* Background Decorative Blur */}
           <div className="absolute -top-24 -right-24 w-96 h-96 bg-emerald-500/20 rounded-full blur-3xl pointer-events-none" />
 
-          <div className="relative z-10 grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
+          <div className="relative z-10 grid grid-cols-1 md:grid-cols-12 gap-6 max-sm:gap-3 items-center">
             {/* Content Left */}
-            <div className="md:col-span-7 space-y-4">
-              <div className="flex items-center space-x-3">
-                <span className="bg-white/10 backdrop-blur-md px-3 py-1 rounded-full text-xs font-bold tracking-wider text-emerald-300 border border-white/10 flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5" />
+            <div className="md:col-span-7 space-y-4 max-sm:space-y-2.5">
+              <div className="flex items-center flex-wrap space-x-3 max-sm:space-x-2 max-sm:gap-y-1">
+                <span className="bg-white/10 backdrop-blur-md px-3 py-1 max-sm:px-2 max-sm:py-0.5 rounded-full text-xs max-sm:text-[10px] font-bold tracking-wider text-emerald-300 border border-white/10 flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 max-sm:w-3 max-sm:h-3" />
                   {currentBanner.badge}
                 </span>
-                <span className="text-amber-400 font-bold text-xs flex items-center gap-1">
-                  <Gift className="w-3.5 h-3.5" />
+                <span className="text-amber-400 font-bold text-xs max-sm:text-[11px] flex items-center gap-1">
+                  <Gift className="w-3.5 h-3.5 max-sm:w-3 max-sm:h-3" />
                   {currentBanner.tag}
                 </span>
               </div>
 
-              <h1 className="text-2xl sm:text-4xl lg:text-5xl font-extrabold tracking-tight leading-tight">
+              <h1 className="text-2xl sm:text-4xl lg:text-5xl max-sm:text-xl font-extrabold tracking-tight leading-tight">
                 {currentBanner.title}
               </h1>
 
-              <p className="text-gray-300 text-sm sm:text-base max-w-lg">
+              <p className="text-gray-300 text-sm sm:text-base max-sm:text-xs max-w-lg">
                 {currentBanner.subtitle}
               </p>
 
-              <div className="pt-2 flex flex-wrap items-center gap-4">
+              <div className="pt-2 max-sm:pt-1 flex flex-wrap items-center gap-4 max-sm:gap-2.5">
                 <button
                   onClick={() => onSelectCategory('all')}
-                  className={`bg-gradient-to-r ${currentBanner.accentColor} text-gray-950 font-bold px-6 py-3 rounded-2xl shadow-lg hover:opacity-90 active:scale-95 transition-all flex items-center space-x-2 text-sm`}
+                  className={`bg-gradient-to-r ${currentBanner.accentColor} text-gray-950 font-bold px-6 py-3 max-sm:px-4 max-sm:py-2 max-sm:rounded-xl rounded-2xl shadow-lg hover:opacity-90 active:scale-95 transition-all flex items-center space-x-2 text-sm max-sm:text-xs`}
                 >
                   <span>{currentBanner.btnText}</span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
 
-                <div className="flex items-center space-x-2 text-xs text-gray-300 font-medium">
-                  <Clock className="w-4 h-4 text-emerald-400" />
+                <div className="flex items-center space-x-2 max-sm:space-x-1 text-xs max-sm:text-[11px] text-gray-300 font-medium">
+                  <Clock className="w-4 h-4 max-sm:w-3.5 max-sm:h-3.5 text-emerald-400" />
                   <span>{t('quickDeliveryBadge', 'Tezkor yetkazish ~ 15 daqiqa')}</span>
                 </div>
               </div>
@@ -118,7 +118,7 @@ export const Hero = ({ selectedCategory, onSelectCategory }) => {
 
             {/* Image Right */}
             <div className="md:col-span-5 flex justify-center relative">
-              <div className="relative w-64 h-64 sm:w-72 sm:h-72 rounded-2xl overflow-hidden shadow-2xl border-4 border-white/10 transform rotate-2 hover:rotate-0 transition-transform duration-500">
+              <div className="relative w-64 h-64 sm:w-72 sm:h-72 max-sm:w-full max-sm:h-36 rounded-2xl max-sm:rounded-xl overflow-hidden shadow-2xl border-4 max-sm:border-2 border-white/10 transform rotate-2 max-sm:rotate-0 hover:rotate-0 transition-transform duration-500">
                 <img
                   src={currentBanner.image}
                   alt={currentBanner.title}
@@ -130,7 +130,7 @@ export const Hero = ({ selectedCategory, onSelectCategory }) => {
           </div>
 
           {/* Carousel Indicators */}
-          <div className="relative z-10 flex justify-center space-x-2 pt-6">
+          <div className="relative z-10 flex justify-center space-x-2 pt-6 max-sm:pt-3">
             {BANNERS.map((_, idx) => (
               <button
                 key={idx}
@@ -144,58 +144,58 @@ export const Hero = ({ selectedCategory, onSelectCategory }) => {
         </div>
 
         {/* Feature Badges */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mt-6">
-          <div className="flex items-center space-x-3 p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-gray-100 dark:border-gray-800 shadow-sm">
-            <div className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
-              <Truck className="w-5 h-5" />
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 max-sm:gap-2 mt-6 max-sm:mt-3">
+          <div className="flex items-center space-x-3 max-sm:space-x-2 p-3.5 max-sm:p-2.5 rounded-2xl max-sm:rounded-xl bg-white dark:bg-slate-900 border border-gray-100 dark:border-gray-800 shadow-sm">
+            <div className="w-10 h-10 max-sm:w-8 max-sm:h-8 rounded-xl max-sm:rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+              <Truck className="w-5 h-5 max-sm:w-4 max-sm:h-4" />
             </div>
-            <div>
-              <div className="text-xs font-bold text-gray-900 dark:text-gray-100">{t('featFastDelivery', 'Tezkor Yetkazib Berish')}</div>
-              <div className="text-[11px] text-gray-500 dark:text-gray-400">{t('featFastDeliverySub', '15 daqiqada eshigingizda')}</div>
-            </div>
-          </div>
-
-          <div className="flex items-center space-x-3 p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-gray-100 dark:border-gray-800 shadow-sm">
-            <div className="w-10 h-10 rounded-xl bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
-              <ShieldCheck className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="text-xs font-bold text-gray-900 dark:text-gray-100">{t('featOrganic', '100% Organik & Kafolat')}</div>
-              <div className="text-[11px] text-gray-500 dark:text-gray-400">{t('featOrganicSub', 'Sertifikatlangan toza mahsulot')}</div>
+            <div className="min-w-0">
+              <div className="text-xs max-sm:text-[11px] font-bold text-gray-900 dark:text-gray-100 truncate">{t('featFastDelivery', 'Tezkor Yetkazib Berish')}</div>
+              <div className="text-[11px] max-sm:text-[10px] text-gray-500 dark:text-gray-400 truncate">{t('featFastDeliverySub', '15 daqiqada eshigingizda')}</div>
             </div>
           </div>
 
-          <div className="flex items-center space-x-3 p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-gray-100 dark:border-gray-800 shadow-sm">
-            <div className="w-10 h-10 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
-              <Percent className="w-5 h-5" />
+          <div className="flex items-center space-x-3 max-sm:space-x-2 p-3.5 max-sm:p-2.5 rounded-2xl max-sm:rounded-xl bg-white dark:bg-slate-900 border border-gray-100 dark:border-gray-800 shadow-sm">
+            <div className="w-10 h-10 max-sm:w-8 max-sm:h-8 rounded-xl max-sm:rounded-lg bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+              <ShieldCheck className="w-5 h-5 max-sm:w-4 max-sm:h-4" />
             </div>
-            <div>
-              <div className="text-xs font-bold text-gray-900 dark:text-gray-100">{t('featAffordable', 'Hamyonbop Narxlar')}</div>
-              <div className="text-[11px] text-gray-500 dark:text-gray-400">{t('featAffordableSub', 'Doimiy mega chegirmalar')}</div>
+            <div className="min-w-0">
+              <div className="text-xs max-sm:text-[11px] font-bold text-gray-900 dark:text-gray-100 truncate">{t('featOrganic', '100% Organik & Kafolat')}</div>
+              <div className="text-[11px] max-sm:text-[10px] text-gray-500 dark:text-gray-400 truncate">{t('featOrganicSub', 'Sertifikatlangan toza mahsulot')}</div>
             </div>
           </div>
 
-          <div className="flex items-center space-x-3 p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-gray-100 dark:border-gray-800 shadow-sm">
-            <div className="w-10 h-10 rounded-xl bg-purple-50 dark:bg-purple-950/60 text-purple-600 dark:text-purple-400 flex items-center justify-center shrink-0">
-              <Zap className="w-5 h-5" />
+          <div className="flex items-center space-x-3 max-sm:space-x-2 p-3.5 max-sm:p-2.5 rounded-2xl max-sm:rounded-xl bg-white dark:bg-slate-900 border border-gray-100 dark:border-gray-800 shadow-sm">
+            <div className="w-10 h-10 max-sm:w-8 max-sm:h-8 rounded-xl max-sm:rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
+              <Percent className="w-5 h-5 max-sm:w-4 max-sm:h-4" />
             </div>
-            <div>
-              <div className="text-xs font-bold text-gray-900 dark:text-gray-100">{t('featEasyPayment', 'Qulay To‘lov')}</div>
-              <div className="text-[11px] text-gray-500 dark:text-gray-400">{t('featEasyPaymentSub', 'Click, Payme, Naqd & Karta')}</div>
+            <div className="min-w-0">
+              <div className="text-xs max-sm:text-[11px] font-bold text-gray-900 dark:text-gray-100 truncate">{t('featAffordable', 'Hamyonbop Narxlar')}</div>
+              <div className="text-[11px] max-sm:text-[10px] text-gray-500 dark:text-gray-400 truncate">{t('featAffordableSub', 'Doimiy mega chegirmalar')}</div>
+            </div>
+          </div>
+
+          <div className="flex items-center space-x-3 max-sm:space-x-2 p-3.5 max-sm:p-2.5 rounded-2xl max-sm:rounded-xl bg-white dark:bg-slate-900 border border-gray-100 dark:border-gray-800 shadow-sm">
+            <div className="w-10 h-10 max-sm:w-8 max-sm:h-8 rounded-xl max-sm:rounded-lg bg-purple-50 dark:bg-purple-950/60 text-purple-600 dark:text-purple-400 flex items-center justify-center shrink-0">
+              <Zap className="w-5 h-5 max-sm:w-4 max-sm:h-4" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-xs max-sm:text-[11px] font-bold text-gray-900 dark:text-gray-100 truncate">{t('featEasyPayment', 'Qulay To‘lov')}</div>
+              <div className="text-[11px] max-sm:text-[10px] text-gray-500 dark:text-gray-400 truncate">{t('featEasyPaymentSub', 'Click, Payme, Naqd & Karta')}</div>
             </div>
           </div>
         </div>
 
         {/* Category Pills */}
-        <div className="mt-8">
-          <div className="flex items-center justify-between mb-4">
-            <h2 className="text-lg font-bold text-gray-900 dark:text-gray-100 flex items-center space-x-2">
-              <Sparkles className="w-5 h-5 text-emerald-500" />
+        <div className="mt-8 max-sm:mt-4">
+          <div className="flex items-center justify-between mb-4 max-sm:mb-2">
+            <h2 className="text-lg max-sm:text-sm font-bold text-gray-900 dark:text-gray-100 flex items-center space-x-2">
+              <Sparkles className="w-5 h-5 max-sm:w-4 max-sm:h-4 text-emerald-500" />
               <span>{t('heroSearchByCategory', "Kategoriyalar bo'yicha qidiruv")}</span>
             </h2>
           </div>
 
-          <div className="flex items-center space-x-3 overflow-x-auto pb-3 pt-1 scrollbar-none">
+          <div className="flex items-center space-x-3 max-sm:space-x-1.5 overflow-x-auto pb-3 max-sm:pb-1.5 pt-1 scrollbar-none">
             {CATEGORIES.map((cat) => {
               const Icon = ICON_MAP[cat.icon] || Sparkles;
               const isSelected = selectedCategory === cat.id;
@@ -204,7 +204,7 @@ export const Hero = ({ selectedCategory, onSelectCategory }) => {
                 <button
                   key={cat.id}
                   onClick={() => onSelectCategory(cat.id)}
-                  className={`btn-pill-base px-4 py-2.5 rounded-2xl font-bold text-xs ${
+                  className={`btn-pill-base px-4 py-2.5 max-sm:px-2.5 max-sm:py-1.5 rounded-2xl max-sm:rounded-xl font-bold text-xs max-sm:text-[11px] ${
                     isSelected
                       ? 'btn-pill-emerald font-black'
                       : 'btn-pill-inactive'

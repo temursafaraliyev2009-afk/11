@@ -565,11 +565,15 @@ export const findAccountByIdentifier = (identifier) => {
 
 export const getRegisteredAccountByIdentifier = findAccountByIdentifier;
 
+const _inFlightProfileSyncs = new Map();
+const _lastSyncedProfileState = new Map();
+const PROFILE_SYNC_TTL_MS = 30_000;
+
 /**
  * Foydalanuvchi profilini Supabase 'profiles' jadvaliga sinxronlashtirish.
  * Multi-device va qurilmalararo profil ma'lumotlarini markazlashtiradi.
  */
-export const syncProfileToCloud = async (profile, { includeRole = false } = {}) => {
+export const syncProfileToCloud = async (profile, { includeRole = false, force = false } = {}) => {
   if (!profile || !profile.id) return null;
   try {
     const email = (profile.email || '').trim().toLowerCase();
@@ -592,17 +596,61 @@ export const syncProfileToCloud = async (profile, { includeRole = false } = {}) 
       payload.role = profile.role;
     }
 
-    const { data, error } = await supabase
-      .from('profiles')
-      .upsert(payload, { onConflict: 'id' })
-      .select()
-      .maybeSingle();
+    const fingerprint = JSON.stringify({
+      id: payload.id,
+      email: payload.email,
+      display_name: payload.display_name,
+      first_name: payload.first_name,
+      last_name: payload.last_name,
+      phone: payload.phone,
+      photo_url: payload.photo_url,
+      role: payload.role || null
+    });
+    const syncKey = String(profile.id);
 
-    if (error) {
-      // Offline yoki jadval hali yaratilmagan (PGRST205)
-      return null;
+    if (!force) {
+      const inFlight = _inFlightProfileSyncs.get(syncKey);
+      if (inFlight && inFlight.fingerprint === fingerprint) {
+        return await inFlight.promise;
+      }
+      const lastSynced = _lastSyncedProfileState.get(syncKey);
+      if (
+        lastSynced &&
+        lastSynced.fingerprint === fingerprint &&
+        Date.now() - lastSynced.syncedAt < PROFILE_SYNC_TTL_MS
+      ) {
+        return lastSynced.data;
+      }
     }
-    return data;
+
+    const syncPromise = (async () => {
+      const { data, error } = await supabase
+        .from('profiles')
+        .upsert(payload, { onConflict: 'id' })
+        .select()
+        .maybeSingle();
+
+      if (error) {
+        // Offline yoki jadval hali yaratilmagan (PGRST205)
+        return null;
+      }
+      _lastSyncedProfileState.set(syncKey, {
+        fingerprint,
+        syncedAt: Date.now(),
+        data
+      });
+      return data;
+    })();
+
+    _inFlightProfileSyncs.set(syncKey, { fingerprint, promise: syncPromise });
+    try {
+      return await syncPromise;
+    } finally {
+      const current = _inFlightProfileSyncs.get(syncKey);
+      if (current && current.promise === syncPromise) {
+        _inFlightProfileSyncs.delete(syncKey);
+      }
+    }
   } catch (e) {
     return null;
   }

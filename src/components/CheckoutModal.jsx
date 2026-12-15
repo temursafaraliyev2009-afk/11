@@ -68,10 +68,10 @@ export const CheckoutModal = () => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 overflow-y-auto bg-slate-950/75 backdrop-blur-md animate-fade-in">
-      <div className="relative w-full max-w-2xl bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-gray-200 dark:border-gray-800 overflow-hidden">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 max-sm:p-2.5 overflow-y-auto bg-slate-950/75 backdrop-blur-md animate-fade-in">
+      <div className="relative w-full max-w-2xl bg-white dark:bg-slate-900 rounded-3xl max-sm:rounded-2xl max-sm:max-h-[92dvh] max-sm:overflow-y-auto shadow-2xl border border-gray-200 dark:border-gray-800 overflow-hidden">
         {/* Header */}
-        <div className="p-6 border-b border-gray-100 dark:border-gray-800 flex items-center justify-between">
+        <div className="p-6 max-sm:p-4 border-b border-gray-100 dark:border-gray-800 flex items-center justify-between gap-2">
           <div>
             <h2 className="text-xl font-black text-gray-900 dark:text-gray-100">
               {isSuccess ? t('orderAcceptedTitle', 'Buyurtma Qabul Qilindi! 🎉') : t('proceedCheckout', 'Buyurtmani Rasmiylashtirish')}
@@ -130,7 +130,7 @@ export const CheckoutModal = () => {
             </button>
           </div>
         ) : (
-          <form onSubmit={handleSubmitOrder} className="p-6 sm:p-8 space-y-6">
+          <form onSubmit={handleSubmitOrder} className="p-6 sm:p-8 max-sm:p-4 space-y-6 max-sm:space-y-4">
             {/* Step Tabs */}
             <div className="flex items-center justify-between border-b border-gray-100 dark:border-gray-800 pb-4 text-xs font-bold">
               <button

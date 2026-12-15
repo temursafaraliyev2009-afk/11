@@ -71,25 +71,25 @@ export const StatCard = ({
   const gradientId = `grad-${type}`;
 
   return (
-    <div className="bg-white rounded-3xl p-5 border border-slate-100/90 shadow-sm relative overflow-hidden flex flex-col justify-between transition-all duration-200 hover:shadow-md group">
+    <div className="bg-white rounded-3xl max-sm:rounded-2xl p-5 max-sm:p-3 border border-slate-100/90 shadow-sm relative overflow-hidden flex flex-col justify-between transition-all duration-200 hover:shadow-md group">
       {/* Top Header Row with Icon & Titles */}
-      <div className="flex items-start justify-between relative z-10">
-        <div className="flex items-start space-x-3.5">
-          {/* Circular Badge Icon */}
-          <div className={`w-11 h-11 rounded-full ${config.bg} text-white flex items-center justify-center shadow-lg ${config.shadow} shrink-0 group-hover:scale-105 transition-transform duration-200`}>
-            <IconComponent className="w-5 h-5 stroke-[2.2]" />
+      <div className="flex items-start justify-between relative z-10 min-w-0">
+        <div className="flex items-start space-x-3.5 max-sm:space-x-0 min-w-0 flex-1">
+          {/* Circular Badge Icon (top-right compact badge on phone, left circle on >= sm) */}
+          <div className={`w-11 h-11 rounded-full ${config.bg} text-white flex items-center justify-center shadow-lg ${config.shadow} shrink-0 group-hover:scale-105 transition-transform duration-200 max-sm:w-7 max-sm:h-7 max-sm:rounded-xl max-sm:shadow-sm max-sm:absolute max-sm:top-0 max-sm:right-0`}>
+            <IconComponent className="w-5 h-5 max-sm:w-3.5 max-sm:h-3.5 stroke-[2.2]" />
           </div>
 
-          <div>
-            <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block mb-0.5">
+          <div className="min-w-0 flex-1">
+            <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block mb-0.5 max-sm:pr-8 truncate">
               {title}
             </span>
-            <div className="flex items-baseline space-x-1.5">
-              <h3 className="text-[21px] font-black text-slate-900 tracking-tight leading-tight">
+            <div className="flex items-baseline flex-wrap gap-x-1.5 max-sm:mt-1">
+              <h3 className="text-[21px] max-sm:text-[15px] font-black text-slate-900 tracking-tight leading-tight break-words tabular-nums">
                 {value}
               </h3>
               {subtext && (
-                <span className="text-xs font-semibold text-slate-500">
+                <span className="text-xs max-sm:text-[10px] font-semibold text-slate-500">
                   {subtext}
                 </span>
               )}
@@ -110,11 +110,11 @@ export const StatCard = ({
               const cleanText = bStr.replace(/^[↑↓]\s*/, '');
 
               return (
-                <div className={`flex items-center space-x-1 text-[11px] font-bold mt-1 ${badgeColor}`}>
+                <div className={`flex items-center space-x-1 text-[11px] max-sm:text-[10px] font-bold mt-1 max-sm:mt-0.5 ${badgeColor}`}>
                   {isNegative ? (
-                    <ArrowDownRight className="w-3.5 h-3.5 stroke-[2.5]" />
+                    <ArrowDownRight className="w-3.5 h-3.5 max-sm:w-3 max-sm:h-3 stroke-[2.5]" />
                   ) : !isNeutral ? (
-                    <ArrowUpRight className="w-3.5 h-3.5 stroke-[2.5]" />
+                    <ArrowUpRight className="w-3.5 h-3.5 max-sm:w-3 max-sm:h-3 stroke-[2.5]" />
                   ) : null}
                   <span>{cleanText}</span>
                 </div>
@@ -124,7 +124,7 @@ export const StatCard = ({
             {showChart && linkText && (
               <button
                 onClick={onAction}
-                className="text-[11px] font-bold text-blue-600 hover:text-blue-700 mt-1 flex items-center gap-0.5 transition-colors"
+                className="text-[11px] max-sm:text-[10px] font-bold text-blue-600 hover:text-blue-700 mt-1 flex items-center gap-0.5 transition-colors"
               >
                 <span>{linkText}</span>
               </button>
@@ -135,7 +135,7 @@ export const StatCard = ({
 
       {/* Bottom Area: Chart OR Action Link */}
       {showChart ? (
-        <div className="h-14 w-full -mb-2 mt-2 -mx-2">
+        <div className="h-14 max-sm:h-8 w-full -mb-2 max-sm:-mb-1 mt-2 max-sm:mt-1 -mx-2 max-sm:mx-0">
           <ResponsiveContainer width="100%" height="100%">
             <AreaChart data={chartData} margin={{ top: 10, right: 0, left: 0, bottom: 0 }}>
               <defs>
@@ -157,10 +157,10 @@ export const StatCard = ({
           </ResponsiveContainer>
         </div>
       ) : linkText ? (
-        <div className="mt-3 pt-2.5 border-t border-slate-100/90 flex items-center justify-between">
+        <div className="mt-3 max-sm:mt-2 pt-2.5 max-sm:pt-1.5 border-t border-slate-100/90 flex items-center justify-between">
           <button
             onClick={onAction}
-            className="text-[11px] font-bold text-blue-600 hover:text-blue-700 flex items-center gap-0.5 transition-colors"
+            className="text-[11px] max-sm:text-[10px] font-bold text-blue-600 hover:text-blue-700 flex items-center gap-0.5 transition-colors cursor-pointer"
           >
             <span>{linkText}</span>
           </button>

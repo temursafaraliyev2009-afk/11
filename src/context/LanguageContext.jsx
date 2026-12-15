@@ -776,6 +776,11 @@ export const translations = {
     "onlineStoreBadge": "Onlayn Do‘kon",
     "supplierOrCustomer": "Ta’minotchi / Xaridor",
     "typesCountSuffix": "xil",
+    "noProductsMatch": "Hech qanday mahsulot topilmadi",
+    "inventoryLoadError": "Mahsulotlarni yuklashda xatolik yuz berdi",
+    "noOrdersYet": "Hozircha buyurtmalar mavjud emas",
+    "noOrdersMatch": "Hech qanday buyurtma topilmadi",
+    "ordersLoadError": "Buyurtmalarni yuklashda xatolik yuz berdi",
   }
 };
 

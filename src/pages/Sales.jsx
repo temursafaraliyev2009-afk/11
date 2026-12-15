@@ -40,10 +40,18 @@ import {
   calculateGrowthMetrics,
   getPaidSaleBreakdownLines
 } from '../utils/financeUtils.js';
+import {
+  isGramUnit,
+  resolveProductUnitWeightGrams,
+  roundStockQty,
+  formatGramUnitDualQty
+} from '../utils/weightUtils.js';
+import { useIsMobile } from '../utils/useIsMobile';
 
 export const Sales = () => {
   const { storeConfig, employees, currentStore, sales = [], products = [] } = useStore();
   const { t } = useLanguage();
+  const isMobile = useIsMobile();
   const [selectedPeriod, setSelectedPeriod] = useState('Bugun');
 
   const periods = [
@@ -400,8 +408,21 @@ export const Sales = () => {
         : [s];
       entryLines.forEach(it => {
         const name = it.productName || it.product || 'Noma\'lum';
-        if (!productMap[name]) productMap[name] = { qty: 0, total: 0, unit: it.unit || 'dona' };
-        productMap[name].qty += Number(it.qty) || 1;
+        const itUnit = it.unit || 'dona';
+        const isGram = it.isGramUnitSale === true || isGramUnit(itUnit);
+        if (!productMap[name]) {
+          productMap[name] = { qty: 0, soldGrams: 0, isGramUnitSale: isGram, total: 0, unit: itUnit };
+        }
+        const q = Number(it.qty) || 0;
+        productMap[name].qty = roundStockQty(productMap[name].qty + (q > 0 ? q : 1));
+        if (isGram) {
+          productMap[name].isGramUnitSale = true;
+          const uw = resolveProductUnitWeightGrams(it.unitWeightGrams);
+          const sg = it.soldGrams !== undefined && it.soldGrams !== null
+            ? (Number(it.soldGrams) || 0)
+            : Math.round((q > 0 ? q : 1) * uw * 100) / 100;
+          productMap[name].soldGrams += sg;
+        }
         productMap[name].total += Number(it.total) || 0;
       });
     });
@@ -412,6 +433,8 @@ export const Sales = () => {
       rank: i + 1,
       name,
       qty: data.qty,
+      soldGrams: data.soldGrams,
+      isGramUnitSale: data.isGramUnitSale,
       unit: data.unit,
       total: data.total
     }));
@@ -443,30 +466,30 @@ export const Sales = () => {
   }, [sales, selectedPeriod]);
 
   return (
-    <div className="space-y-6 sm:space-y-8 pb-16 font-sans select-none max-w-[1600px] mx-auto">
+    <div className="space-y-6 sm:space-y-8 max-sm:space-y-3 pb-16 max-sm:pb-8 font-sans select-none max-w-[1600px] mx-auto">
       {/* 1. Header & Period Filter Toolbar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 max-sm:gap-2">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight flex items-center gap-3">
+          <h1 className="text-2xl sm:text-3xl max-sm:text-lg font-black text-slate-900 tracking-tight flex items-center flex-wrap gap-3 max-sm:gap-1.5">
             <span>{t('salesTitle', 'SAVDO TAHLILI')}</span>
-            <span className="text-xs font-black px-3 py-1 bg-emerald-50 text-emerald-700 rounded-xl border border-emerald-200 shadow-xs">
+            <span className="text-xs max-sm:text-[10px] font-black px-3 max-sm:px-2 py-1 max-sm:py-0.5 bg-emerald-50 text-emerald-700 rounded-xl max-sm:rounded-lg border border-emerald-200 shadow-xs">
               {currentStore?.name || storeConfig.name}
             </span>
           </h1>
-          <p className="text-xs font-medium text-slate-600 dark:text-slate-300 mt-1">
+          <p className="text-xs max-sm:text-[11px] font-medium text-slate-600 dark:text-slate-300 mt-1 max-sm:mt-0.5">
             Savdolar, tushum va sotilgan mahsulotlarni kuzating.
           </p>
         </div>
 
         {/* Period Selector Pills */}
-        <div className="flex items-center space-x-1.5 p-1.5 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-xs overflow-x-auto sm:overflow-x-visible scrollbar-none">
+        <div className="flex items-center space-x-1.5 max-sm:space-x-1 p-1.5 max-sm:p-1 bg-white dark:bg-slate-900 rounded-2xl max-sm:rounded-xl border border-slate-200/80 dark:border-slate-800 shadow-xs overflow-x-auto sm:overflow-x-visible max-sm:w-full scrollbar-none">
           {periods.map((p) => {
             const isSelected = selectedPeriod === p.key;
             return (
               <button
                 key={p.key}
                 onClick={() => setSelectedPeriod(p.key)}
-                className={`btn-pill-base px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm ${isSelected
+                className={`btn-pill-base px-3.5 sm:px-4 max-sm:px-2.5 py-2 max-sm:py-1.5 rounded-xl max-sm:rounded-lg text-xs sm:text-sm max-sm:text-[11px] ${isSelected
                     ? 'btn-pill-blue font-black'
                     : 'btn-pill-inactive'
                   }`}
@@ -479,22 +502,22 @@ export const Sales = () => {
       </div>
 
       {/* 2. KPI Cards (7 in a row) */}
-      <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-7 gap-4">
+      <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-7 gap-4 max-sm:gap-2">
         {/* KPI 1: Jami savdo */}
-        <div className="bg-white p-5 rounded-3xl border border-slate-200/80 shadow-xs flex flex-col justify-between hover:shadow-md hover:border-emerald-200 transition-all group">
-          <div className="flex items-center space-x-3 mb-2.5">
-            <div className="w-10 h-10 rounded-xl bg-emerald-500 text-white flex items-center justify-center shadow-md shadow-emerald-500/20 shrink-0">
-              <TrendingUp className="w-5 h-5 stroke-[2.2]" />
+        <div className="bg-white p-5 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs flex flex-col justify-between hover:shadow-md hover:border-emerald-200 transition-all group">
+          <div className="flex items-center space-x-3 max-sm:space-x-2 mb-2.5 max-sm:mb-1.5">
+            <div className="w-10 h-10 max-sm:w-7 max-sm:h-7 rounded-xl max-sm:rounded-lg bg-emerald-500 text-white flex items-center justify-center shadow-md shadow-emerald-500/20 shrink-0">
+              <TrendingUp className="w-5 h-5 max-sm:w-3.5 max-sm:h-3.5 stroke-[2.2]" />
             </div>
             <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 leading-tight">
               {t('kpiTotalSales', 'Jami savdo')}
             </div>
           </div>
           <div>
-            <div className="text-base sm:text-lg font-black text-slate-900 tracking-tight">
-              {currentStats.totalSales.toLocaleString()} <span className="text-xs font-bold text-slate-600 dark:text-slate-300">{t('sum', 'so‘m')}</span>
+            <div className="text-base sm:text-lg max-sm:text-sm font-black text-slate-900 tracking-tight tabular-nums">
+              {currentStats.totalSales.toLocaleString()} <span className="text-xs max-sm:text-[10px] font-bold text-slate-600 dark:text-slate-300">{t('sum', 'so‘m')}</span>
             </div>
-            <div className={`text-[11px] font-bold flex items-center gap-1 mt-1 ${
+            <div className={`text-[11px] max-sm:text-[10px] font-bold flex items-center gap-1 mt-1 max-sm:mt-0.5 ${
               currentStats.salesGrowth?.isNegative ? 'text-rose-600' : currentStats.salesGrowth?.isZero ? 'text-slate-600 dark:text-slate-300' : 'text-emerald-600'
             }`}>
               <span>{currentStats.salesGrowth ? currentStats.salesGrowth.badgeText : currentStats.growthPct}</span>
@@ -505,38 +528,38 @@ export const Sales = () => {
         {/* KPI 2: Sotilgan tovarlar */}
         <div
           data-testid="sales-kpi-sold-products"
-          className="bg-white p-5 rounded-3xl border border-slate-200/80 shadow-xs flex flex-col justify-between hover:shadow-md hover:border-blue-200 transition-all group"
+          className="bg-white p-5 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs flex flex-col justify-between hover:shadow-md hover:border-blue-200 transition-all group"
         >
-          <div className="flex items-center space-x-3 mb-2.5">
-            <div className="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-md shadow-blue-600/20 shrink-0">
-              <Package className="w-5 h-5 stroke-[2.2]" />
+          <div className="flex items-center space-x-3 max-sm:space-x-2 mb-2.5 max-sm:mb-1.5">
+            <div className="w-10 h-10 max-sm:w-7 max-sm:h-7 rounded-xl max-sm:rounded-lg bg-blue-600 text-white flex items-center justify-center shadow-md shadow-blue-600/20 shrink-0">
+              <Package className="w-5 h-5 max-sm:w-3.5 max-sm:h-3.5 stroke-[2.2]" />
             </div>
             <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 leading-tight">
               {t('kpiSoldProducts', 'Sotilgan tovarlar')}
             </div>
           </div>
           <div>
-            <div className="text-base sm:text-lg font-black text-slate-900 tracking-tight">
-              {currentStats.uniqueProductsCount} <span className="text-xs font-bold text-slate-600 dark:text-slate-300">xil tovar</span>
+            <div className="text-base sm:text-lg max-sm:text-sm font-black text-slate-900 tracking-tight tabular-nums">
+              {currentStats.uniqueProductsCount} <span className="text-xs max-sm:text-[10px] font-bold text-slate-600 dark:text-slate-300">xil tovar</span>
             </div>
           </div>
         </div>
 
         {/* KPI 3: Savdolar soni */}
-        <div className="bg-white p-5 rounded-3xl border border-slate-200/80 shadow-xs flex flex-col justify-between hover:shadow-md hover:border-purple-200 transition-all group">
-          <div className="flex items-center space-x-3 mb-2.5">
-            <div className="w-10 h-10 rounded-xl bg-purple-600 text-white flex items-center justify-center shadow-md shadow-purple-600/20 shrink-0">
-              <ShoppingCart className="w-5 h-5 stroke-[2.2]" />
+        <div className="bg-white p-5 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs flex flex-col justify-between hover:shadow-md hover:border-purple-200 transition-all group">
+          <div className="flex items-center space-x-3 max-sm:space-x-2 mb-2.5 max-sm:mb-1.5">
+            <div className="w-10 h-10 max-sm:w-7 max-sm:h-7 rounded-xl max-sm:rounded-lg bg-purple-600 text-white flex items-center justify-center shadow-md shadow-purple-600/20 shrink-0">
+              <ShoppingCart className="w-5 h-5 max-sm:w-3.5 max-sm:h-3.5 stroke-[2.2]" />
             </div>
             <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 leading-tight">
               {t('kpiSalesCount', 'Savdolar soni')}
             </div>
           </div>
           <div>
-            <div className="text-base sm:text-lg font-black text-slate-900 tracking-tight">
-              {currentStats.salesCount} <span className="text-xs font-bold text-slate-600 dark:text-slate-300">{t('itemsUnit', 'ta')}</span>
+            <div className="text-base sm:text-lg max-sm:text-sm font-black text-slate-900 tracking-tight tabular-nums">
+              {currentStats.salesCount} <span className="text-xs max-sm:text-[10px] font-bold text-slate-600 dark:text-slate-300">{t('itemsUnit', 'ta')}</span>
             </div>
-            <div className={`text-[11px] font-bold flex items-center gap-1 mt-1 ${
+            <div className={`text-[11px] max-sm:text-[10px] font-bold flex items-center gap-1 mt-1 max-sm:mt-0.5 ${
               currentStats.salesCountGrowth?.isNegative ? 'text-rose-600' : currentStats.salesCountGrowth?.isZero ? 'text-slate-600 dark:text-slate-300' : 'text-emerald-600'
             }`}>
               <span>{currentStats.salesCountGrowth ? currentStats.salesCountGrowth.badgeText : currentStats.salesCountGrowthPct}</span>
@@ -545,20 +568,20 @@ export const Sales = () => {
         </div>
 
         {/* KPI 4: O'rtacha chek */}
-        <div className="bg-white p-5 rounded-3xl border border-slate-200/80 shadow-xs flex flex-col justify-between hover:shadow-md hover:border-amber-200 transition-all group">
-          <div className="flex items-center space-x-3 mb-2.5">
-            <div className="w-10 h-10 rounded-xl bg-amber-500 text-white flex items-center justify-center shadow-md shadow-amber-500/20 shrink-0">
-              <Receipt className="w-5 h-5 stroke-[2.2]" />
+        <div className="bg-white p-5 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs flex flex-col justify-between hover:shadow-md hover:border-amber-200 transition-all group">
+          <div className="flex items-center space-x-3 max-sm:space-x-2 mb-2.5 max-sm:mb-1.5">
+            <div className="w-10 h-10 max-sm:w-7 max-sm:h-7 rounded-xl max-sm:rounded-lg bg-amber-500 text-white flex items-center justify-center shadow-md shadow-amber-500/20 shrink-0">
+              <Receipt className="w-5 h-5 max-sm:w-3.5 max-sm:h-3.5 stroke-[2.2]" />
             </div>
             <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 leading-tight">
               {t('kpiAverageCheck', 'O‘rtacha chek')}
             </div>
           </div>
           <div>
-            <div className="text-base sm:text-lg font-black text-slate-900 tracking-tight">
-              {currentStats.averageCheck.toLocaleString()} <span className="text-xs font-bold text-slate-600 dark:text-slate-300">{t('sum', 'so‘m')}</span>
+            <div className="text-base sm:text-lg max-sm:text-sm font-black text-slate-900 tracking-tight tabular-nums">
+              {currentStats.averageCheck.toLocaleString()} <span className="text-xs max-sm:text-[10px] font-bold text-slate-600 dark:text-slate-300">{t('sum', 'so‘m')}</span>
             </div>
-            <div className={`text-[11px] font-bold flex items-center gap-1 mt-1 ${
+            <div className={`text-[11px] max-sm:text-[10px] font-bold flex items-center gap-1 mt-1 max-sm:mt-0.5 ${
               currentStats.avgCheckGrowth?.isNegative ? 'text-rose-600' : currentStats.avgCheckGrowth?.isZero ? 'text-slate-600 dark:text-slate-300' : 'text-emerald-600'
             }`}>
               <span>{currentStats.avgCheckGrowth ? currentStats.avgCheckGrowth.badgeText : currentStats.avgCheckGrowthPct}</span>
@@ -567,40 +590,40 @@ export const Sales = () => {
         </div>
 
         {/* KPI 5: Naqd */}
-        <div className="bg-white p-5 rounded-3xl border border-slate-200/80 shadow-xs flex flex-col justify-between hover:shadow-md hover:border-emerald-200 transition-all group">
-          <div className="flex items-center space-x-3 mb-2.5">
-            <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-md shadow-emerald-600/20 shrink-0">
-              <Banknote className="w-5 h-5 stroke-[2.2]" />
+        <div className="bg-white p-5 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs flex flex-col justify-between hover:shadow-md hover:border-emerald-200 transition-all group">
+          <div className="flex items-center space-x-3 max-sm:space-x-2 mb-2.5 max-sm:mb-1.5">
+            <div className="w-10 h-10 max-sm:w-7 max-sm:h-7 rounded-xl max-sm:rounded-lg bg-emerald-600 text-white flex items-center justify-center shadow-md shadow-emerald-600/20 shrink-0">
+              <Banknote className="w-5 h-5 max-sm:w-3.5 max-sm:h-3.5 stroke-[2.2]" />
             </div>
             <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 leading-tight">
               {t('kpiCash', 'Naqd')}
             </div>
           </div>
           <div>
-            <div className="text-base sm:text-lg font-black text-slate-900 tracking-tight">
-              {currentStats.cashSales.toLocaleString()} <span className="text-xs font-bold text-slate-600 dark:text-slate-300">{t('sum', 'so‘m')}</span>
+            <div className="text-base sm:text-lg max-sm:text-sm font-black text-slate-900 tracking-tight tabular-nums">
+              {currentStats.cashSales.toLocaleString()} <span className="text-xs max-sm:text-[10px] font-bold text-slate-600 dark:text-slate-300">{t('sum', 'so‘m')}</span>
             </div>
-            <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 mt-1">
+            <div className="text-[11px] max-sm:text-[10px] font-semibold text-slate-600 dark:text-slate-300 mt-1 max-sm:mt-0.5">
               {currentStats.cashPct}% ulush
             </div>
           </div>
         </div>
 
         {/* KPI 6: Karta */}
-        <div className="bg-white p-5 rounded-3xl border border-slate-200/80 shadow-xs flex flex-col justify-between hover:shadow-md hover:border-blue-200 transition-all group">
-          <div className="flex items-center space-x-3 mb-2.5">
-            <div className="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-md shadow-blue-600/20 shrink-0">
-              <CreditCard className="w-5 h-5 stroke-[2.2]" />
+        <div className="bg-white p-5 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs flex flex-col justify-between hover:shadow-md hover:border-blue-200 transition-all group">
+          <div className="flex items-center space-x-3 max-sm:space-x-2 mb-2.5 max-sm:mb-1.5">
+            <div className="w-10 h-10 max-sm:w-7 max-sm:h-7 rounded-xl max-sm:rounded-lg bg-blue-600 text-white flex items-center justify-center shadow-md shadow-blue-600/20 shrink-0">
+              <CreditCard className="w-5 h-5 max-sm:w-3.5 max-sm:h-3.5 stroke-[2.2]" />
             </div>
             <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 leading-tight">
               {t('kpiCard', 'Karta')}
             </div>
           </div>
           <div>
-            <div className="text-base sm:text-lg font-black text-slate-900 tracking-tight">
-              {currentStats.cardSales.toLocaleString()} <span className="text-xs font-bold text-slate-600 dark:text-slate-300">{t('sum', 'so‘m')}</span>
+            <div className="text-base sm:text-lg max-sm:text-sm font-black text-slate-900 tracking-tight tabular-nums">
+              {currentStats.cardSales.toLocaleString()} <span className="text-xs max-sm:text-[10px] font-bold text-slate-600 dark:text-slate-300">{t('sum', 'so‘m')}</span>
             </div>
-            <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 mt-1">
+            <div className="text-[11px] max-sm:text-[10px] font-semibold text-slate-600 dark:text-slate-300 mt-1 max-sm:mt-0.5">
               {currentStats.cardPct}% ulush
             </div>
           </div>
@@ -609,21 +632,21 @@ export const Sales = () => {
         {/* KPI 7: O'tkazma to'lov */}
         <div
           data-testid="sales-kpi-transfer"
-          className="bg-white p-5 rounded-3xl border border-slate-200/80 shadow-xs flex flex-col justify-between hover:shadow-md hover:border-violet-200 transition-all group"
+          className="bg-white p-5 max-sm:p-3 max-sm:col-span-2 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs flex flex-col justify-between hover:shadow-md hover:border-violet-200 transition-all group"
         >
-          <div className="flex items-center space-x-3 mb-2.5">
-            <div className="w-10 h-10 rounded-xl bg-violet-600 text-white flex items-center justify-center shadow-md shadow-violet-600/20 shrink-0">
-              <ArrowLeftRight className="w-5 h-5 stroke-[2.2]" />
+          <div className="flex items-center space-x-3 max-sm:space-x-2 mb-2.5 max-sm:mb-1.5">
+            <div className="w-10 h-10 max-sm:w-7 max-sm:h-7 rounded-xl max-sm:rounded-lg bg-violet-600 text-white flex items-center justify-center shadow-md shadow-violet-600/20 shrink-0">
+              <ArrowLeftRight className="w-5 h-5 max-sm:w-3.5 max-sm:h-3.5 stroke-[2.2]" />
             </div>
             <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 leading-tight">
               {t('kpiTransferPayment', 'O‘tkazma to‘lov')}
             </div>
           </div>
-          <div>
-            <div className="text-base sm:text-lg font-black text-slate-900 tracking-tight">
-              {currentStats.transferSales.toLocaleString()} <span className="text-xs font-bold text-slate-600 dark:text-slate-300">{t('sum', 'so‘m')}</span>
+          <div className="max-sm:flex max-sm:items-baseline max-sm:justify-between">
+            <div className="text-base sm:text-lg max-sm:text-sm font-black text-slate-900 tracking-tight tabular-nums">
+              {currentStats.transferSales.toLocaleString()} <span className="text-xs max-sm:text-[10px] font-bold text-slate-600 dark:text-slate-300">{t('sum', 'so‘m')}</span>
             </div>
-            <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 mt-1">
+            <div className="text-[11px] max-sm:text-[10px] font-semibold text-slate-600 dark:text-slate-300 mt-1 max-sm:mt-0">
               {currentStats.transferPct}% ulush
             </div>
           </div>
@@ -631,24 +654,24 @@ export const Sales = () => {
       </div>
 
       {/* 3. Middle Section: Dynamic Sales Graph (Left 8 cols) + Right stack (4 cols) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 max-sm:gap-3">
         {/* Left Chart: SAVDO DINAMIKASI */}
-        <div className="lg:col-span-8 bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs flex flex-col justify-between">
-          <div className="flex items-center justify-between mb-4">
-            <div className="flex items-center space-x-2.5">
-              <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shadow-xs">
-                <LineChartIcon className="w-4 h-4 stroke-[2.5]" />
+        <div className="lg:col-span-8 bg-white p-6 max-sm:p-3.5 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs flex flex-col justify-between min-w-0">
+          <div className="flex items-center justify-between mb-4 max-sm:mb-2">
+            <div className="flex items-center space-x-2.5 max-sm:space-x-2">
+              <div className="w-8 h-8 max-sm:w-7 max-sm:h-7 rounded-xl max-sm:rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center shadow-xs">
+                <LineChartIcon className="w-4 h-4 max-sm:w-3.5 max-sm:h-3.5 stroke-[2.5]" />
               </div>
-              <h3 className="font-extrabold text-sm sm:text-base text-slate-900">
+              <h3 className="font-extrabold text-sm sm:text-base max-sm:text-xs text-slate-900">
                 {t('salesDynamics', 'Savdo dinamikasi grafigi')}
               </h3>
             </div>
-            <span className="text-xs font-bold text-slate-600 dark:text-slate-300">
+            <span className="text-xs max-sm:text-[11px] font-bold text-slate-600 dark:text-slate-300">
               {selectedPeriod}
             </span>
           </div>
 
-          <div className="h-[290px] w-full pt-2">
+          <div className="h-[290px] max-sm:h-[190px] w-full pt-2 max-sm:pt-1">
             {chartData.length === 0 ? (
               <div className="h-full flex flex-col items-center justify-center text-slate-600 dark:text-slate-300 space-y-2">
                 <div className="w-10 h-10 rounded-2xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500 dark:text-slate-400">
@@ -705,36 +728,36 @@ export const Sales = () => {
         </div>
 
         {/* Right Stack: Bugun va oldingi savdo + To'lov turlari */}
-        <div className="lg:col-span-4 space-y-5">
+        <div className="lg:col-span-4 space-y-5 max-sm:space-y-3">
           {/* Section 1: Bugun va oldingi savdo */}
-          <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs">
-            <div className="flex items-center space-x-2.5 mb-4">
-              <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shadow-xs">
-                <Scale className="w-4 h-4 stroke-[2.5]" />
+          <div className="bg-white p-6 max-sm:p-3.5 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs">
+            <div className="flex items-center space-x-2.5 max-sm:space-x-2 mb-4 max-sm:mb-2.5">
+              <div className="w-8 h-8 max-sm:w-7 max-sm:h-7 rounded-xl max-sm:rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center shadow-xs">
+                <Scale className="w-4 h-4 max-sm:w-3.5 max-sm:h-3.5 stroke-[2.5]" />
               </div>
-              <h3 className="font-extrabold text-sm sm:text-base text-slate-900">
+              <h3 className="font-extrabold text-sm sm:text-base max-sm:text-xs text-slate-900">
                 {t('todayVsPrev', 'Bugun va oldingi savdo')}
               </h3>
             </div>
 
-            <div className="grid grid-cols-2 gap-y-4 gap-x-3 pt-1">
+            <div className="grid grid-cols-2 gap-y-4 max-sm:gap-y-2.5 gap-x-3 pt-1">
               <div>
-                <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">{t('currentSalesLabel', 'Joriy savdo')}</div>
-                <div className="text-xs sm:text-sm font-black text-slate-900 mt-0.5">
+                <div className="text-[11px] max-sm:text-[10px] font-semibold text-slate-600 dark:text-slate-300">{t('currentSalesLabel', 'Joriy savdo')}</div>
+                <div className="text-xs sm:text-sm font-black text-slate-900 mt-0.5 tabular-nums">
                   {currentStats.totalSales.toLocaleString()} {t('sum', 'so‘m')}
                 </div>
               </div>
 
               <div>
-                <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">{currentStats.previousLabel}</div>
-                <div className="text-xs sm:text-sm font-black text-slate-900 mt-0.5">
+                <div className="text-[11px] max-sm:text-[10px] font-semibold text-slate-600 dark:text-slate-300">{currentStats.previousLabel}</div>
+                <div className="text-xs sm:text-sm font-black text-slate-900 mt-0.5 tabular-nums">
                   {currentStats.previousSales.toLocaleString()} {t('sum', 'so‘m')}
                 </div>
               </div>
 
               <div>
-                <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">{t('differenceLabel', 'Farq')}</div>
-                <div className={`text-xs sm:text-sm font-black mt-0.5 ${
+                <div className="text-[11px] max-sm:text-[10px] font-semibold text-slate-600 dark:text-slate-300">{t('differenceLabel', 'Farq')}</div>
+                <div className={`text-xs sm:text-sm font-black mt-0.5 tabular-nums ${
                   currentStats.diffSales < 0 ? 'text-rose-600' : currentStats.diffSales === 0 ? 'text-slate-600 dark:text-slate-300' : 'text-emerald-600'
                 }`}>
                   {currentStats.diffSales > 0 ? '+ ' : ''}{currentStats.diffSales.toLocaleString()} {t('sum', 'so‘m')}
@@ -742,7 +765,7 @@ export const Sales = () => {
               </div>
 
               <div>
-                <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">{t('changePctLabel', 'O‘zgarish')}</div>
+                <div className="text-[11px] max-sm:text-[10px] font-semibold text-slate-600 dark:text-slate-300">{t('changePctLabel', 'O‘zgarish')}</div>
                 <div className={`text-xs sm:text-sm font-black mt-0.5 flex items-center gap-1 ${
                   currentStats.diffSales < 0 ? 'text-rose-600' : currentStats.diffSales === 0 ? 'text-slate-500' : 'text-emerald-600'
                 }`}>
@@ -753,14 +776,14 @@ export const Sales = () => {
           </div>
 
           {/* Section 2: To‘lov turlari */}
-          <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs">
-            <h3 className="font-extrabold text-sm sm:text-base text-slate-900 mb-3">
+          <div className="bg-white p-6 max-sm:p-3.5 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs">
+            <h3 className="font-extrabold text-sm sm:text-base max-sm:text-xs text-slate-900 mb-3 max-sm:mb-2">
               {t('paymentTypesTitle', 'To‘lov turlari taqsimoti')}
             </h3>
 
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between max-sm:gap-2.5">
               {/* Donut Chart with center value */}
-              <div className="relative w-32 h-32 shrink-0 flex items-center justify-center">
+              <div className="relative w-32 h-32 max-sm:w-24 max-sm:h-24 shrink-0 flex items-center justify-center">
                 <ResponsiveContainer width="100%" height="100%">
                   <PieChart>
                     <Pie
@@ -768,8 +791,8 @@ export const Sales = () => {
                       dataKey="value"
                       cx="50%"
                       cy="50%"
-                      innerRadius={42}
-                      outerRadius={60}
+                      innerRadius="58%"
+                      outerRadius="88%"
                       paddingAngle={3}
                       strokeWidth={0}
                     >
@@ -782,38 +805,38 @@ export const Sales = () => {
               </div>
 
               {/* Legend List */}
-              <div className="space-y-3 pl-3 w-full">
-                <div className="flex items-center space-x-2.5">
-                  <span className="w-3 h-3 rounded-full bg-emerald-500 shrink-0"></span>
-                  <div>
-                    <div className="text-xs font-bold text-slate-800">
-                      {t('kpiCash', 'Naqd')} <span className="font-semibold text-slate-600 dark:text-slate-300">{currentStats.cashSales.toLocaleString()} {t('sum', 'so‘m')}</span>
+              <div className="space-y-3 max-sm:space-y-2 pl-3 max-sm:pl-0 w-full min-w-0">
+                <div className="flex items-center space-x-2.5 max-sm:space-x-2">
+                  <span className="w-3 h-3 max-sm:w-2.5 max-sm:h-2.5 rounded-full bg-emerald-500 shrink-0"></span>
+                  <div className="min-w-0">
+                    <div className="text-xs max-sm:text-[11px] font-bold text-slate-800 truncate">
+                      {t('kpiCash', 'Naqd')} <span className="font-semibold text-slate-600 dark:text-slate-300 tabular-nums">{currentStats.cashSales.toLocaleString()} {t('sum', 'so‘m')}</span>
                     </div>
-                    <div className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                    <div className="text-[11px] max-sm:text-[10px] font-bold text-slate-600 dark:text-slate-300">
                       ({currentStats.cashPct}%)
                     </div>
                   </div>
                 </div>
 
-                <div className="flex items-center space-x-2.5">
-                  <span className="w-3 h-3 rounded-full bg-blue-500 shrink-0"></span>
-                  <div>
-                    <div className="text-xs font-bold text-slate-800">
-                      {t('kpiCard', 'Karta')} <span className="font-semibold text-slate-600 dark:text-slate-300">{currentStats.cardSales.toLocaleString()} {t('sum', 'so‘m')}</span>
+                <div className="flex items-center space-x-2.5 max-sm:space-x-2">
+                  <span className="w-3 h-3 max-sm:w-2.5 max-sm:h-2.5 rounded-full bg-blue-500 shrink-0"></span>
+                  <div className="min-w-0">
+                    <div className="text-xs max-sm:text-[11px] font-bold text-slate-800 truncate">
+                      {t('kpiCard', 'Karta')} <span className="font-semibold text-slate-600 dark:text-slate-300 tabular-nums">{currentStats.cardSales.toLocaleString()} {t('sum', 'so‘m')}</span>
                     </div>
-                    <div className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                    <div className="text-[11px] max-sm:text-[10px] font-bold text-slate-600 dark:text-slate-300">
                       ({currentStats.cardPct}%)
                     </div>
                   </div>
                 </div>
 
-                <div className="flex items-center space-x-2.5" data-testid="sales-payment-transfer-legend">
-                  <span className="w-3 h-3 rounded-full bg-violet-500 shrink-0"></span>
-                  <div>
-                    <div className="text-xs font-bold text-slate-800">
-                      Pul o'tkazmasi <span className="font-semibold text-slate-600 dark:text-slate-300">{currentStats.transferSales.toLocaleString()} {t('sum', 'so‘m')}</span>
+                <div className="flex items-center space-x-2.5 max-sm:space-x-2" data-testid="sales-payment-transfer-legend">
+                  <span className="w-3 h-3 max-sm:w-2.5 max-sm:h-2.5 rounded-full bg-violet-500 shrink-0"></span>
+                  <div className="min-w-0">
+                    <div className="text-xs max-sm:text-[11px] font-bold text-slate-800 truncate">
+                      Pul o'tkazmasi <span className="font-semibold text-slate-600 dark:text-slate-300 tabular-nums">{currentStats.transferSales.toLocaleString()} {t('sum', 'so‘m')}</span>
                     </div>
-                    <div className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                    <div className="text-[11px] max-sm:text-[10px] font-bold text-slate-600 dark:text-slate-300">
                       ({currentStats.transferPct}%)
                     </div>
                   </div>
@@ -825,45 +848,54 @@ export const Sales = () => {
       </div>
 
       {/* 4. Bottom Section: Eng ko‘p sotilgan mahsulotlar + Sotuvchilar bo‘yicha savdo */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 max-sm:gap-3">
         {/* Left: Eng ko‘p sotilgan mahsulotlar */}
-        <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs flex flex-col justify-between">
+        <div className="bg-white p-6 max-sm:p-3.5 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs flex flex-col justify-between min-w-0">
           <div>
-            <div className="flex items-center justify-between mb-4 pb-3 border-b border-slate-100">
-              <div className="flex items-center space-x-2.5">
-                <div className="w-8 h-8 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center shadow-xs">
-                  <Trophy className="w-4 h-4 stroke-[2.5]" />
+            <div className="flex items-center justify-between mb-4 max-sm:mb-2 pb-3 max-sm:pb-2 border-b border-slate-100">
+              <div className="flex items-center space-x-2.5 max-sm:space-x-2">
+                <div className="w-8 h-8 max-sm:w-7 max-sm:h-7 rounded-xl max-sm:rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center shadow-xs">
+                  <Trophy className="w-4 h-4 max-sm:w-3.5 max-sm:h-3.5 stroke-[2.5]" />
                 </div>
-                <h3 className="font-extrabold text-sm sm:text-base text-slate-900">
+                <h3 className="font-extrabold text-sm sm:text-base max-sm:text-xs text-slate-900">
                   {t('topSellingProductsTitle', 'Eng ko‘p sotilgan tovarlar')}
                 </h3>
               </div>
             </div>
 
             {/* List of 5 Products */}
-            <div className="space-y-3">
+            <div className="space-y-3 max-sm:space-y-1.5">
               {topProductsList.map((item) => (
                 <div
                   key={item.rank}
-                  className="flex items-center justify-between p-3 rounded-2xl hover:bg-slate-50 transition-colors"
+                  className="flex items-center justify-between max-sm:gap-2 p-3 max-sm:p-2 rounded-2xl max-sm:rounded-xl hover:bg-slate-50 transition-colors"
                 >
-                  <div className="flex items-center space-x-3.5 truncate">
-                    <span className="w-6 text-xs font-black text-blue-600">
+                  <div className="flex items-center space-x-3.5 max-sm:space-x-2 truncate min-w-0 flex-1">
+                    <span className="w-6 max-sm:w-5 text-xs max-sm:text-[11px] font-black text-blue-600 shrink-0">
                       #{item.rank}
                     </span>
-                    <div className="w-9 h-9 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center shrink-0">
-                      <Package className="w-4 h-4 text-slate-600" />
+                    <div className="w-9 h-9 max-sm:w-7 max-sm:h-7 rounded-xl max-sm:rounded-lg bg-slate-100 text-slate-700 flex items-center justify-center shrink-0">
+                      <Package className="w-4 h-4 max-sm:w-3.5 max-sm:h-3.5 text-slate-600" />
                     </div>
-                    <span className="font-extrabold text-xs sm:text-sm text-slate-800 truncate">
-                      {item.name}
-                    </span>
+                    <div className="min-w-0">
+                      <span className="font-extrabold text-xs sm:text-sm max-sm:text-xs text-slate-800 truncate block">
+                        {item.name}
+                      </span>
+                      <span className="hidden max-sm:block text-[10px] font-bold text-blue-600">
+                        {item.isGramUnitSale || isGramUnit(item.unit)
+                          ? formatGramUnitDualQty(item.qty, item.soldGrams)
+                          : `${item.qty} ${item.unit}`}
+                      </span>
+                    </div>
                   </div>
 
-                  <div className="flex items-center space-x-6 text-right shrink-0">
-                    <span className="text-xs font-bold text-blue-600 min-w-[60px]">
-                      {item.qty} {item.unit}
+                  <div className="flex items-center space-x-6 max-sm:space-x-0 text-right shrink-0">
+                    <span className="max-sm:hidden text-xs font-bold text-blue-600 min-w-[60px]">
+                      {item.isGramUnitSale || isGramUnit(item.unit)
+                        ? formatGramUnitDualQty(item.qty, item.soldGrams)
+                        : `${item.qty} ${item.unit}`}
                     </span>
-                    <span className="text-xs sm:text-sm font-black text-slate-900 min-w-[90px]">
+                    <span className="text-xs sm:text-sm max-sm:text-xs font-black text-slate-900 min-w-[90px] max-sm:min-w-0 tabular-nums">
                       {item.total.toLocaleString()} {t('sum', 'so‘m')}
                     </span>
                   </div>
@@ -874,20 +906,45 @@ export const Sales = () => {
         </div>
 
         {/* Right: Sotuvchilar bo‘yicha savdo */}
-        <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs flex flex-col justify-between">
+        <div className="bg-white p-6 max-sm:p-3.5 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs flex flex-col justify-between min-w-0">
           <div>
-            <div className="flex items-center justify-between mb-4 pb-3 border-b border-slate-100">
-              <div className="flex items-center space-x-2.5">
-                <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shadow-xs">
-                  <Users className="w-4 h-4 stroke-[2.5]" />
+            <div className="flex items-center justify-between mb-4 max-sm:mb-2 pb-3 max-sm:pb-2 border-b border-slate-100">
+              <div className="flex items-center space-x-2.5 max-sm:space-x-2">
+                <div className="w-8 h-8 max-sm:w-7 max-sm:h-7 rounded-xl max-sm:rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center shadow-xs">
+                  <Users className="w-4 h-4 max-sm:w-3.5 max-sm:h-3.5 stroke-[2.5]" />
                 </div>
-                <h3 className="font-extrabold text-sm sm:text-base text-slate-900">
+                <h3 className="font-extrabold text-sm sm:text-base max-sm:text-xs text-slate-900">
                   {t('sellerPerformanceTitle', 'Sotuvchilar bo‘yicha savdo')}
                 </h3>
               </div>
             </div>
 
             {/* Seller Table */}
+            {isMobile ? (
+              <div className="space-y-2">
+                {sellerStats.map((seller, index) => (
+                  <div key={index} className="rounded-xl border border-slate-200/80 bg-slate-50/40 dark:bg-slate-900/30 p-2.5 space-y-1.5 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center space-x-2 min-w-0 flex-1">
+                        <div className={`w-7 h-7 rounded-full ${seller.bg} text-white font-black text-[11px] flex items-center justify-center shadow-xs shrink-0`}>
+                          {seller.initial}
+                        </div>
+                        <span className="font-extrabold text-slate-900 text-xs truncate">
+                          {seller.name}
+                        </span>
+                      </div>
+                      <span className="font-black text-slate-900 text-xs shrink-0 tabular-nums">
+                        {seller.total.toLocaleString()} {t('sum', 'so‘m')}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-[10px] text-slate-500 pt-1 border-t border-slate-200/60">
+                      <span>{t('colSalesCount', 'Savdolar')}: <strong className="text-slate-700">{seller.salesCount}</strong></span>
+                      <span>{t('colItemsSold', 'Sotilgan tovarlar')}: <strong className="text-slate-700">{seller.itemsSold} {t('itemsUnit', 'ta')}</strong></span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs sm:text-sm font-sans">
                 <thead>
@@ -925,6 +982,7 @@ export const Sales = () => {
                 </tbody>
               </table>
             </div>
+            )}
           </div>
         </div>
       </div>

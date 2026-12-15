@@ -1,5 +1,5 @@
 // src/components/QuickActionModal.jsx
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { ModalPortal } from './ModalPortal';
 import {
   X,
@@ -13,7 +13,9 @@ import {
   Minus,
   Plus,
   AlertCircle,
-  Gift
+  Gift,
+  Scale,
+  Search
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { useLanguage } from '../context/LanguageContext';
@@ -29,11 +31,22 @@ import {
 } from '../utils/discountUtils';
 import {
   isKgProductForGramSale,
+  isGramUnit,
+  isGramUnitProduct,
+  resolveProductUnitWeightGrams,
   parseGramWeightInput,
+  parseGramUnitWeightInput,
   getMaxGramsForKgStock,
+  getMaxGramsForGramUnitStock,
   gramsToKg,
+  gramsToGramUnitDona,
   roundStockQty,
-  calculateWeightedProductPricing
+  calculateWeightedProductPricing,
+  calculateGramUnitProductPricing,
+  formatProductStockDisplay,
+  formatSaleItemQtyDisplay,
+  formatGramUnitDualQty,
+  formatDecimalCommaUZ
 } from '../utils/weightUtils';
 import {
   getDefaultStockThresholds,
@@ -60,6 +73,9 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
 
   // State for Sale
   const [selectedProduct, setSelectedProduct] = useState('');
+  const [productSearchQuery, setProductSearchQuery] = useState('');
+  const [isProductSearchOpen, setIsProductSearchOpen] = useState(false);
+  const productSearchRef = useRef(null);
   const [saleQty, setSaleQty] = useState(1);
   const [isSlotsExpanded, setIsSlotsExpanded] = useState(false);
   const [slots, setSlots] = useState(() => createEmptySlots());
@@ -72,6 +88,8 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
   useEffect(() => {
     if (isOpen && type === 'sale') {
       setSelectedProduct('');
+      setProductSearchQuery('');
+      setIsProductSearchOpen(false);
       setSaleQty(1);
       setIsSlotsExpanded(false);
       setSlots(createEmptySlots());
@@ -81,6 +99,17 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
       setIsSubmittingSale(false);
     }
   }, [isOpen, type]);
+
+  useEffect(() => {
+    if (!isProductSearchOpen) return;
+    const handleOutside = (e) => {
+      if (productSearchRef.current && !productSearchRef.current.contains(e.target)) {
+        setIsProductSearchOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [isProductSearchOpen]);
 
   const activePromotions = useMemo(() => {
     const sId = currentStore?.id;
@@ -126,6 +155,8 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
   const [prodLowThreshold, setProdLowThreshold] = useState(() => String(getDefaultStockThresholds(storeType).low));
   const [prodSuffThreshold, setProdSuffThreshold] = useState(() => String(getDefaultStockThresholds(storeType).sufficient));
   const [prodThreshError, setProdThreshError] = useState('');
+  const [prodUnitWeightGrams, setProdUnitWeightGrams] = useState('1000');
+  const [prodUnitWeightError, setProdUnitWeightError] = useState('');
 
   useEffect(() => {
     if (isOpen && type === 'product') {
@@ -139,6 +170,8 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
       setProdLowThreshold(String(defaults.low));
       setProdSuffThreshold(String(defaults.sufficient));
       setProdThreshError('');
+      setProdUnitWeightGrams('1000');
+      setProdUnitWeightError('');
     }
   }, [isOpen, type, storeType, storeConfig]);
 
@@ -171,8 +204,15 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
   const currentProdObj = selectedProduct ? (productMap.get(selectedProduct) || null) : null;
   const currentProdPricing = currentProdObj ? calculateProductDiscountPricing(currentProdObj) : null;
   const currentIsWeighted = Boolean(currentProdObj && isKgProductForGramSale(currentProdObj, storeType));
+  const currentIsGramUnit = Boolean(currentProdObj && !currentIsWeighted && isGramUnitProduct(currentProdObj));
+  const currentUsesGramInput = currentIsWeighted || currentIsGramUnit;
+  const currentUnitWeightGrams = currentIsGramUnit ? resolveProductUnitWeightGrams(currentProdObj) : null;
   const currentProdStock = currentProdObj ? Math.max(0, Math.floor(Number(currentProdObj.stock) || 0)) : 0;
-  const currentMaxGrams = currentIsWeighted ? getMaxGramsForKgStock(currentProdObj?.stock) : 0;
+  const currentMaxGrams = currentIsWeighted
+    ? getMaxGramsForKgStock(currentProdObj?.stock)
+    : currentIsGramUnit
+      ? getMaxGramsForGramUnitStock(currentProdObj, currentUnitWeightGrams)
+      : 0;
 
   const singleProductPromoPreview = useMemo(() => {
     if (!isOpen || type !== 'sale' || isSlotsExpanded || !currentProdObj) {
@@ -186,6 +226,10 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
       const gCheck = parseGramWeightInput(saleQty);
       if (!gCheck.ok) return { bonusItems: [], warnings: [] };
       cleanQty = gramsToKg(gCheck.grams);
+    } else if (currentIsGramUnit) {
+      const gCheck = parseGramWeightInput(saleQty);
+      if (!gCheck.ok) return { bonusItems: [], warnings: [] };
+      cleanQty = gramsToGramUnitDona(gCheck.grams, currentUnitWeightGrams);
     } else {
       cleanQty = Math.max(0, Math.floor(Number(saleQty) || 0));
     }
@@ -193,7 +237,13 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
       return { bonusItems: [], warnings: [] };
     }
     const res = resolvePromotionsForPaidItems({
-      paidEntries: [{ slotNumber: 1, productId: currentProdObj.id, qty: cleanQty, ...(currentIsWeighted ? { isWeighted: true } : {}) }],
+      paidEntries: [{
+        slotNumber: 1,
+        productId: currentProdObj.id,
+        qty: cleanQty,
+        ...(currentIsWeighted ? { isWeighted: true } : {}),
+        ...(currentIsGramUnit ? { isGramUnitSale: true, unitWeightGrams: currentUnitWeightGrams } : {})
+      }],
       promotions: activePromotions,
       products
     });
@@ -209,7 +259,42 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
       })),
       warnings: res.warnings || []
     };
-  }, [isOpen, type, isSlotsExpanded, currentProdObj, currentIsWeighted, saleQty, activePromotions, products]);
+  }, [isOpen, type, isSlotsExpanded, currentProdObj, currentIsWeighted, currentIsGramUnit, currentUnitWeightGrams, saleQty, activePromotions, products]);
+
+  const singleProductMatchedPromos = useMemo(() => {
+    if (!isOpen || type !== 'sale' || isSlotsExpanded || !currentProdObj || activePromotions.length === 0) {
+      return [];
+    }
+    return activePromotions.filter((pr) => pr.mainProductId === currentProdObj.id);
+  }, [isOpen, type, isSlotsExpanded, currentProdObj, activePromotions]);
+
+  const searchedSaleProducts = useMemo(() => {
+    const q = String(productSearchQuery || '').trim().toLowerCase();
+    const list = products || [];
+    if (!q) return list;
+    return list.filter((p) => {
+      const nameMatch = String(p?.name || '').toLowerCase().includes(q);
+      const barcodeMatch = String(p?.barcode || '').toLowerCase().includes(q);
+      const catMatch = String(p?.category || '').toLowerCase().includes(q);
+      return nameMatch || barcodeMatch || catMatch;
+    });
+  }, [products, productSearchQuery]);
+
+  const formatQuickSaleProductLine = (p) => {
+    if (!p) return '';
+    const pPricing = calculateProductDiscountPricing(p);
+    const nameStr = formatProductNameWithDiscount(p.name, pPricing.discountPercent);
+    const priceStr = `${pPricing.discountedPrice.toLocaleString()} ${t('sum', 'so‘m')}`;
+    if (isKgProductForGramSale(p, storeType)) {
+      return `${nameStr} — ${priceStr} / kg`;
+    }
+    if (isGramUnitProduct(p)) {
+      const weightNum = resolveProductUnitWeightGrams(p);
+      const weightLabel = Number.isInteger(weightNum) ? String(weightNum) : formatDecimalCommaUZ(weightNum, 3);
+      return `${nameStr} — ${priceStr} / ${weightLabel} g`;
+    }
+    return `${nameStr} — ${priceStr}`;
+  };
 
   const activeBonusItems = isSlotsExpanded
     ? (slotsSummary.bonusItems || [])
@@ -234,7 +319,7 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
       return;
     }
     const p = productMap.get(nextId);
-    if (p && isKgProductForGramSale(p, storeType)) {
+    if (p && (isKgProductForGramSale(p, storeType) || isGramUnitProduct(p))) {
       setSaleQty('');
       return;
     }
@@ -249,12 +334,16 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
       setSaleQty('');
       return;
     }
-    if (currentIsWeighted) {
+    if (currentUsesGramInput) {
       const cleanStr = String(rawVal).trim();
       if (!/^\d+$/.test(cleanStr)) return;
       const parsedGrams = Number(cleanStr);
       if (parsedGrams > currentMaxGrams) {
-        setSaleError(`"${currentProdObj.name}" uchun omborda maksimal ${currentMaxGrams} gramm (${roundStockQty(currentProdObj.stock)} kg) qoldiq mavjud.`);
+        setSaleError(
+          currentIsWeighted
+            ? `"${currentProdObj.name}" uchun omborda maksimal ${currentMaxGrams} gramm (${roundStockQty(currentProdObj.stock)} kg) qoldiq mavjud.`
+            : `"${currentProdObj.name}" uchun omborda maksimal ${formatDecimalCommaUZ(currentMaxGrams, 0)} gramm (${formatProductStockDisplay(currentProdObj)}) qoldiq mavjud.`
+        );
         setSaleQty(currentMaxGrams);
         return;
       }
@@ -275,6 +364,8 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
       return;
     }
     setSaleError('');
+    setProductSearchQuery('');
+    setIsProductSearchOpen(false);
     setSlots(expanded);
     setIsSlotsExpanded(true);
   };
@@ -288,7 +379,7 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
     setSaleError('');
     const target = slots[slotIdx];
     const prod = target?.productId ? productMap.get(target.productId) : null;
-    if (prod && isKgProductForGramSale(prod, storeType) && nextQty !== '') {
+    if (prod && (isKgProductForGramSale(prod, storeType) || isGramUnitProduct(prod)) && nextQty !== '') {
       const cleanStr = String(nextQty).trim();
       if (!/^\d+$/.test(cleanStr)) return;
       const slotMaxGrams = getMaxAllowedQtyForSlot(slots, slotIdx, prod.id, products, storeType);
@@ -307,17 +398,22 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
     });
   };
 
-  const currentWeightCheck = currentIsWeighted ? parseGramWeightInput(saleQty) : null;
+  const currentWeightCheck = currentUsesGramInput ? parseGramWeightInput(saleQty) : null;
   const currentWeightedPricing = currentIsWeighted && currentWeightCheck?.ok
     ? calculateWeightedProductPricing(currentProdObj, currentWeightCheck.grams)
+    : null;
+  const currentGramUnitPricing = currentIsGramUnit && currentWeightCheck?.ok
+    ? calculateGramUnitProductPricing(currentProdObj, currentWeightCheck.grams, currentUnitWeightGrams)
     : null;
 
   const initialSaleAmount = currentIsWeighted
     ? (currentWeightedPricing ? currentWeightedPricing.finalTotal : 0)
-    : (currentProdPricing
-        ? (Math.max(0, Math.floor(Number(saleQty) || 0)) * currentProdPricing.discountedPrice)
-        : 0);
-  const initialSaleValid = currentIsWeighted
+    : currentIsGramUnit
+      ? (currentGramUnitPricing ? currentGramUnitPricing.finalTotal : 0)
+      : (currentProdPricing
+          ? (Math.max(0, Math.floor(Number(saleQty) || 0)) * currentProdPricing.discountedPrice)
+          : 0);
+  const initialSaleValid = currentUsesGramInput
     ? Boolean(currentProdObj && currentWeightCheck?.ok && currentWeightCheck.grams <= currentMaxGrams)
     : Boolean(
         currentProdObj &&
@@ -385,7 +481,7 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
           const it = payload.items[0];
           notifySuccess(
             t('saleSuccessTitle', 'Savdo saqlandi!'),
-            `${it.productName} (${it.qty} ${it.unit || 'dona'}) — ${payload.total.toLocaleString()} so‘m savdosi amalga oshirildi.`
+            `${it.productName} (${formatSaleItemQtyDisplay(it)}) — ${payload.total.toLocaleString()} so‘m savdosi amalga oshirildi.`
           );
         } else {
           notifySuccess(
@@ -433,6 +529,17 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
       notifyError('Miqdor hisobi xatosi', threshCheck.error);
       return;
     }
+    let resolvedUnitWeightGrams;
+    if (isGramUnit(prodUnit)) {
+      const unitWeightCheck = parseGramUnitWeightInput(prodUnitWeightGrams);
+      if (!unitWeightCheck.ok) {
+        setProdUnitWeightError(unitWeightCheck.error);
+        notifyError('Og‘irlik xatosi', unitWeightCheck.error);
+        return;
+      }
+      resolvedUnitWeightGrams = unitWeightCheck.grams;
+    }
+    setProdUnitWeightError('');
     setProdThreshError('');
     try {
       const parsedStock = prodStock === '' || prodStock === undefined ? 1 : Number(prodStock);
@@ -441,6 +548,7 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
         name: prodName,
         category: resolvedCat || prodCategory,
         unit: prodUnit,
+        ...(isGramUnit(prodUnit) ? { unitWeightGrams: resolvedUnitWeightGrams } : {}),
         price: Number(prodPrice),
         costPrice: Number(prodCost) || Math.round(Number(prodPrice) * 0.75),
         stock: parsedStock,
@@ -500,40 +608,40 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
 
   return (
     <ModalPortal>
-    <div className="fixed inset-0 z-[99999] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 font-sans select-none animate-in fade-in duration-150">
-      <div className={`bg-white rounded-3xl p-6 sm:p-7 w-full ${isSaleExpanded ? 'max-w-2xl flex flex-col' : 'max-w-lg overflow-y-auto'} shadow-2xl border border-slate-100 space-y-5 max-h-[90vh]`}>
+    <div className="fixed inset-0 z-[99999] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 max-sm:p-2 font-sans select-none animate-in fade-in duration-150">
+      <div className={`bg-white rounded-3xl max-sm:rounded-2xl p-6 sm:p-7 max-sm:p-3.5 w-full ${isSaleExpanded ? 'max-w-2xl flex flex-col' : 'max-w-lg overflow-y-auto'} shadow-2xl border border-slate-100 space-y-5 max-sm:space-y-3 max-h-[90vh] max-sm:max-h-[92dvh]`}>
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-slate-100 pb-3.5 shrink-0">
-          <div className="flex items-center space-x-3">
+        <div className="flex items-center justify-between border-b border-slate-100 pb-3.5 max-sm:pb-2.5 shrink-0">
+          <div className="flex items-center space-x-3 max-sm:space-x-2">
             {type === 'sale' && (
-              <div className="w-10 h-10 rounded-2xl bg-emerald-500 text-white flex items-center justify-center shadow-md shadow-emerald-500/20">
-                <ShoppingCart className="w-5 h-5" />
+              <div className="w-10 h-10 max-sm:w-8 max-sm:h-8 rounded-2xl max-sm:rounded-xl bg-emerald-500 text-white flex items-center justify-center shadow-md shadow-emerald-500/20">
+                <ShoppingCart className="w-5 h-5 max-sm:w-4 max-sm:h-4" />
               </div>
             )}
             {type === 'debt' && (
-              <div className="w-10 h-10 rounded-2xl bg-amber-500 text-white flex items-center justify-center shadow-md shadow-amber-500/20">
-                <UserPlus className="w-5 h-5" />
+              <div className="w-10 h-10 max-sm:w-8 max-sm:h-8 rounded-2xl max-sm:rounded-xl bg-amber-500 text-white flex items-center justify-center shadow-md shadow-amber-500/20">
+                <UserPlus className="w-5 h-5 max-sm:w-4 max-sm:h-4" />
               </div>
             )}
             {type === 'product' && (
-              <div className="w-10 h-10 rounded-2xl bg-blue-600 text-white flex items-center justify-center shadow-md shadow-blue-600/20">
-                <Package className="w-5 h-5" />
+              <div className="w-10 h-10 max-sm:w-8 max-sm:h-8 rounded-2xl max-sm:rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-md shadow-blue-600/20">
+                <Package className="w-5 h-5 max-sm:w-4 max-sm:h-4" />
               </div>
             )}
             {type === 'order' && (
-              <div className="w-10 h-10 rounded-2xl bg-purple-600 text-white flex items-center justify-center shadow-md shadow-purple-600/20">
-                <ShoppingBag className="w-5 h-5" />
+              <div className="w-10 h-10 max-sm:w-8 max-sm:h-8 rounded-2xl max-sm:rounded-xl bg-purple-600 text-white flex items-center justify-center shadow-md shadow-purple-600/20">
+                <ShoppingBag className="w-5 h-5 max-sm:w-4 max-sm:h-4" />
               </div>
             )}
 
             <div>
-              <h3 className="font-black text-slate-900 text-base">
+              <h3 className="font-black text-slate-900 text-base max-sm:text-sm">
                 {type === 'sale' && t('newSaleAction', 'Yangi Savdo Qilish')}
                 {type === 'debt' && t('addDebtAction', 'Yangi Qarz Kiritish')}
                 {type === 'product' && t('addProductAction', 'Mahsulot Qo‘shish')}
                 {type === 'order' && t('btnAddOrder', 'Yetkazib Beruvchiga Buyurtma')}
               </h3>
-              <p className="text-xs text-slate-400 mt-0.5 flex items-center gap-1">
+              <p className="text-xs max-sm:text-[11px] text-slate-400 mt-0.5 flex items-center gap-1">
                 <span>{currentStore?.name || storeConfig.name}</span>
               </p>
             </div>
@@ -546,33 +654,113 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
 
         {/* 1. SALE FORM */}
         {type === 'sale' && (
-          <form onSubmit={handleSaleSubmit} className={`space-y-4 text-xs font-sans ${isSaleExpanded ? 'flex flex-col min-h-0 flex-1' : ''}`}>
+          <form onSubmit={handleSaleSubmit} className={`space-y-4 max-sm:space-y-2.5 text-xs font-sans ${isSaleExpanded ? 'flex flex-col min-h-0 flex-1' : ''}`}>
             {!isSlotsExpanded ? (
               <>
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">{t('colProduct', 'Mahsulot')} *</label>
+                <div className="space-y-1.5" ref={productSearchRef}>
+                  <label className="block font-bold text-slate-700">{t('colProduct', 'Mahsulot')} *</label>
+                  {/* Qidiruv maydoni */}
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      data-testid="pos-product-search-input"
+                      placeholder="Mahsulot nomi bo‘yicha qidirish..."
+                      value={productSearchQuery}
+                      onFocus={() => setIsProductSearchOpen(true)}
+                      onChange={(e) => {
+                        setProductSearchQuery(e.target.value);
+                        setIsProductSearchOpen(true);
+                      }}
+                      className="w-full pl-8 pr-8 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/25 focus:border-blue-500"
+                    />
+                    {productSearchQuery && (
+                      <button
+                        type="button"
+                        aria-label="Qidiruvni tozalash"
+                        onClick={() => {
+                          setProductSearchQuery('');
+                          setIsProductSearchOpen(false);
+                        }}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-lg text-slate-400 hover:text-slate-600 cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+
+                    {/* Jonli qidiruv natijalari */}
+                    {isProductSearchOpen && productSearchQuery.trim().length > 0 && (
+                      <div
+                        data-testid="pos-product-search-results"
+                        className="absolute left-0 right-0 top-full mt-1.5 z-40 bg-white border border-slate-200 rounded-2xl shadow-xl max-h-48 overflow-y-auto p-1.5 space-y-1"
+                      >
+                        {searchedSaleProducts.length === 0 ? (
+                          <div className="py-3 px-2 text-center text-[11px] font-semibold text-slate-400">
+                            Mos mahsulot topilmadi
+                          </div>
+                        ) : (
+                          searchedSaleProducts.map((p) => {
+                            const outOfStock = (Number(p.stock) || 0) <= 0;
+                            const isCur = selectedProduct === p.id;
+                            const hasPromo = activePromotions.some((pr) => pr.mainProductId === p.id);
+                            return (
+                              <button
+                                key={p.id}
+                                type="button"
+                                disabled={outOfStock}
+                                onClick={() => {
+                                  handleInitialProductChange(p.id);
+                                  setProductSearchQuery('');
+                                  setIsProductSearchOpen(false);
+                                }}
+                                className={`w-full text-left px-2.5 py-2 rounded-xl text-xs flex items-center justify-between gap-2 transition-colors ${
+                                  outOfStock
+                                    ? 'opacity-45 cursor-not-allowed text-slate-400'
+                                    : isCur
+                                      ? 'bg-blue-50 text-blue-700 font-bold cursor-pointer'
+                                      : 'hover:bg-slate-50 text-slate-800 cursor-pointer'
+                                }`}
+                              >
+                                <span className="font-bold truncate">{formatQuickSaleProductLine(p)}</span>
+                                <span className="flex items-center gap-1 shrink-0">
+                                  {hasPromo && (
+                                    <span className="px-1.5 py-0.5 rounded-md bg-emerald-100 text-emerald-700 text-[10px] font-black">
+                                      Aksiya
+                                    </span>
+                                  )}
+                                  {outOfStock && (
+                                    <span className="px-1.5 py-0.5 rounded-md bg-rose-100 text-rose-700 text-[10px] font-bold">
+                                      Tugagan
+                                    </span>
+                                  )}
+                                </span>
+                              </button>
+                            );
+                          })
+                        )}
+                      </div>
+                    )}
+                  </div>
+
                   <div className="flex items-stretch gap-2">
                     <select
                       value={selectedProduct}
                       onChange={(e) => handleInitialProductChange(e.target.value)}
-                      className="flex-1 min-w-0 p-3 bg-slate-50 border border-slate-200 rounded-2xl font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/30 cursor-pointer"
+                      className="flex-1 min-w-0 p-3 max-sm:p-2.5 bg-slate-50 border border-slate-200 rounded-2xl max-sm:rounded-xl font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/30 cursor-pointer"
                     >
                       <option value="">Mahsulotni tanlang...</option>
-                      {products.map(p => {
-                        const pPricing = calculateProductDiscountPricing(p);
-                        return (
-                          <option key={p.id} value={p.id} disabled={(Number(p.stock) || 0) <= 0}>
-                            {formatProductNameWithDiscount(p.name, pPricing.discountPercent)} — {pPricing.discountedPrice.toLocaleString()} {t('sum', 'so‘m')}
-                          </option>
-                        );
-                      })}
+                      {products.map(p => (
+                        <option key={p.id} value={p.id} disabled={(Number(p.stock) || 0) <= 0}>
+                          {formatQuickSaleProductLine(p)}
+                        </option>
+                      ))}
                     </select>
                     <button
                       type="button"
                       onClick={handleExpandSlots}
                       disabled={!selectedProduct}
                       aria-label="Ko‘p mahsulotli 30 ta slotni ochish"
-                      className={`shrink-0 w-12 rounded-2xl border font-black text-lg flex items-center justify-center transition-all ${
+                      className={`shrink-0 w-12 max-sm:w-10 rounded-2xl max-sm:rounded-xl border font-black text-lg flex items-center justify-center transition-all ${
                         selectedProduct
                           ? 'bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white border-blue-500/40 shadow-md shadow-blue-600/25 cursor-pointer active:scale-95'
                           : 'bg-slate-100 dark:bg-slate-800/70 text-slate-400 dark:text-slate-500 border-slate-200 dark:border-slate-700/60 opacity-45 cursor-not-allowed'
@@ -587,28 +775,30 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
                   <label className="block font-bold text-slate-700 mb-1">
                     {currentIsWeighted
                       ? 'Og‘irlik (gramm) *'
-                      : `${t('colStock', 'Qoldiq miqdori')} (${currentProdObj?.unit || t('unitPiece', 'dona')})`}
+                      : currentIsGramUnit
+                        ? 'Mahsulot og‘irligi (gramm) *'
+                        : `${t('colStock', 'Qoldiq miqdori')} (${currentProdObj?.unit || t('unitPiece', 'dona')})`}
                   </label>
                   <div className="relative flex items-center">
                     <input
                       type="number"
-                      min={currentIsWeighted ? 1 : 0}
+                      min={currentUsesGramInput ? 1 : 0}
                       step="1"
-                      max={currentIsWeighted ? (currentMaxGrams || undefined) : (currentProdStock || undefined)}
+                      max={currentUsesGramInput ? (currentMaxGrams || undefined) : (currentProdStock || undefined)}
                       disabled={!selectedProduct}
-                      placeholder={currentIsWeighted ? 'Masalan: 500' : undefined}
-                      data-testid={currentIsWeighted ? 'pos-initial-weight-input' : 'pos-initial-qty-input'}
-                      value={selectedProduct ? saleQty : (currentIsWeighted ? '' : 1)}
+                      placeholder={currentUsesGramInput ? 'Masalan: 700' : undefined}
+                      data-testid={currentUsesGramInput ? 'pos-initial-weight-input' : 'pos-initial-qty-input'}
+                      value={selectedProduct ? saleQty : (currentUsesGramInput ? '' : 1)}
                       onKeyDown={blockInvalidQtyKey}
                       onChange={(e) => handleInitialQtyChange(e.target.value)}
                       onBlur={() => {
-                        if (!currentIsWeighted && selectedProduct && saleQty === '') setSaleQty(0);
+                        if (!currentUsesGramInput && selectedProduct && saleQty === '') setSaleQty(0);
                       }}
-                      className={`w-full p-3 ${currentIsWeighted ? 'pr-16' : ''} bg-slate-50 border border-slate-200 rounded-2xl font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/30 ${
+                      className={`w-full p-3 ${currentUsesGramInput ? 'pr-16' : ''} bg-slate-50 border border-slate-200 rounded-2xl font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/30 ${
                         !selectedProduct ? 'opacity-50 cursor-not-allowed' : ''
                       }`}
                     />
-                    {currentIsWeighted && (
+                    {currentUsesGramInput && (
                       <span
                         data-testid="pos-initial-weight-unit"
                         className="pointer-events-none absolute right-3.5 text-xs font-extrabold text-slate-500"
@@ -618,15 +808,37 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
                     )}
                   </div>
                   {currentProdObj && currentProdPricing && (
-                    <div className="flex items-center justify-between text-[11px] text-slate-400 mt-1.5 px-1 gap-2 flex-wrap">
-                      {currentProdPricing.hasDiscount ? (
+                    <div className="flex items-center justify-between text-[11px] text-slate-500 mt-1.5 px-1 gap-2 flex-wrap">
+                      {currentIsGramUnit ? (
+                        <div className="flex items-center justify-between w-full gap-2 flex-wrap">
+                          <span data-testid="pos-initial-gram-price-line" className="font-bold text-slate-800">
+                            {formatQuickSaleProductLine(currentProdObj)}
+                          </span>
+                          {currentProdPricing.hasDiscount && (
+                            <span data-testid="pos-initial-original-price" className="text-[10px] text-slate-400 line-through font-medium">
+                              {currentProdPricing.originalPrice.toLocaleString()} {t('sum', 'so‘m')}
+                            </span>
+                          )}
+                        </div>
+                      ) : currentIsWeighted ? (
+                        <div className="flex items-center justify-between w-full gap-2 flex-wrap">
+                          <span data-testid="pos-initial-kg-price-line" className="font-bold text-slate-800">
+                            {formatQuickSaleProductLine(currentProdObj)}
+                          </span>
+                          {currentProdPricing.hasDiscount && (
+                            <span data-testid="pos-initial-original-price" className="text-[10px] text-slate-400 line-through font-medium">
+                              {currentProdPricing.originalPrice.toLocaleString()} {t('sum', 'so‘m')}
+                            </span>
+                          )}
+                        </div>
+                      ) : currentProdPricing.hasDiscount ? (
                         <>
                           <span data-testid="pos-initial-discount-name" className="font-extrabold text-rose-600">
                             {formatProductNameWithDiscount(currentProdObj.name, currentProdPricing.discountPercent)}
                           </span>
                           <span className="inline-flex items-baseline gap-1.5">
                             <strong data-testid="pos-initial-discounted-price" className="text-slate-900 text-xs font-black">
-                              {currentProdPricing.discountedPrice.toLocaleString()} {t('sum', 'so‘m')}{currentIsWeighted ? ' / kg' : ''}
+                              {currentProdPricing.discountedPrice.toLocaleString()} {t('sum', 'so‘m')}
                             </strong>
                             <span data-testid="pos-initial-original-price" className="text-[10px] text-slate-400 line-through font-medium">
                               {currentProdPricing.originalPrice.toLocaleString()} {t('sum', 'so‘m')}
@@ -637,7 +849,7 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
                         <span>
                           Narxi:{' '}
                           <strong className="text-slate-600">
-                            {currentProdPricing.originalPrice.toLocaleString()} {t('sum', 'so‘m')}{currentIsWeighted ? ' / kg' : ''}
+                            {currentProdPricing.originalPrice.toLocaleString()} {t('sum', 'so‘m')}
                           </strong>
                         </span>
                       )}
@@ -659,30 +871,70 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
                   </div>
                 )}
 
-                {activeBonusItems.length > 0 && (
+                {activeBonusItems.length > 0 ? (
                   <div
                     data-testid="bonus-products-section"
-                    className="p-3 rounded-2xl border border-emerald-300 bg-emerald-50/85 space-y-1.5"
+                    className="p-3 max-sm:p-2.5 rounded-2xl max-sm:rounded-xl border-2 border-emerald-400/80 dark:border-emerald-500/50 bg-gradient-to-br from-emerald-50 via-teal-50/70 to-white dark:from-emerald-950/60 dark:via-teal-950/40 dark:to-slate-900 shadow-xs space-y-2"
                   >
-                    <div className="flex items-center gap-1.5 text-xs font-extrabold text-emerald-800">
-                      <Gift className="w-3.5 h-3.5 text-emerald-600" />
-                      <span>Bonus mahsulotlar</span>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="w-6 h-6 rounded-lg bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-xs">
+                          <Gift className="w-3.5 h-3.5" />
+                        </span>
+                        <span className="text-xs font-black text-emerald-900 dark:text-emerald-200 truncate">
+                          Bonus mahsulot qo‘shildi
+                        </span>
+                      </div>
+                      <span className="px-2 py-0.5 rounded-lg bg-emerald-600 text-white text-[10px] font-black uppercase tracking-wide shrink-0">
+                        BONUS · 0 so‘m
+                      </span>
                     </div>
-                    <div className="space-y-1">
+                    <div className="space-y-1.5">
                       {activeBonusItems.map((b, i) => (
                         <div
                           key={`${b.promoId}-${b.bonusProductId}-${i}`}
-                          className="flex items-center justify-between text-xs font-bold text-emerald-900 bg-white/80 px-2.5 py-1.5 rounded-xl border border-emerald-200/80"
+                          className="flex items-center justify-between gap-2 bg-white/95 dark:bg-slate-900/80 px-2.5 py-2 rounded-xl border border-emerald-200 dark:border-emerald-600/40"
                         >
-                          <span>
-                            {b.productName} ({b.qty} {b.unit || 'dona'})
-                          </span>
-                          <span className="text-[11px] font-extrabold text-emerald-700">
-                            {b.promoLabel || b.promoType} · 0 so‘m
+                          <div className="min-w-0 flex-1">
+                            <div className="text-xs font-extrabold text-slate-900 leading-snug break-words">
+                              {b.productName}
+                            </div>
+                            <div className="text-[10px] font-bold text-emerald-700 dark:text-emerald-300 mt-0.5">
+                              Aksiya ({b.promoLabel || b.promoType}) · Bepul bonus
+                            </div>
+                          </div>
+                          <span className="px-2 py-1 rounded-lg bg-emerald-100 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-500/40 text-[11px] font-black shrink-0 tabular-nums">
+                            +{formatSaleItemQtyDisplay(b)}
                           </span>
                         </div>
                       ))}
                     </div>
+                  </div>
+                ) : singleProductMatchedPromos.length > 0 && (
+                  <div
+                    data-testid="promo-hint-banner"
+                    className="p-2.5 rounded-2xl max-sm:rounded-xl border border-emerald-300/80 dark:border-emerald-500/40 bg-emerald-50/70 dark:bg-emerald-950/35 space-y-1"
+                  >
+                    <div className="flex items-center gap-1.5 text-[11px] font-extrabold text-emerald-800 dark:text-emerald-300">
+                      <Gift className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                      <span>Aksiyali mahsulot — bonus sharti</span>
+                    </div>
+                    {singleProductMatchedPromos.slice(0, 2).map((pr) => {
+                      const bonusProd = productMap.get(pr.bonusProductId);
+                      return (
+                        <div key={pr.id} className="text-[11px] font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-between gap-2 flex-wrap">
+                          <span>
+                            {pr.mainQty} {currentProdObj?.unit || 'dona'} olganda:{' '}
+                            <strong className="text-emerald-700 dark:text-emerald-300">
+                              +{pr.bonusQty} {bonusProd?.unit || 'dona'} {bonusProd?.name || 'Bonus mahsulot'}
+                            </strong>
+                          </span>
+                          <span className="px-1.5 py-0.5 rounded-md bg-emerald-600 text-white text-[10px] font-black shrink-0">
+                            Bonus ({pr.promoType})
+                          </span>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </>
@@ -697,6 +949,92 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
                   </span>
                 </div>
 
+                {/* 30 talik slotlar ustida doim ko'rinadigan qidiruv maydoni */}
+                <div className="relative shrink-0" ref={productSearchRef}>
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    data-testid="pos-slots-search-input"
+                    placeholder="Mahsulot nomi bo‘yicha qidirish..."
+                    value={productSearchQuery}
+                    onFocus={() => setIsProductSearchOpen(true)}
+                    onChange={(e) => {
+                      setProductSearchQuery(e.target.value);
+                      setIsProductSearchOpen(true);
+                    }}
+                    className="w-full pl-8 pr-8 py-2 max-sm:py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/25 focus:border-blue-500"
+                  />
+                  {productSearchQuery && (
+                    <button
+                      type="button"
+                      aria-label="Qidiruvni tozalash"
+                      onClick={() => {
+                        setProductSearchQuery('');
+                        setIsProductSearchOpen(false);
+                      }}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-lg text-slate-400 hover:text-slate-600 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+
+                  {isProductSearchOpen && productSearchQuery.trim().length > 0 && (
+                    <div
+                      data-testid="pos-slots-search-results"
+                      className="absolute left-0 right-0 top-full mt-1.5 z-40 bg-white border border-slate-200 rounded-2xl shadow-xl max-h-48 overflow-y-auto p-1.5 space-y-1"
+                    >
+                      {searchedSaleProducts.length === 0 ? (
+                        <div className="py-3 px-2 text-center text-[11px] font-semibold text-slate-400">
+                          Mos mahsulot topilmadi
+                        </div>
+                      ) : (
+                        searchedSaleProducts.map((p) => {
+                          const outOfStock = (Number(p.stock) || 0) <= 0;
+                          const hasPromo = activePromotions.some((pr) => pr.mainProductId === p.id);
+                          return (
+                            <button
+                              key={p.id}
+                              type="button"
+                              disabled={outOfStock}
+                              onClick={() => {
+                                const emptyIdx = slots.findIndex((s) => !s.productId && !s.isBonus);
+                                if (emptyIdx === -1) {
+                                  setSaleError('Barcha 30 ta slot band. Yangi mahsulot qo‘shish uchun biror slotni tozalang.');
+                                  setIsProductSearchOpen(false);
+                                  return;
+                                }
+                                handleSlotProductChange(emptyIdx, p.id);
+                                setProductSearchQuery('');
+                                setIsProductSearchOpen(false);
+                                setTimeout(() => {
+                                  document.querySelector(`[data-slot-number="${emptyIdx + 1}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+                                }, 40);
+                              }}
+                              className={`w-full text-left px-2.5 py-2 rounded-xl text-xs flex items-center justify-between gap-2 transition-colors ${
+                                outOfStock
+                                  ? 'opacity-45 cursor-not-allowed text-slate-400'
+                                  : 'hover:bg-blue-50/70 dark:hover:bg-blue-950/40 text-slate-800 cursor-pointer'
+                              }`}
+                            >
+                              <span className="font-bold truncate">{formatQuickSaleProductLine(p)}</span>
+                              <span className="flex items-center gap-1 shrink-0">
+                                {hasPromo && (
+                                  <span className="text-[10px] font-black px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300">
+                                    Aksiya
+                                  </span>
+                                )}
+                                {outOfStock && (
+                                  <span className="text-[10px] font-bold text-rose-500">Tugagan</span>
+                                )}
+                              </span>
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  )}
+                </div>
+
                 <div
                   data-testid="pos-slots-grid"
                   className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[290px] sm:max-h-[320px] overflow-y-auto overflow-x-hidden pr-1 py-0.5"
@@ -708,19 +1046,26 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
                     const slotProd = isSlotActive ? productMap.get(slot.productId) : null;
                     const slotPricing = slotProd && !isBonusSlot ? calculateProductDiscountPricing(slotProd) : null;
                     const isSlotWeighted = Boolean(slotProd && !isBonusSlot && isKgProductForGramSale(slotProd, storeType));
+                    const isSlotGramUnit = Boolean(slotProd && !isBonusSlot && !isSlotWeighted && isGramUnitProduct(slotProd));
+                    const isSlotGramInput = isSlotWeighted || isSlotGramUnit;
                     const slotMax = isSlotActive && !isBonusSlot ? getMaxAllowedQtyForSlot(slots, idx, slot.productId, products, storeType) : 0;
                     const currentSlotQty = isSlotActive ? Math.max(0, Math.floor(Number(slot.qty) || 0)) : 0;
                     const slotWeightedPricing = isSlotWeighted ? calculateWeightedProductPricing(slotProd, slot.qty) : null;
+                    const slotGramUnitPricing = isSlotGramUnit ? calculateGramUnitProductPricing(slotProd, slot.qty) : null;
                     const lineTotal = isBonusSlot
                       ? 0
                       : isSlotWeighted
                         ? (slotWeightedPricing?.finalTotal || 0)
-                        : (slotPricing ? currentSlotQty * slotPricing.discountedPrice : 0);
+                        : isSlotGramUnit
+                          ? (slotGramUnitPricing?.finalTotal || 0)
+                          : (slotPricing ? currentSlotQty * slotPricing.discountedPrice : 0);
                     const originalLineTotal = isBonusSlot
                       ? 0
                       : isSlotWeighted
                         ? (slotWeightedPricing?.originalWeightTotal || 0)
-                        : (slotPricing ? currentSlotQty * slotPricing.originalPrice : 0);
+                        : isSlotGramUnit
+                          ? (slotGramUnitPricing?.originalWeightTotal || 0)
+                          : (slotPricing ? currentSlotQty * slotPricing.originalPrice : 0);
 
                     const cardColorClass = isBonusSlot
                       ? 'bg-emerald-50/90 dark:bg-emerald-950/35 border-emerald-400 ring-1 ring-emerald-400/40 shadow-sm opacity-100'
@@ -841,24 +1186,38 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
                               }`}
                             >
                               <option value="">Mahsulot tanlang...</option>
-                              {products.map(p => {
-                                const rem = getMaxAllowedQtyForSlot(slots, idx, p.id, products, storeType);
-                                const isPickable = rem > 0 || slot.productId === p.id;
-                                const pPricing = calculateProductDiscountPricing(p);
-                                return (
-                                  <option key={p.id} value={p.id} disabled={!isPickable}>
-                                    {formatProductNameWithDiscount(p.name, pPricing.discountPercent)} — {pPricing.discountedPrice.toLocaleString()} {t('sum', 'so‘m')}{isKgProductForGramSale(p, storeType) ? '/kg' : ''}
-                                  </option>
-                                );
-                              })}
+                                {products.map(p => {
+                                  const rem = getMaxAllowedQtyForSlot(slots, idx, p.id, products, storeType);
+                                  const isPickable = rem > 0 || slot.productId === p.id;
+                                  const pPricing = calculateProductDiscountPricing(p);
+                                  const unitSuffix = isKgProductForGramSale(p, storeType)
+                                    ? ' / kg'
+                                    : isGramUnitProduct(p)
+                                      ? (() => {
+                                          const w = resolveProductUnitWeightGrams(p);
+                                          return ` / ${Number.isInteger(w) ? w : formatDecimalCommaUZ(w, 3)} g`;
+                                        })()
+                                      : '';
+                                  return (
+                                    <option key={p.id} value={p.id} disabled={!isPickable}>
+                                      {formatProductNameWithDiscount(p.name, pPricing.discountPercent)} — {pPricing.discountedPrice.toLocaleString()} {t('sum', 'so‘m')}{unitSuffix}
+                                    </option>
+                                  );
+                                })}
                             </select>
                           </>
                         )}
 
                         <div className="flex items-center justify-between gap-2 pt-0.5 min-w-0">
-                          <div className="min-w-0 flex-1" />
+                          <div className="min-w-0 flex-1 text-[10px] font-semibold text-slate-500 truncate">
+                            {isSlotGramUnit && slotGramUnitPricing && slotGramUnitPricing.grams > 0
+                              ? formatGramUnitDualQty(slotGramUnitPricing.donaQty, slotGramUnitPricing.grams)
+                              : isSlotGramUnit && slotProd
+                                ? `1 dona = ${formatDecimalCommaUZ(resolveProductUnitWeightGrams(slotProd), 3)} g`
+                                : ''}
+                          </div>
 
-                          {isSlotWeighted ? (
+                          {isSlotGramInput ? (
                             <div className="flex items-center gap-1.5 shrink-0">
                               <input
                                 type="number"
@@ -866,7 +1225,7 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
                                 step="1"
                                 max={slotMax || undefined}
                                 value={slot.qty}
-                                placeholder="500"
+                                placeholder={isSlotGramUnit ? '700' : '500'}
                                 data-testid={`pos-slot-weight-input-${slot.slotNumber}`}
                                 aria-label={`${slot.slotNumber}-slot og‘irligi (gramm)`}
                                 onKeyDown={blockInvalidQtyKey}
@@ -887,7 +1246,7 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
                               disabled={!isSlotActive || isBonusSlot || currentSlotQty <= 0}
                               onClick={() => handleSlotQtyDelta(idx, -1)}
                               aria-label={`${slot.slotNumber}-slot miqdorini kamaytirish`}
-                              className={`w-7 h-7 rounded-lg border flex items-center justify-center transition-colors ${
+                              className={`w-7 h-7 max-sm:w-9 max-sm:h-9 rounded-lg border flex items-center justify-center transition-colors ${
                                 isSlotActive && !isBonusSlot && currentSlotQty > 0
                                   ? 'bg-slate-100 border-slate-200 text-slate-700 hover:bg-slate-200 cursor-pointer'
                                   : 'bg-slate-100/70 border-slate-200/60 text-slate-400 cursor-not-allowed'
@@ -899,9 +1258,9 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
                             {isBonusSlot ? (
                               <div
                                 aria-label={`${slot.slotNumber}-slot miqdori`}
-                                className="min-w-12 px-1.5 h-7 flex items-center justify-center rounded-lg border border-emerald-300 bg-emerald-100/70 text-xs font-bold text-emerald-800 select-none cursor-not-allowed"
+                                className="min-w-12 px-1.5 h-7 max-sm:h-9 flex items-center justify-center rounded-lg border border-emerald-300 bg-emerald-100/70 text-xs font-bold text-emerald-800 select-none cursor-not-allowed"
                               >
-                                {slot.isWeighted ? `${slot.qty} kg` : slot.qty}
+                                {slot.isWeighted ? `${slot.qty} kg` : slot.isGramUnitSale ? formatGramUnitDualQty(slot.qty, slot.soldGrams) : slot.qty}
                               </div>
                             ) : (
                               <input
@@ -921,7 +1280,7 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
                                     handleSlotQtyChange(idx, 0);
                                   }
                                 }}
-                                className={`w-12 h-7 text-center rounded-lg border text-xs font-bold focus:outline-none ${
+                                className={`w-12 h-7 max-sm:h-9 text-center rounded-lg border text-xs font-bold focus:outline-none ${
                                   isSlotActive
                                     ? 'bg-slate-50 border-slate-200 text-slate-900 focus:ring-2 focus:ring-blue-500/30'
                                     : 'bg-slate-100/70 border-slate-200/60 text-slate-400 cursor-not-allowed select-none'
@@ -934,7 +1293,7 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
                               disabled={!isSlotActive || isBonusSlot || currentSlotQty >= slotMax}
                               onClick={() => handleSlotQtyDelta(idx, 1)}
                               aria-label={`${slot.slotNumber}-slot miqdorini oshirish`}
-                              className={`w-7 h-7 rounded-lg border flex items-center justify-center transition-colors ${
+                              className={`w-7 h-7 max-sm:w-9 max-sm:h-9 rounded-lg border flex items-center justify-center transition-colors ${
                                 isSlotActive && !isBonusSlot && currentSlotQty < slotMax
                                   ? 'bg-slate-100 border-slate-200 text-slate-700 hover:bg-slate-200 cursor-pointer'
                                   : 'bg-slate-100/70 border-slate-200/60 text-slate-400 cursor-not-allowed'
@@ -967,15 +1326,15 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
             )}
 
             {/* Pastki qism: Naqd, Karta va Pul o'tkazmasi to'lov turlari */}
-            <div className="shrink-0 space-y-3 pt-1">
+            <div className="shrink-0 space-y-3 max-sm:space-y-2 pt-1">
               <div>
-                <label className="block font-bold text-slate-700 mb-1.5">To‘lov turi</label>
-                <div className="grid grid-cols-3 gap-2">
+                <label className="block font-bold text-slate-700 mb-1.5 max-sm:mb-1">To‘lov turi</label>
+                <div className="grid grid-cols-3 max-sm:grid-cols-2 gap-2 max-sm:gap-1.5">
                   <button
                     type="button"
                     data-testid="payment-type-cash-btn"
                     onClick={() => setPaymentType('Naqd')}
-                    className={`py-2.5 px-2.5 rounded-2xl border font-bold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                    className={`py-2.5 max-sm:py-2 max-sm:min-h-[38px] px-2.5 rounded-2xl max-sm:rounded-xl border font-bold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
                       paymentType === 'Naqd'
                         ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white border-blue-500/50 shadow-md shadow-blue-600/20'
                         : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
@@ -988,7 +1347,7 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
                     type="button"
                     data-testid="payment-type-card-btn"
                     onClick={() => setPaymentType('Karta')}
-                    className={`py-2.5 px-2.5 rounded-2xl border font-bold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                    className={`py-2.5 max-sm:py-2 max-sm:min-h-[38px] px-2.5 rounded-2xl max-sm:rounded-xl border font-bold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
                       paymentType === 'Karta'
                         ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white border-blue-500/50 shadow-md shadow-blue-600/20'
                         : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
@@ -1001,21 +1360,21 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
                     type="button"
                     data-testid="payment-type-transfer-btn"
                     onClick={() => setPaymentType("Pul o'tkazmasi")}
-                    className={`py-2.5 px-2 rounded-2xl border font-bold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                    className={`py-2.5 max-sm:py-2 max-sm:min-h-[38px] max-sm:col-span-2 px-2 rounded-2xl max-sm:rounded-xl border font-bold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
                       paymentType === "Pul o'tkazmasi"
                         ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white border-blue-500/50 shadow-md shadow-blue-600/20'
                         : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
                     }`}
                   >
                     <ArrowLeftRight className="w-4 h-4 shrink-0" />
-                    <span className="truncate">Pul o'tkazmasi</span>
+                    <span className="truncate max-sm:whitespace-normal">Pul o'tkazmasi</span>
                   </button>
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 max-sm:grid-cols-2 gap-3 max-sm:gap-2">
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1">
+                  <label className="block font-bold text-slate-700 mb-1 max-sm:text-[11px]">
                     Kelishilgan summa
                   </label>
                   <div className="relative">
@@ -1028,29 +1387,29 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
                       value={formatAgreedTotalDisplay(agreedTotalInput)}
                       onKeyDown={handleAgreedTotalKeyDown}
                       onChange={handleAgreedTotalChange}
-                      className="w-full p-3 pr-12 bg-slate-50 border border-slate-200 rounded-2xl font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                      className="w-full p-3 max-sm:p-2.5 pr-12 max-sm:pr-10 bg-slate-50 border border-slate-200 rounded-2xl max-sm:rounded-xl font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
                     />
-                    <span className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">
+                    <span className="pointer-events-none absolute right-3.5 max-sm:right-2.5 top-1/2 -translate-y-1/2 text-xs max-sm:text-[10px] font-bold text-slate-400">
                       {t('sum', 'so‘m')}
                     </span>
                   </div>
                 </div>
 
-                <div className="p-3 bg-emerald-50 rounded-2xl border border-emerald-100 flex flex-col justify-center">
+                <div className="p-3 max-sm:p-2.5 bg-emerald-50 rounded-2xl max-sm:rounded-xl border border-emerald-100 flex flex-col justify-center">
                   <span className="text-[10px] text-emerald-700 font-extrabold uppercase">Jami hisob:</span>
-                  <span data-testid="sale-total-display" className="text-base font-black text-emerald-800 mt-0.5">
+                  <span data-testid="sale-total-display" className="text-base max-sm:text-sm font-black text-emerald-800 dark:text-emerald-200 mt-0.5 tabular-nums truncate">
                     {displayedTotalAmount.toLocaleString()} {t('sum', 'so‘m')}
                   </span>
                   {isSlotsExpanded && slotsSummary.validItemCount > 0 && (
-                    <span className="text-[10px] font-semibold text-emerald-700/80 mt-0.5">
-                      {slotsSummary.validItemCount} xil · {slotsSummary.totalUnits} {t('unitPiece', 'dona')}
+                    <span data-testid="sale-total-items-count" className="text-[10px] font-semibold text-emerald-700/80 dark:text-emerald-300 mt-0.5">
+                      {slotsSummary.validItemCount} xil
                     </span>
                   )}
                 </div>
               </div>
 
               {saleError && (
-                <div className="p-2.5 rounded-2xl bg-rose-50 border border-rose-200/80 text-rose-600 text-xs font-bold flex items-center gap-2">
+                <div className="p-2.5 rounded-2xl max-sm:rounded-xl bg-rose-50 border border-rose-200/80 text-rose-600 text-xs font-bold flex items-center gap-2">
                   <AlertCircle className="w-4 h-4 shrink-0" />
                   <span>{saleError}</span>
                 </div>
@@ -1059,7 +1418,7 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
               <button
                 type="submit"
                 disabled={!canConfirmSale || isSubmittingSale}
-                className={`w-full font-extrabold py-3.5 rounded-2xl transition-all mt-1 ${
+                className={`w-full font-extrabold py-3.5 max-sm:py-3 max-sm:min-h-[42px] rounded-2xl max-sm:rounded-xl transition-all mt-1 ${
                   canConfirmSale && !isSubmittingSale
                     ? 'bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white shadow-lg shadow-blue-600/25 cursor-pointer'
                     : 'bg-slate-100 dark:bg-slate-800/70 text-slate-400 dark:text-slate-500 border border-slate-200 dark:border-slate-700/60 opacity-50 cursor-not-allowed'
@@ -1073,7 +1432,7 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
 
         {/* 2. DEBT FORM */}
         {type === 'debt' && (
-          <form onSubmit={handleDebtSubmit} className="space-y-4 text-xs font-sans">
+          <form onSubmit={handleDebtSubmit} className="space-y-4 max-sm:space-y-2.5 text-xs font-sans">
             <div>
               <label className="block font-bold text-slate-700 mb-1">
                 {t('debtorNameLabel', 'Qarzdor mijoz ismi')} *
@@ -1084,13 +1443,13 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
                 placeholder="Masalan: Jamshid Aliyev"
                 value={debtName}
                 onChange={(e) => setDebtName(e.target.value)}
-                className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500/20"
+                className="w-full p-3 max-sm:p-2.5 bg-slate-50 border border-slate-200 rounded-2xl max-sm:rounded-xl font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500/20"
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-2 max-sm:grid-cols-2 gap-3 max-sm:gap-2">
               <div>
-                <label className="block font-bold text-slate-700 mb-1">
+                <label className="block font-bold text-slate-700 mb-1 max-sm:text-[11px]">
                   {t('debtorPhoneLabel', 'Telefon raqami')}
                 </label>
                 <input
@@ -1098,12 +1457,12 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
                   placeholder="+998 90 123 45 67"
                   value={debtPhone}
                   onChange={(e) => setDebtPhone(e.target.value)}
-                  className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl font-semibold text-slate-900 focus:outline-none"
+                  className="w-full p-3 max-sm:p-2.5 bg-slate-50 border border-slate-200 rounded-2xl max-sm:rounded-xl font-semibold text-slate-900 focus:outline-none"
                 />
               </div>
 
               <div>
-                <label className="block font-bold text-slate-700 mb-1">
+                <label className="block font-bold text-slate-700 mb-1 max-sm:text-[11px]">
                   {t('debtAmountInputLabel', 'Qarz summasi (so‘m)')} *
                 </label>
                 <input
@@ -1112,26 +1471,26 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
                   placeholder="80000"
                   value={debtAmount}
                   onChange={(e) => setDebtAmount(e.target.value)}
-                  className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl font-black text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500/20"
+                  className="w-full p-3 max-sm:p-2.5 bg-slate-50 border border-slate-200 rounded-2xl max-sm:rounded-xl font-black text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500/20"
                 />
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-2 max-sm:grid-cols-2 gap-3 max-sm:gap-2">
               <div>
-                <label className="block font-bold text-slate-700 mb-1">
+                <label className="block font-bold text-slate-700 mb-1 max-sm:text-[11px]">
                   {t('dueDateLabel', 'To‘lash muddati')}
                 </label>
                 <input
                   type="date"
                   value={dueDate}
                   onChange={(e) => setDueDate(e.target.value)}
-                  className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl font-semibold text-slate-900 focus:outline-none"
+                  className="w-full p-3 max-sm:p-2.5 bg-slate-50 border border-slate-200 rounded-2xl max-sm:rounded-xl font-semibold text-slate-900 focus:outline-none"
                 />
               </div>
 
               <div>
-                <label className="block font-bold text-slate-700 mb-1">
+                <label className="block font-bold text-slate-700 mb-1 max-sm:text-[11px]">
                   {t('debtNoteLabel', 'Izoh / Mahsulotlar')}
                 </label>
                 <input
@@ -1139,14 +1498,14 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
                   placeholder="Tovar xaridi..."
                   value={debtNote}
                   onChange={(e) => setDebtNote(e.target.value)}
-                  className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl font-semibold text-slate-900 focus:outline-none"
+                  className="w-full p-3 max-sm:p-2.5 bg-slate-50 border border-slate-200 rounded-2xl max-sm:rounded-xl font-semibold text-slate-900 focus:outline-none"
                 />
               </div>
             </div>
 
             <button
               type="submit"
-              className="w-full bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-white font-extrabold py-3.5 rounded-2xl shadow-lg shadow-amber-500/25 transition-all mt-2 cursor-pointer"
+              className="w-full bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-white font-extrabold py-3.5 max-sm:py-3 max-sm:min-h-[42px] rounded-2xl max-sm:rounded-xl shadow-lg shadow-amber-500/25 transition-all mt-2 cursor-pointer"
             >
               {t('btnAddDebt', 'Qarzni Kiritish')}
             </button>
@@ -1155,7 +1514,7 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
 
         {/* 3. PRODUCT FORM WITH STORE-SPECIFIC FIELDS */}
         {type === 'product' && (
-          <form onSubmit={handleProductSubmit} className="space-y-4 text-xs font-sans">
+          <form onSubmit={handleProductSubmit} className="space-y-4 max-sm:space-y-2.5 text-xs font-sans">
             <div>
               <label className="block font-bold text-slate-700 mb-1">
                 {t('colProduct', 'Mahsulot nomi')} *
@@ -1166,13 +1525,13 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
                 placeholder={`Masalan: ${storeConfig.sampleProducts?.[0]?.name || 'Tovar nomi'}`}
                 value={prodName}
                 onChange={(e) => setProdName(e.target.value)}
-                className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                className="w-full p-3 max-sm:p-2.5 bg-slate-50 border border-slate-200 rounded-2xl max-sm:rounded-xl font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-2 max-sm:grid-cols-2 gap-3 max-sm:gap-2">
               <div>
-                <label className="block font-bold text-slate-700 mb-1">{t('colCategory', 'Kategoriya')}</label>
+                <label className="block font-bold text-slate-700 mb-1 max-sm:text-[11px]">{t('colCategory', 'Kategoriya')}</label>
                 <CategoryCombobox
                   value={prodCategory}
                   onChange={setProdCategory}
@@ -1186,11 +1545,18 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
               </div>
 
               <div>
-                <label className="block font-bold text-slate-700 mb-1">{t('fieldUnit', 'O‘lchov birligi')}</label>
+                <label className="block font-bold text-slate-700 mb-1 max-sm:text-[11px]">{t('fieldUnit', 'O‘lchov birligi')}</label>
                 <select
                   value={prodUnit}
-                  onChange={(e) => setProdUnit(e.target.value)}
-                  className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl font-semibold text-slate-900 focus:outline-none cursor-pointer"
+                  onChange={(e) => {
+                    const nextUnit = e.target.value;
+                    setProdUnit(nextUnit);
+                    setProdUnitWeightError('');
+                    if (isGramUnit(nextUnit) && !String(prodUnitWeightGrams || '').trim()) {
+                      setProdUnitWeightGrams('1000');
+                    }
+                  }}
+                  className="w-full p-3 max-sm:p-2.5 bg-slate-50 border border-slate-200 rounded-2xl max-sm:rounded-xl font-semibold text-slate-900 focus:outline-none cursor-pointer"
                 >
                   {storeConfig.units.map(u => (
                     <option key={u} value={u}>{u}</option>
@@ -1199,32 +1565,82 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
               </div>
             </div>
 
-            <div className="grid grid-cols-3 gap-2.5">
+            {isGramUnit(prodUnit) && (
+              <div
+                data-testid="add-product-unit-weight-field"
+                className="p-4 max-sm:p-3.5 rounded-2xl border-2 border-blue-200 dark:border-blue-500/40 bg-gradient-to-br from-blue-50/95 via-indigo-50/60 to-white dark:from-blue-950/50 dark:via-indigo-950/35 dark:to-slate-900/60 shadow-xs space-y-2.5"
+              >
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <label
+                    htmlFor="add-product-unit-weight-input"
+                    className="flex items-center gap-2 text-xs font-extrabold text-slate-900 dark:text-slate-100 leading-tight"
+                  >
+                    <span className="w-7 h-7 rounded-xl bg-blue-600/10 dark:bg-blue-500/20 border border-blue-200/80 dark:border-blue-500/35 text-blue-600 dark:text-blue-300 flex items-center justify-center shrink-0">
+                      <Scale className="w-3.5 h-3.5" />
+                    </span>
+                    <span>1 dona og‘irligi (gramm)</span>
+                  </label>
+                  <span className="px-2 py-0.5 rounded-lg bg-blue-600/10 dark:bg-blue-500/20 border border-blue-200/80 dark:border-blue-400/30 text-[10px] font-extrabold text-blue-700 dark:text-blue-300 shrink-0">
+                    Bo‘sh qolsa: 1000 g
+                  </span>
+                </div>
+
+                <div className="flex items-stretch rounded-xl border-2 border-blue-300/80 dark:border-blue-500/45 bg-white focus-within:border-blue-600 dark:focus-within:border-blue-400 focus-within:ring-4 focus-within:ring-blue-500/15 overflow-hidden transition-all shadow-xs">
+                  <input
+                    id="add-product-unit-weight-input"
+                    type="number"
+                    min="1"
+                    step="any"
+                    placeholder="1000"
+                    data-testid="add-product-unit-weight-input"
+                    value={prodUnitWeightGrams}
+                    onChange={(e) => {
+                      setProdUnitWeightGrams(e.target.value);
+                      if (prodUnitWeightError) setProdUnitWeightError('');
+                    }}
+                    className="flex-1 min-w-0 px-3.5 py-2.5 bg-transparent text-sm font-black text-slate-900 placeholder:text-slate-400 placeholder:font-semibold focus:outline-none tabular-nums"
+                  />
+                  <span className="px-3.5 max-sm:px-3 flex items-center justify-center bg-blue-600/10 dark:bg-blue-500/20 border-l border-blue-200 dark:border-blue-500/35 text-xs font-black tracking-wide text-blue-700 dark:text-blue-300 shrink-0 select-none">
+                    gramm
+                  </span>
+                </div>
+
+                {prodUnitWeightError ? (
+                  <p className="text-[11px] font-bold text-rose-600 dark:text-rose-400 leading-snug">{prodUnitWeightError}</p>
+                ) : (
+                  <p className="text-[11px] font-medium text-slate-600 dark:text-slate-300 leading-relaxed break-words">
+                    Sotish narxi shu og‘irlik (<strong className="font-extrabold text-slate-900 dark:text-white">1 dona = {formatDecimalCommaUZ(parseGramUnitWeightInput(prodUnitWeightGrams).grams || 1000, 3)} gramm</strong>) uchun hisoblanadi. Bo‘sh qoldirilsa 1000 gramm olinadi.
+                  </p>
+                )}
+              </div>
+            )}
+
+            <div className="grid grid-cols-3 max-sm:grid-cols-2 gap-2.5 max-sm:gap-2">
               <div>
-                <label className="block font-bold text-slate-700 mb-1">{t('colPrice', 'Sotish narxi')} *</label>
+                <label className="block font-bold text-slate-700 mb-1 max-sm:text-[11px]">{t('colPrice', 'Sotish narxi')} *</label>
                 <input
                   type="number"
                   required
                   placeholder="15000"
                   value={prodPrice}
                   onChange={(e) => setProdPrice(e.target.value)}
-                  className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl font-bold text-slate-900 focus:outline-none"
+                  className="w-full p-3 max-sm:p-2.5 bg-slate-50 border border-slate-200 rounded-2xl max-sm:rounded-xl font-bold text-slate-900 focus:outline-none"
                 />
               </div>
 
               <div>
-                <label className="block font-bold text-slate-700 mb-1">{t('colCostPrice', 'Tannarxi')}</label>
+                <label className="block font-bold text-slate-700 mb-1 max-sm:text-[11px]">{t('colCostPrice', 'Tannarxi')}</label>
                 <input
                   type="number"
                   placeholder="12000"
                   value={prodCost}
                   onChange={(e) => setProdCost(e.target.value)}
-                  className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl font-semibold text-slate-900 focus:outline-none"
+                  className="w-full p-3 max-sm:p-2.5 bg-slate-50 border border-slate-200 rounded-2xl max-sm:rounded-xl font-semibold text-slate-900 focus:outline-none"
                 />
               </div>
 
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">{t('colStock', 'Miqdor')} *</label>
+              <div className="max-sm:col-span-2">
+                <label className="block font-bold text-slate-700 mb-1 max-sm:text-[11px]">{t('colStock', 'Miqdor')} *</label>
                 <input
                   type="number"
                   step="any"
@@ -1233,7 +1649,7 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
                   placeholder="20"
                   value={prodStock}
                   onChange={(e) => setProdStock(e.target.value)}
-                  className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl font-bold text-slate-900 focus:outline-none"
+                  className="w-full p-3 max-sm:p-2.5 bg-slate-50 border border-slate-200 rounded-2xl max-sm:rounded-xl font-bold text-slate-900 focus:outline-none"
                 />
               </div>
             </div>
@@ -1245,7 +1661,7 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
                   <StoreIcon type="phone" className="w-4 h-4 text-blue-600" />
                   <span>{t('phoneStoreParams', 'Telefon do‘koni parametrlari')}</span>
                 </div>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-2 max-sm:grid-cols-1 gap-3">
                   <div>
                     <label className="block font-bold text-slate-700 mb-1">{t('fieldBrand', 'Brend')}</label>
                     <input
@@ -1296,7 +1712,7 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
                   <StoreIcon type="clothing" className="w-4 h-4 text-purple-600" />
                   <span>{t('clothingParams', 'Kiyim-kechak parametrlari')}</span>
                 </div>
-                <div className="grid grid-cols-3 gap-2.5">
+                <div className="grid grid-cols-3 max-sm:grid-cols-1 gap-2.5">
                   <div>
                     <label className="block font-bold text-slate-700 mb-1">{t('fieldSize', 'Razmer')}</label>
                     <input
@@ -1340,7 +1756,7 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
                   <StoreIcon type="cosmetics" className="w-4 h-4 text-rose-600" />
                   <span>{t('cosmeticsParams', 'Kosmetika maxsus parametrlari')}</span>
                 </div>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-2 max-sm:grid-cols-1 gap-3">
                   <div>
                     <label className="block font-bold text-slate-700 mb-1">{t('fieldVolume', 'Hajmi / Og‘irligi')}</label>
                     <input
@@ -1370,7 +1786,7 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
                   <StoreIcon type="flower" className="w-4 h-4 text-pink-600" />
                   <span>{t('flowerStoreParams', 'Gul do‘koni parametrlari')}</span>
                 </div>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-2 max-sm:grid-cols-1 gap-3">
                   <div>
                     <label className="block font-bold text-slate-700 mb-1">{t('fieldFlowerType', 'Gul turi')}</label>
                     <input
@@ -1399,14 +1815,14 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
             {/* Miqdor hisobi: faqat "Kam" va "Yetarli" chegaralari */}
             <div
               data-testid="add-product-thresholds-section"
-              className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-2.5"
+              className="p-3.5 max-sm:p-2.5 rounded-2xl max-sm:rounded-xl bg-slate-50 border border-slate-200/80 space-y-2.5 max-sm:space-y-1.5"
             >
-              <div className="text-[11px] font-black uppercase tracking-wider text-slate-600">
+              <div className="text-[11px] max-sm:text-[10px] font-black uppercase tracking-wider text-slate-600">
                 Miqdor hisobi
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 max-sm:grid-cols-2 gap-3 max-sm:gap-2">
                 <div>
-                  <label className="text-xs font-bold text-slate-700 block mb-1">
+                  <label className="text-xs max-sm:text-[11px] font-bold text-slate-700 block mb-1">
                     Kam
                   </label>
                   <input
@@ -1423,11 +1839,11 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
                       setProdThreshError('');
                       setProdLowThreshold(e.target.value);
                     }}
-                    className="w-full p-2.5 bg-white border border-slate-200 rounded-xl font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500/20"
+                    className="w-full p-2.5 max-sm:p-2 bg-white border border-slate-200 rounded-xl font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500/20"
                   />
                 </div>
                 <div>
-                  <label className="text-xs font-bold text-slate-700 block mb-1">
+                  <label className="text-xs max-sm:text-[11px] font-bold text-slate-700 block mb-1">
                     Yetarli
                   </label>
                   <input
@@ -1444,7 +1860,7 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
                       setProdThreshError('');
                       setProdSuffThreshold(e.target.value);
                     }}
-                    className="w-full p-2.5 bg-white border border-slate-200 rounded-xl font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                    className="w-full p-2.5 max-sm:p-2 bg-white border border-slate-200 rounded-xl font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
                   />
                 </div>
               </div>
@@ -1457,7 +1873,7 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
 
             <button
               type="submit"
-              className="w-full bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-extrabold py-3.5 rounded-2xl shadow-lg shadow-blue-600/25 transition-all mt-2 cursor-pointer"
+              className="w-full bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-extrabold py-3.5 max-sm:py-3 max-sm:min-h-[42px] rounded-2xl max-sm:rounded-xl shadow-lg shadow-blue-600/25 transition-all mt-2 cursor-pointer"
             >
               {t('btnAddProduct', 'Mahsulotni Saqlash')}
             </button>
@@ -1466,7 +1882,7 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
 
         {/* 4. ORDER FORM */}
         {type === 'order' && (
-          <form onSubmit={handleOrderSubmit} className="space-y-4 text-xs font-sans">
+          <form onSubmit={handleOrderSubmit} className="space-y-4 max-sm:space-y-2.5 text-xs font-sans">
             <div>
               <label className="block font-bold text-slate-700 mb-1">{t('colOrderProduct', 'Buyurtma tovari')} *</label>
               <input
@@ -1475,61 +1891,61 @@ export const QuickActionModal = ({ type, isOpen, onClose }) => {
                 placeholder="Masalan: Yangi partiya tovarlari"
                 value={orderProduct}
                 onChange={(e) => setOrderProduct(e.target.value)}
-                className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-purple-500/20"
+                className="w-full p-3 max-sm:p-2.5 bg-slate-50 border border-slate-200 rounded-2xl max-sm:rounded-xl font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-purple-500/20"
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-2 max-sm:grid-cols-2 gap-3 max-sm:gap-2">
               <div>
-                <label className="block font-bold text-slate-700 mb-1">{t('colOrderSupplier', 'Yetkazib beruvchi')} *</label>
+                <label className="block font-bold text-slate-700 mb-1 max-sm:text-[11px]">{t('colOrderSupplier', 'Yetkazib beruvchi')} *</label>
                 <input
                   type="text"
                   required
                   placeholder="Distribyutor nomi..."
                   value={orderSupplier}
                   onChange={(e) => setOrderSupplier(e.target.value)}
-                  className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl font-semibold text-slate-900 focus:outline-none"
+                  className="w-full p-3 max-sm:p-2.5 bg-slate-50 border border-slate-200 rounded-2xl max-sm:rounded-xl font-semibold text-slate-900 focus:outline-none"
                 />
               </div>
 
               <div>
-                <label className="block font-bold text-slate-700 mb-1">{t('colOrderQty', 'Miqdori')}</label>
+                <label className="block font-bold text-slate-700 mb-1 max-sm:text-[11px]">{t('colOrderQty', 'Miqdori')}</label>
                 <input
                   type="text"
                   placeholder={t('orderQtyPlaceholder', '50 dona / 10 qop')}
                   value={orderQty}
                   onChange={(e) => setOrderQty(e.target.value)}
-                  className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl font-semibold text-slate-900 focus:outline-none"
+                  className="w-full p-3 max-sm:p-2.5 bg-slate-50 border border-slate-200 rounded-2xl max-sm:rounded-xl font-semibold text-slate-900 focus:outline-none"
                 />
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-2 max-sm:grid-cols-2 gap-3 max-sm:gap-2">
               <div>
-                <label className="block font-bold text-slate-700 mb-1">{t('colOrderTotal', 'Jami summa (so‘m)')}</label>
+                <label className="block font-bold text-slate-700 mb-1 max-sm:text-[11px]">{t('colOrderTotal', 'Jami summa (so‘m)')}</label>
                 <input
                   type="number"
                   placeholder="750000"
                   value={orderTotal}
                   onChange={(e) => setOrderTotal(e.target.value)}
-                  className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl font-bold text-slate-900 focus:outline-none"
+                  className="w-full p-3 max-sm:p-2.5 bg-slate-50 border border-slate-200 rounded-2xl max-sm:rounded-xl font-bold text-slate-900 focus:outline-none"
                 />
               </div>
 
               <div>
-                <label className="block font-bold text-slate-700 mb-1">Yetib kelish sanasi</label>
+                <label className="block font-bold text-slate-700 mb-1 max-sm:text-[11px]">Yetib kelish sanasi</label>
                 <input
                   type="date"
                   value={orderArrivalDate}
                   onChange={(e) => setOrderArrivalDate(e.target.value)}
-                  className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-purple-500/20"
+                  className="w-full p-3 max-sm:p-2.5 bg-slate-50 border border-slate-200 rounded-2xl max-sm:rounded-xl font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-purple-500/20"
                 />
               </div>
             </div>
 
             <button
               type="submit"
-              className="w-full bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white font-extrabold py-3.5 rounded-2xl shadow-lg shadow-purple-600/25 transition-all mt-2 cursor-pointer"
+              className="w-full bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white font-extrabold py-3.5 max-sm:py-3 max-sm:min-h-[42px] rounded-2xl max-sm:rounded-xl shadow-lg shadow-purple-600/25 transition-all mt-2 cursor-pointer"
             >
               {t('btnAddOrder', 'Buyurtmani Tasdiqlash')}
             </button>

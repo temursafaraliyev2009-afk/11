@@ -150,7 +150,7 @@ function DashboardLayout() {
   }, [storesHydrated, selectedStoreId, currentStore?.isInitialEmpty, isEmployee, activeTab, isRentalAllowed, isDebtsAllowed, isInstallmentAllowed, setActiveTab]);
 
   return (
-    <div className="flex h-screen bg-[#F3F6FD] text-slate-800 font-sans relative overflow-hidden">
+    <div className="flex h-screen max-sm:h-[100dvh] bg-[#F3F6FD] text-slate-800 font-sans relative overflow-hidden">
       <BackgroundWaves />
       <Sidebar
         activeTab={activeTab}
@@ -158,8 +158,8 @@ function DashboardLayout() {
         isOpen={mobileMenuOpen}
         setIsOpen={setMobileMenuOpen}
       />
-      <div className="flex-1 flex flex-col min-w-0 h-screen overflow-hidden relative z-10">
-        <div className="sticky top-0 z-30 bg-[#F3F6FD]/90 backdrop-blur-md border-b border-slate-200/60 shadow-xs">
+      <div className="flex-1 flex flex-col min-w-0 h-screen max-sm:h-[100dvh] overflow-hidden relative z-10">
+        <div className="sv-sticky-header sticky top-0 z-30 bg-[#F3F6FD]/90 backdrop-blur-md border-b border-slate-200/60 shadow-xs">
           <DashboardHeader
             searchQuery={searchQuery}
             setSearchQuery={setSearchQuery}
@@ -169,7 +169,7 @@ function DashboardLayout() {
             setActiveTab={setActiveTab}
           />
         </div>
-        <main className="flex-1 px-3 sm:px-6 lg:px-8 py-5 overflow-y-auto overflow-x-hidden min-h-0 min-w-0 max-w-full scroll-smooth">
+        <main className="sv-compact-main flex-1 px-3 sm:px-6 lg:px-8 max-sm:px-2.5 py-5 max-sm:py-2.5 overflow-y-auto overflow-x-hidden min-h-0 min-w-0 max-w-full scroll-smooth">
           {activeTab === 'dashboard' && <Dashboard setActiveTab={setActiveTab} />}
           {activeTab === 'sales' && <Sales />}
           {activeTab === 'inventory' && <Inventory />}

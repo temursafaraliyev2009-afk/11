@@ -126,3 +126,253 @@ export function calculateWeightedProductPricing(product, weightInGrams) {
     finalTotal: discountedWeight.discountedPrice
   };
 }
+
+// ---------------------------------------------------------------------------
+// "Gramm" o'lchov birligiga ega mahsulotlar uchun 1 dona og'irlik (default 1000 g),
+// sotish narxini proportsional hisoblash va "X dona · Y gramm" ko'rinish yordamchilari
+// ---------------------------------------------------------------------------
+
+export const DEFAULT_GRAM_UNIT_WEIGHT = 1000;
+
+export function isGramUnit(unit) {
+  return String(unit || '').trim().toLowerCase() === 'gramm';
+}
+
+export function isGramUnitProduct(product) {
+  return Boolean(product && isGramUnit(product.unit));
+}
+
+export function resolveProductUnitWeightGrams(productOrValue) {
+  const raw =
+    productOrValue && typeof productOrValue === 'object'
+      ? productOrValue.unitWeightGrams
+      : productOrValue;
+  const num = Number(raw);
+  if (Number.isFinite(num) && num > 0) {
+    return Number(num.toFixed(3));
+  }
+  return DEFAULT_GRAM_UNIT_WEIGHT;
+}
+
+/**
+ * Mahsulot qo'shish/tahrirlashda "1 dona og'irligi (gramm)" qiymatini tekshiradi.
+ * Bo'sh qoldirilganda standart 1000 gramm qabul qilinadi.
+ * Aks holda faqat musbat va to'g'ri qiymat (> 0) qabul qilinadi.
+ */
+export function parseGramUnitWeightInput(rawValue) {
+  if (rawValue === undefined || rawValue === null) {
+    return { ok: true, isEmpty: true, grams: DEFAULT_GRAM_UNIT_WEIGHT };
+  }
+  const str = String(rawValue).trim().replace(',', '.');
+  if (str === '') {
+    return { ok: true, isEmpty: true, grams: DEFAULT_GRAM_UNIT_WEIGHT };
+  }
+  if (!/^\d+(\.\d+)?$/.test(str)) {
+    return { ok: false, isEmpty: false, grams: 0, error: '1 dona og‘irligi musbat raqam bo‘lishi kerak.' };
+  }
+  const num = Number(str);
+  if (!Number.isFinite(num) || num <= 0) {
+    return { ok: false, isEmpty: false, grams: 0, error: '1 dona og‘irligi 0 dan katta bo‘lishi kerak.' };
+  }
+  return { ok: true, isEmpty: false, grams: Number(num.toFixed(3)) };
+}
+
+export function getProductTotalGrams(stockOrProduct, unitWeightOverride) {
+  const isObj = stockOrProduct && typeof stockOrProduct === 'object';
+  const unitW = resolveProductUnitWeightGrams(
+    unitWeightOverride !== undefined ? unitWeightOverride : stockOrProduct
+  );
+  if (unitW <= 0) return 0;
+  const stockNum = roundStockQty(isObj ? stockOrProduct.stock : stockOrProduct);
+  if (
+    isObj &&
+    stockOrProduct.stockGrams !== undefined &&
+    stockOrProduct.stockGrams !== null &&
+    Number.isFinite(Number(stockOrProduct.stockGrams))
+  ) {
+    const sg = Math.max(0, Math.round(Number(stockOrProduct.stockGrams) * 1000) / 1000);
+    // Agar stockGrams mavjud stock bilan mos bo'lsa (tashqi/bulut sinxronizatsiya o'zgartirmagan bo'lsa), aniq grammni ishlatamiz
+    if (Math.abs((sg / unitW) - stockNum) <= 0.002) {
+      return sg;
+    }
+  }
+  if (!Number.isFinite(stockNum) || stockNum <= 0) return 0;
+  return Math.max(0, Math.round(stockNum * unitW * 1000) / 1000);
+}
+
+export function applyGramUnitStockDelta(product, deltaGrams) {
+  const unitW = resolveProductUnitWeightGrams(product);
+  const oldStock = roundStockQty(Number(product?.stock) || 0);
+  const oldGrams = getProductTotalGrams(product, unitW);
+  const deltaG = Number(deltaGrams) || 0;
+  const newGrams = Math.max(0, Math.round((oldGrams + deltaG) * 1000) / 1000);
+  const newStock = unitW > 0 ? roundStockQty(newGrams / unitW) : 0;
+  const stockDelta = Number((newStock - oldStock).toFixed(6));
+  return { oldGrams, newGrams, oldStock, newStock, stockDelta, unitWeightGrams: unitW };
+}
+
+export function getMaxGramsForGramUnitStock(availableOrProduct, unitWeightGrams = DEFAULT_GRAM_UNIT_WEIGHT) {
+  const unitW = resolveProductUnitWeightGrams(
+    unitWeightGrams !== undefined ? unitWeightGrams : availableOrProduct
+  );
+  if (availableOrProduct && typeof availableOrProduct === 'object') {
+    const totalG = getProductTotalGrams(availableOrProduct, unitW);
+    return Math.max(0, Math.floor(totalG + 1e-9));
+  }
+  const stockNum = Number(availableOrProduct);
+  if (!Number.isFinite(stockNum) || stockNum <= 0) return 0;
+  return Math.max(0, Math.floor(Number((stockNum * unitW).toFixed(4))));
+}
+
+export function gramsToGramUnitDona(soldGrams, unitWeightGrams = DEFAULT_GRAM_UNIT_WEIGHT) {
+  const g = Number(soldGrams) || 0;
+  const unitW = resolveProductUnitWeightGrams(unitWeightGrams);
+  if (!Number.isFinite(g) || g <= 0 || unitW <= 0) return 0;
+  return Number((g / unitW).toFixed(6));
+}
+
+export function calculateGramUnitProductPricing(product, soldGrams, unitWeightOverride) {
+  const unitWeightGrams = resolveProductUnitWeightGrams(unitWeightOverride ?? product);
+  const unitStandardPrice = Math.max(0, Math.round(Number(product?.price) || 0));
+  const discountPercent = normalizeDiscountPercent(product?.discountPercent);
+  const perUnitPricing = calculateProductDiscountPricing(unitStandardPrice, discountPercent);
+
+  const gramsCheck = parseGramWeightInput(soldGrams);
+  const grams = gramsCheck.ok ? gramsCheck.grams : 0;
+
+  if (grams <= 0) {
+    return {
+      grams: 0,
+      donaQty: 0,
+      unitWeightGrams,
+      unitStandardPrice,
+      discountedUnitPrice: perUnitPricing.discountedPrice,
+      discountPercent: perUnitPricing.discountPercent,
+      hasDiscount: perUnitPricing.hasDiscount,
+      originalWeightTotal: 0,
+      discountAmount: 0,
+      finalTotal: 0
+    };
+  }
+
+  const originalWeightTotal = Math.round((unitStandardPrice * grams) / unitWeightGrams);
+  const discountedWeight = calculateProductDiscountPricing(originalWeightTotal, discountPercent);
+
+  return {
+    grams,
+    donaQty: gramsToGramUnitDona(grams, unitWeightGrams),
+    unitWeightGrams,
+    unitStandardPrice,
+    discountedUnitPrice: perUnitPricing.discountedPrice,
+    discountPercent: discountedWeight.discountPercent,
+    hasDiscount: discountedWeight.hasDiscount,
+    originalWeightTotal,
+    discountAmount: discountedWeight.discountAmount,
+    finalTotal: discountedWeight.discountedPrice
+  };
+}
+
+export function formatDecimalCommaUZ(value, maxDecimals = 3) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return '0';
+  const rounded = Number(num.toFixed(maxDecimals));
+  const sign = rounded < 0 ? '-' : '';
+  const abs = Math.abs(rounded);
+  const [intPart, fracPart = ''] = abs.toFixed(maxDecimals).split('.');
+  const groupedInt = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+  const trimmedFrac = fracPart.replace(/0+$/, '');
+  return `${sign}${groupedInt}${trimmedFrac ? `,${trimmedFrac}` : ''}`;
+}
+
+export function formatGramUnitDualQty(donaQty, gramsQty) {
+  const donaStr = formatDecimalCommaUZ(Number(donaQty) || 0, 3);
+  const gramsStr = formatDecimalCommaUZ(Math.round((Number(gramsQty) || 0) * 100) / 100, 2);
+  return `${donaStr} dona · ${gramsStr} gramm`;
+}
+
+export function formatProductStockDisplay(product) {
+  if (!product) return '0 dona';
+  const stockNum = roundStockQty(product.stock);
+  if (isGramUnitProduct(product)) {
+    const unitW = resolveProductUnitWeightGrams(product);
+    const totalGrams = getProductTotalGrams(product, unitW);
+    return formatGramUnitDualQty(stockNum, totalGrams);
+  }
+  return `${stockNum} ${product.unit || 'dona'}`;
+}
+
+/**
+ * Ombordagi o'lchov birligi "gramm" bo'lgan mahsulot qoldig'ini
+ * butun dona va ortib qolgan gramm qismlariga ajratib qaytaradi.
+ * Masalan: unitWeightGrams = 1400, jami 4600 g => { wholeUnits: 3, remainderGrams: 400 }.
+ */
+export function splitGramUnitStockParts(stockOrProduct, unitWeightOverride) {
+  const isObj = stockOrProduct && typeof stockOrProduct === 'object';
+  const unitW = resolveProductUnitWeightGrams(
+    unitWeightOverride !== undefined ? unitWeightOverride : stockOrProduct
+  );
+  const stockNum = roundStockQty(isObj ? stockOrProduct.stock : stockOrProduct);
+  if (!Number.isFinite(stockNum) || stockNum <= 0 || unitW <= 0) {
+    return { wholeUnits: 0, remainderGrams: 0, totalGrams: 0, unitWeightGrams: unitW };
+  }
+  const totalGrams = getProductTotalGrams(stockOrProduct, unitW);
+  let wholeUnits = Math.floor(totalGrams / unitW);
+  let remainderGrams = Math.round((totalGrams - wholeUnits * unitW) * 1000) / 1000;
+  if (remainderGrams >= unitW) {
+    wholeUnits += 1;
+    remainderGrams = 0;
+  }
+  return {
+    wholeUnits,
+    remainderGrams: remainderGrams > 0 ? remainderGrams : 0,
+    totalGrams,
+    unitWeightGrams: unitW
+  };
+}
+
+/**
+ * Ombordagi gramm mahsulot qoldig'ini foydalanuvchiga ko'rsatish uchun
+ * qat'iy butun dona va ortib qolgan gramm qatorlariga ajratadi.
+ * - Qoldiq 0 dona va > 0 gramm bo'lsa: faqat ["1 200 gramm"]
+ * - Ortiqcha gramm 0 bo'lsa: faqat ["31 dona"]
+ * - Ikkalasi ham > 0 bo'lsa: ["99 dona", "1 000,5 gramm"]
+ */
+export function formatGramUnitStockLines(stockOrProduct, unitWeightOverride) {
+  const parts = splitGramUnitStockParts(stockOrProduct, unitWeightOverride);
+  const lines = [];
+  if (parts.wholeUnits > 0) {
+    lines.push(`${parts.wholeUnits} dona`);
+  }
+  if (parts.remainderGrams > 0) {
+    lines.push(`${formatDecimalCommaUZ(parts.remainderGrams, 3)} gramm`);
+  }
+  if (lines.length === 0) {
+    lines.push('0 dona');
+  }
+  return {
+    ...parts,
+    lines
+  };
+}
+
+export function formatSaleItemQtyDisplay(item, fallbackProduct = null) {
+  if (!item) return '0 dona';
+  if (item.isGramUnitSale || isGramUnit(item.unit || fallbackProduct?.unit)) {
+    const hasSoldGrams = item.soldGrams !== undefined && item.soldGrams !== null;
+    const unitW = resolveProductUnitWeightGrams(item.unitWeightGrams);
+    const donaQty = hasSoldGrams
+      ? Number(item.exactQty ?? item.qty ?? gramsToGramUnitDona(item.soldGrams, unitW)) || 0
+      : Number(item.exactQty ?? item.qty) || 0;
+    const gramsQty = hasSoldGrams
+      ? Number(item.soldGrams) || 0
+      : Math.round(donaQty * unitW * 100) / 100;
+    return formatGramUnitDualQty(donaQty, gramsQty);
+  }
+  if (item.isWeighted) {
+    const g = Number(item.weightGrams) || Math.round((Number(item.qty) || 0) * GRAMS_PER_KG);
+    return `${g} g (${Number(item.qty) || 0} kg)`;
+  }
+  const qtyNum = Number(item.qty) || 0;
+  return `${qtyNum} ${item.unit || fallbackProduct?.unit || 'dona'}`;
+}
+

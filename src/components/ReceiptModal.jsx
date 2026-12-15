@@ -5,6 +5,13 @@ import { X, Printer, CheckCircle } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useStore } from '../context/StoreContext';
 import { useLanguage } from '../context/LanguageContext';
+import {
+  isGramUnit,
+  resolveProductUnitWeightGrams,
+  formatGramUnitDualQty,
+  formatSaleItemQtyDisplay,
+  formatDecimalCommaUZ
+} from '../utils/weightUtils';
 
 export const ReceiptModal = ({ sale, isOpen, onClose }) => {
   const { user } = useAuth();
@@ -19,9 +26,9 @@ export const ReceiptModal = ({ sale, isOpen, onClose }) => {
 
   return (
     <ModalPortal>
-    <div className="fixed inset-0 z-[99999] bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4 font-sans select-none animate-in fade-in duration-150">
-      <div className="bg-white rounded-3xl p-6 w-full max-w-sm shadow-2xl border border-slate-100 space-y-4">
-        <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+    <div className="fixed inset-0 z-[99999] bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4 max-sm:p-2 font-sans select-none animate-in fade-in duration-150">
+      <div className="bg-white rounded-3xl max-sm:rounded-2xl p-6 max-sm:p-3.5 w-full max-w-sm shadow-2xl border border-slate-100 space-y-4 max-sm:space-y-2.5 max-sm:max-h-[92dvh] max-sm:overflow-y-auto">
+        <div className="flex items-center justify-between border-b border-slate-100 pb-3 max-sm:pb-2">
           <h3 className="font-extrabold text-slate-900 text-sm flex items-center gap-1.5">
             <CheckCircle className="w-4 h-4 text-emerald-600" />
             <span>{t('receiptTitle', 'Xarid Cheki')}</span>
@@ -32,7 +39,7 @@ export const ReceiptModal = ({ sale, isOpen, onClose }) => {
         </div>
 
         {/* Printable Receipt Paper */}
-        <div id="printable-receipt" className="bg-slate-50 p-5 rounded-2xl border border-dashed border-slate-300 text-center space-y-3 font-mono text-xs">
+        <div id="printable-receipt" className="bg-slate-50 p-5 max-sm:p-3.5 rounded-2xl border border-dashed border-slate-300 text-center space-y-3 font-mono text-xs">
           <div className="border-b border-dashed border-slate-300 pb-2">
             <h4 className="font-black text-sm text-slate-900 uppercase">SAVATCHI POS</h4>
             <p className="text-[10px] text-slate-500">{currentStore?.name || user?.storeName || 'Savatchi Do‘koni'}</p>
@@ -71,12 +78,20 @@ export const ReceiptModal = ({ sale, isOpen, onClose }) => {
               sale.items.map((it, idx) => {
                 const isBonusItem = it.isBonus === true;
                 const isWeightedItem = it.isWeighted === true;
+                const isGramUnitItem = !isWeightedItem && (it.isGramUnitSale === true || isGramUnit(it.unit));
                 const itemDiscPct = !isBonusItem ? Number(it.discountPercent) || 0 : 0;
                 const itemOrigPrice = !isBonusItem ? Number(it.originalPrice) || 0 : 0;
                 const itemPaidPrice = !isBonusItem ? (Number(it.discountedPrice ?? it.price) || 0) : 0;
-                const hasItemDiscount = !isBonusItem && itemDiscPct > 0 && itemOrigPrice > (isWeightedItem ? Number(it.total || 0) : itemPaidPrice);
+                const hasItemDiscount = !isBonusItem && itemDiscPct > 0 && itemOrigPrice > (isWeightedItem || isGramUnitItem ? Number(it.total || 0) : itemPaidPrice);
                 const weightGrams = isWeightedItem ? (Number(it.weightGrams) || Math.round((Number(it.qty) || 0) * 1000)) : 0;
                 const kgPrice = isWeightedItem ? (Number(it.pricePerKg) || 0) : 0;
+                const unitWeightG = isGramUnitItem ? resolveProductUnitWeightGrams(it.unitWeightGrams) : 0;
+                const soldGramsVal = isGramUnitItem
+                  ? (it.soldGrams !== undefined && it.soldGrams !== null
+                    ? Number(it.soldGrams) || 0
+                    : Math.round((Number(it.qty) || 0) * unitWeightG * 100) / 100)
+                  : 0;
+                const unitStdPriceVal = isGramUnitItem && !isBonusItem ? (Number(it.unitStandardPrice ?? it.price) || 0) : 0;
 
                 return (
                 <div
@@ -102,7 +117,11 @@ export const ReceiptModal = ({ sale, isOpen, onClose }) => {
                       )}
                     </span>
                     <span className="text-slate-600 font-bold shrink-0">
-                      {isWeightedItem ? `${weightGrams} gramm` : `${it.qty} ${tUnit(it.unit || 'dona')}`}
+                      {isWeightedItem
+                        ? `${weightGrams} gramm`
+                        : isGramUnitItem
+                          ? formatGramUnitDualQty(it.qty, soldGramsVal)
+                          : `${it.qty} ${tUnit(it.unit || 'dona')}`}
                     </span>
                   </div>
                   <div className="flex justify-between text-[11px] text-slate-500 gap-2">
@@ -117,6 +136,15 @@ export const ReceiptModal = ({ sale, isOpen, onClose }) => {
                           </span>
                         ) : (
                           `1 kg = ${kgPrice.toLocaleString()} × ${weightGrams} gramm`
+                        )
+                      ) : isGramUnitItem ? (
+                        hasItemDiscount ? (
+                          <span className="inline-flex items-center gap-1 flex-wrap">
+                            <span>1 dona ({formatDecimalCommaUZ(unitWeightG, 3)} g) = {unitStdPriceVal.toLocaleString()}</span>
+                            <span className="line-through text-slate-400">{itemOrigPrice.toLocaleString()}</span>
+                          </span>
+                        ) : (
+                          `1 dona (${formatDecimalCommaUZ(unitWeightG, 3)} g) = ${unitStdPriceVal.toLocaleString()} × ${formatDecimalCommaUZ(soldGramsVal, 0)} gramm`
                         )
                       ) : hasItemDiscount ? (
                         <span className="inline-flex items-center gap-1 flex-wrap">
@@ -147,17 +175,25 @@ export const ReceiptModal = ({ sale, isOpen, onClose }) => {
                     )}
                     <span>{sale.product}</span>
                   </span>
-                  <span className="text-slate-600 font-bold">{sale.qty} {tUnit(sale.unit || 'dona')}</span>
+                  <span className="text-slate-600 font-bold">
+                    {sale.isGramUnitSale || isGramUnit(sale.unit)
+                      ? formatSaleItemQtyDisplay(sale)
+                      : `${sale.qty} ${tUnit(sale.unit || 'dona')}`}
+                  </span>
                 </div>
                 <div className="flex justify-between text-[11px] text-slate-500">
-                  <span>{t('unitPrice', 'Dona narxi')}:</span>
+                  <span>
+                    {sale.isGramUnitSale || isGramUnit(sale.unit)
+                      ? `1 dona (${formatDecimalCommaUZ(resolveProductUnitWeightGrams(sale.unitWeightGrams), 3)} gramm) narxi:`
+                      : `${t('unitPrice', 'Dona narxi')}:`}
+                  </span>
                   {Number(sale.discountPercent) > 0 && Number(sale.originalPrice) > Number(sale.price || 0) ? (
                     <span className="inline-flex items-center gap-1.5">
                       <span className="line-through text-slate-400">{Number(sale.originalPrice).toLocaleString()}</span>
                       <span className="font-bold text-slate-800">{Number(sale.price || 0).toLocaleString()} {t('sum', 'so‘m')}</span>
                     </span>
                   ) : (
-                    <span>{sale.price?.toLocaleString()} {t('sum', 'so‘m')}</span>
+                    <span>{Number(sale.unitStandardPrice ?? sale.price ?? 0).toLocaleString()} {t('sum', 'so‘m')}</span>
                   )}
                 </div>
               </>
@@ -185,17 +221,17 @@ export const ReceiptModal = ({ sale, isOpen, onClose }) => {
         </div>
 
         {/* Buttons */}
-        <div className="flex items-center space-x-2 pt-1">
+        <div className="flex items-center max-sm:grid max-sm:grid-cols-2 space-x-2 max-sm:space-x-0 max-sm:gap-2 pt-1">
           <button
             onClick={handlePrint}
-            className="flex-1 bg-slate-900 hover:bg-slate-800 text-white font-bold py-2.5 px-4 rounded-xl text-xs flex items-center justify-center space-x-2 transition-colors"
+            className="flex-1 max-sm:min-h-[40px] bg-slate-900 hover:bg-slate-800 text-white font-bold py-2.5 px-4 max-sm:px-3 rounded-xl text-xs flex items-center justify-center space-x-2 transition-colors"
           >
             <Printer className="w-4 h-4" />
             <span>{t('printReceipt', 'Chekni chop etish')}</span>
           </button>
           <button
             onClick={onClose}
-            className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs transition-colors"
+            className="px-4 py-2.5 max-sm:px-3 max-sm:min-h-[40px] bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs transition-colors"
           >
             {t('close', 'Yopish')}
           </button>

@@ -2,7 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { useLanguage } from '../context/LanguageContext';
 import { useToast } from '../context/ToastContext';
 import { useStore } from '../context/StoreContext';
-import { Package, Search, Plus, Trash2, X } from 'lucide-react';
+import { Package, Search, Plus, Trash2, X, Scale } from 'lucide-react';
 import { PromotionLinkModal } from '../components/PromotionLinkModal';
 import { ProductDiscountModal, PriceTagPercentIcon } from '../components/ProductDiscountModal';
 import { CategoryCombobox } from '../components/CategoryCombobox';
@@ -13,6 +13,14 @@ import {
   validateStockThresholds,
   resolveProductStatus
 } from '../utils/stockThresholdUtils';
+import {
+  isGramUnit,
+  isGramUnitProduct,
+  resolveProductUnitWeightGrams,
+  parseGramUnitWeightInput,
+  formatDecimalCommaUZ,
+  formatGramUnitStockLines
+} from '../utils/weightUtils';
 
 export const InventoryPage = () => {
   const { t, tProduct, tCategory, tUnit } = useLanguage();
@@ -43,6 +51,8 @@ export const InventoryPage = () => {
     name: '',
     price: '',
     stock: '',
+    unit: (storeConfig?.units?.[0]) || 'dona',
+    unitWeightGrams: '1000',
     category: (storeCategories[0] || storeConfig?.categories?.[0]) || 'Umumiy',
     lowStockThreshold: String(defaultThresholds.low),
     sufficientStockThreshold: String(defaultThresholds.sufficient)
@@ -54,6 +64,8 @@ export const InventoryPage = () => {
       name: '',
       price: '',
       stock: '',
+      unit: (storeConfig?.units?.[0]) || 'dona',
+      unitWeightGrams: '1000',
       category: (storeCategories[0] || storeConfig?.categories?.[0]) || 'Umumiy',
       lowStockThreshold: String(defs.low),
       sufficientStockThreshold: String(defs.sufficient)
@@ -65,11 +77,20 @@ export const InventoryPage = () => {
     e.preventDefault();
     if (!newP.name || !newP.price) return;
     const threshCheck = validateStockThresholds(newP.lowStockThreshold, newP.sufficientStockThreshold, {
-      allowDecimal: false
+      allowDecimal: newP.unit === 'kg'
     });
     if (!threshCheck.ok) {
       notifyError('Miqdor hisobi xatosi', threshCheck.error);
       return;
+    }
+    let resolvedUnitWeightGrams;
+    if (isGramUnit(newP.unit)) {
+      const unitWeightCheck = parseGramUnitWeightInput(newP.unitWeightGrams);
+      if (!unitWeightCheck.ok) {
+        notifyError('Og‘irlik xatosi', unitWeightCheck.error);
+        return;
+      }
+      resolvedUnitWeightGrams = unitWeightCheck.grams;
     }
     try {
       const parsedStock = newP.stock === '' || newP.stock === undefined ? 10 : Number(newP.stock);
@@ -78,6 +99,8 @@ export const InventoryPage = () => {
         name: newP.name.trim(),
         price: Number(newP.price),
         stock: parsedStock,
+        unit: newP.unit || 'dona',
+        ...(isGramUnit(newP.unit) ? { unitWeightGrams: resolvedUnitWeightGrams } : {}),
         category: resolvedCat || newP.category || 'Umumiy',
         lowStockThreshold: threshCheck.low,
         sufficientStockThreshold: threshCheck.sufficient
@@ -91,6 +114,8 @@ export const InventoryPage = () => {
         name: '',
         price: '',
         stock: '',
+        unit: (storeConfig?.units?.[0]) || 'dona',
+        unitWeightGrams: '1000',
         category: (storeCategories[0] || storeConfig?.categories?.[0]) || 'Umumiy',
         lowStockThreshold: String(defs.low),
         sufficientStockThreshold: String(defs.sufficient)
@@ -282,8 +307,16 @@ export const InventoryPage = () => {
                     ) : (
                       <span className="font-black">{mainPricing.originalPrice.toLocaleString()} {t('sum', "so'm")}</span>
                     )}
-                    <span className="bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-200 px-3 py-1 rounded-full font-bold">
-                      {group.mainQty} {mainUnit}
+                    <span className="bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-200 px-3 py-1 rounded-xl font-bold inline-flex flex-col leading-tight tabular-nums">
+                      {isGramUnitProduct(mainP) ? (() => {
+                        const gp = splitGramUnitStockParts(group.mainQty, resolveProductUnitWeightGrams(mainP));
+                        return (
+                          <>
+                            <span>{gp.wholeUnits} dona</span>
+                            {gp.remainderGrams > 0 && <span>{formatDecimalCommaUZ(gp.remainderGrams, 2)} gramm</span>}
+                          </>
+                        );
+                      })() : `${group.mainQty} ${mainUnit}`}
                     </span>
                     <button
                       onClick={() => handleDelete(mainP.id)}
@@ -331,8 +364,16 @@ export const InventoryPage = () => {
                     </div>
                     <span className="uppercase font-bold text-blue-600">{tCategory(bonusP.category)}</span>
                     <span className="font-black">{(Number(bonusP.price) || 0).toLocaleString()} {t('sum', "so'm")}</span>
-                    <span className="bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200 px-3 py-1 rounded-full font-bold">
-                      {group.bonusQty} {bonusUnit}
+                    <span className="bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200 px-3 py-1 rounded-xl font-bold inline-flex flex-col leading-tight tabular-nums">
+                      {isGramUnitProduct(bonusP) ? (() => {
+                        const gp = splitGramUnitStockParts(group.bonusQty, resolveProductUnitWeightGrams(bonusP));
+                        return (
+                          <>
+                            <span>{gp.wholeUnits} dona</span>
+                            {gp.remainderGrams > 0 && <span>{formatDecimalCommaUZ(gp.remainderGrams, 2)} gramm</span>}
+                          </>
+                        );
+                      })() : `${group.bonusQty} ${bonusUnit}`}
                     </span>
                     <button
                       onClick={() => handleDelete(bonusP.id)}
@@ -419,8 +460,17 @@ export const InventoryPage = () => {
                         ? 'bg-amber-50 text-amber-700'
                         : 'bg-rose-50 text-rose-600';
                     return (
-                      <span className={`${badgeCls} px-3 py-1 rounded-full font-bold`}>
-                        {entry.displayStock} {unitLabel}
+                      <span className={`${badgeCls} px-3 py-1 rounded-xl font-bold inline-flex flex-col leading-tight tabular-nums`}>
+                        {isGramUnitProduct(p) ? (() => {
+                          const gp = formatGramUnitStockLines(entry.displayStock, resolveProductUnitWeightGrams(p));
+                          return (
+                            <>
+                              {gp.lines.map((line, lineIdx) => (
+                                <span key={lineIdx}>{line}</span>
+                              ))}
+                            </>
+                          );
+                        })() : `${entry.displayStock} ${unitLabel}`}
                       </span>
                     );
                   })()}
@@ -487,19 +537,76 @@ export const InventoryPage = () => {
                   />
                 </div>
               </div>
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">{t('colCategory', 'Kategoriya')}</label>
-                <CategoryCombobox
-                  value={newP.category}
-                  onChange={(nextCat) => setNewP({ ...newP, category: nextCat })}
-                  categories={storeCategories.length > 0 ? storeCategories : (storeConfig?.categories || ['Umumiy'])}
-                  standardCategories={storeConfig?.categories || []}
-                  onAddCategory={addStoreCategory}
-                  onDeleteCategory={deleteStoreCategory}
-                  inputClassName="w-full p-2.5 pr-9 bg-slate-50 border border-slate-200 rounded-xl font-semibold text-slate-900 focus:outline-none"
-                  testId="seller-add-product-category"
-                />
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">{t('colCategory', 'Kategoriya')}</label>
+                  <CategoryCombobox
+                    value={newP.category}
+                    onChange={(nextCat) => setNewP({ ...newP, category: nextCat })}
+                    categories={storeCategories.length > 0 ? storeCategories : (storeConfig?.categories || ['Umumiy'])}
+                    standardCategories={storeConfig?.categories || []}
+                    onAddCategory={addStoreCategory}
+                    onDeleteCategory={deleteStoreCategory}
+                    inputClassName="w-full p-2.5 pr-9 bg-slate-50 border border-slate-200 rounded-xl font-semibold text-slate-900 focus:outline-none"
+                    testId="seller-add-product-category"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">{t('fieldUnit', 'O‘lchov birligi')}</label>
+                  <select
+                    value={newP.unit}
+                    onChange={(e) => setNewP({
+                      ...newP,
+                      unit: e.target.value,
+                      unitWeightGrams: isGramUnit(e.target.value) && !String(newP.unitWeightGrams || '').trim() ? '1000' : newP.unitWeightGrams
+                    })}
+                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-semibold text-slate-900 focus:outline-none"
+                  >
+                    {(storeConfig?.units || ['dona', 'kg', 'gramm', 'litr']).map((u) => (
+                      <option key={u} value={u}>{u}</option>
+                    ))}
+                  </select>
+                </div>
               </div>
+              {isGramUnit(newP.unit) && (
+                <div className="p-3.5 rounded-2xl border-2 border-blue-200 dark:border-blue-500/40 bg-gradient-to-br from-blue-50/95 via-indigo-50/60 to-white dark:from-blue-950/50 dark:via-indigo-950/35 dark:to-slate-900/60 shadow-xs space-y-2">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <label
+                      htmlFor="seller-add-product-unit-weight-input"
+                      className="flex items-center gap-2 text-xs font-extrabold text-slate-900 dark:text-slate-100 leading-tight"
+                    >
+                      <span className="w-6 h-6 rounded-lg bg-blue-600/10 dark:bg-blue-500/20 border border-blue-200/80 dark:border-blue-500/35 text-blue-600 dark:text-blue-300 flex items-center justify-center shrink-0">
+                        <Scale className="w-3.5 h-3.5" />
+                      </span>
+                      <span>1 dona og‘irligi (gramm)</span>
+                    </label>
+                    <span className="px-2 py-0.5 rounded-md bg-blue-600/10 dark:bg-blue-500/20 border border-blue-200/80 dark:border-blue-400/30 text-[10px] font-extrabold text-blue-700 dark:text-blue-300 shrink-0">
+                      Bo‘sh qolsa: 1000 g
+                    </span>
+                  </div>
+                  <div className="flex items-stretch rounded-xl border-2 border-blue-300/80 dark:border-blue-500/45 bg-white focus-within:border-blue-600 dark:focus-within:border-blue-400 focus-within:ring-4 focus-within:ring-blue-500/15 overflow-hidden transition-all shadow-xs">
+                    <input
+                      id="seller-add-product-unit-weight-input"
+                      type="number"
+                      min="1"
+                      step="any"
+                      placeholder="1000"
+                      value={newP.unitWeightGrams ?? ''}
+                      onChange={(e) => setNewP({ ...newP, unitWeightGrams: e.target.value })}
+                      className="flex-1 min-w-0 px-3 py-2 bg-transparent text-sm font-black text-slate-900 placeholder:text-slate-400 placeholder:font-semibold focus:outline-none tabular-nums"
+                    />
+                    <span className="px-3 flex items-center justify-center bg-blue-600/10 dark:bg-blue-500/20 border-l border-blue-200 dark:border-blue-500/35 text-xs font-black tracking-wide text-blue-700 dark:text-blue-300 shrink-0 select-none">
+                      gramm
+                    </span>
+                  </div>
+                  <p className="text-[11px] font-medium text-slate-600 dark:text-slate-300 leading-relaxed break-words">
+                    <strong className="font-extrabold text-slate-900 dark:text-white">
+                      1 dona = {formatDecimalCommaUZ(parseGramUnitWeightInput(newP.unitWeightGrams).grams || 1000, 3)} gramm
+                    </strong>{' '}
+                    (bo‘sh qoldirilsa 1000 gramm olinadi).
+                  </p>
+                </div>
+              )}
               <div
                 data-testid="seller-add-product-thresholds-section"
                 className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2"

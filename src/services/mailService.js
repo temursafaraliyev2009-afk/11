@@ -544,7 +544,7 @@ export const acceptStaffInvitation = async (invitationId, currentUser) => {
   // MULTI-DEVICE FIX: localStorage da topilmasa, Supabase cloud dan qidirish
   if (invitationIndex < 0 && currentUser) {
     try {
-      const cloudMsgs = await getUserMailMessagesAsync(currentUser);
+      const cloudMsgs = await getUserMailMessagesAsync(currentUser, { force: true });
       if (cloudMsgs && cloudMsgs.length > 0) {
         allMessages = getAllMailMessages();
         invitationIndex = allMessages.findIndex((m) => m.id === invitationId);
@@ -830,7 +830,7 @@ export const rejectStaffInvitation = async (invitationId, currentUser) => {
   // Multi-device: cloud dan qidirish
   if (invitationIndex < 0 && currentUser) {
     try {
-      const cloudMsgs = await getUserMailMessagesAsync(currentUser);
+      const cloudMsgs = await getUserMailMessagesAsync(currentUser, { force: true });
       if (cloudMsgs && cloudMsgs.length > 0) {
         allMessages = getAllMailMessages();
         invitationIndex = allMessages.findIndex((m) => m.id === invitationId);
@@ -1044,7 +1044,7 @@ export const deletePendingStaffInvitation = async (invitationId, currentUser) =>
 
   if (invitationIndex < 0 && currentUser) {
     try {
-      const cloudMsgs = await getUserMailMessagesAsync(currentUser);
+      const cloudMsgs = await getUserMailMessagesAsync(currentUser, { force: true });
       if (cloudMsgs && cloudMsgs.length > 0) {
         allMessages = getAllMailMessages();
         invitationIndex = allMessages.findIndex((m) => m.id === invitationId);
@@ -1497,105 +1497,132 @@ export const syncSingleInvitationRowToLocalStorage = (row, { silent = false } = 
   return changed;
 };
 
+const _inFlightMailFetches = new Map();
+const _lastMailFetchTimes = new Map();
+const MAIL_FETCH_TTL_MS = 3000;
+
 /**
  * Multi-device pochta xabarlarini asinxron olish:
  * Supabase cloud 'staff_invitations' jadvalidan va mahalliy keshdan birlashtirib qaytaradi,
  * hamda yangi/o'zgargan/o'chirilgan holatlarni mahalliy xotirada yangilaydi.
  */
-export const getUserMailMessagesAsync = async (user, { silent = true } = {}) => {
+export const getUserMailMessagesAsync = async (user, { silent = true, force = false } = {}) => {
   const localMessages = getUserMailMessages(user);
   if (!user) return localMessages;
 
-  try {
-    const userEmail = (user.email || '').trim().toLowerCase();
-    const userId = user.id || user.uid || user.sub;
+  const userEmail = (user.email || '').trim().toLowerCase();
+  const userId = user.id || user.uid || user.sub;
+  if (!userEmail && !userId) return localMessages;
 
-    if (!userEmail && !userId) return localMessages;
-
-    let hasActiveSession = false;
-    try {
-      const { data: sessData } = await supabase.auth.getSession();
-      hasActiveSession = Boolean(sessData?.session?.user);
-    } catch (e) {}
-
-    let queryBuilder = supabase
-      .from('staff_invitations')
-      .select('*')
-      .order('created_at', { ascending: false });
-
-    if (userEmail && isValidUUID(userId)) {
-      queryBuilder = queryBuilder.or(`to_email.ilike.${userEmail},from_user_id.eq.${userId},to_user_id.eq.${userId}`);
-    } else if (userEmail) {
-      queryBuilder = queryBuilder.ilike('to_email', userEmail);
-    } else if (isValidUUID(userId)) {
-      queryBuilder = queryBuilder.or(`from_user_id.eq.${userId},to_user_id.eq.${userId}`);
+  const fetchKey = `${userId || ''}|${userEmail || ''}`;
+  if (!force) {
+    const existing = _inFlightMailFetches.get(fetchKey);
+    if (existing) {
+      return await existing;
     }
+    const lastAt = _lastMailFetchTimes.get(fetchKey) || 0;
+    if (Date.now() - lastAt < MAIL_FETCH_TTL_MS) {
+      return localMessages;
+    }
+  }
 
-    const { data, error } = await queryBuilder;
+  const fetchPromise = (async () => {
+    try {
+      let hasActiveSession = false;
+      try {
+        const { data: sessData } = await supabase.auth.getSession();
+        hasActiveSession = Boolean(sessData?.session?.user);
+      } catch (e) {}
 
-    if (!error && Array.isArray(data)) {
-      const cloudIds = new Set(data.map((r) => r.id).filter(Boolean));
-      const merged = [...localMessages];
-      const allStored = getAllMailMessages();
-      let storageChanged = false;
+      let queryBuilder = supabase
+        .from('staff_invitations')
+        .select('*')
+        .order('created_at', { ascending: false });
 
-      data.forEach((row) => {
-        const mapped = mapCloudInvitationRow(row);
+      if (userEmail && isValidUUID(userId)) {
+        queryBuilder = queryBuilder.or(`to_email.ilike.${userEmail},from_user_id.eq.${userId},to_user_id.eq.${userId}`);
+      } else if (userEmail) {
+        queryBuilder = queryBuilder.ilike('to_email', userEmail);
+      } else if (isValidUUID(userId)) {
+        queryBuilder = queryBuilder.or(`from_user_id.eq.${userId},to_user_id.eq.${userId}`);
+      }
 
-        const idx = merged.findIndex((m) => m.id === row.id);
-        if (idx >= 0) {
-          merged[idx] = mergeMappedInvitationIntoList(merged[idx], mapped);
-        } else {
-          merged.push(mapped);
-        }
+      const { data, error } = await queryBuilder;
 
-        const storedIdx = allStored.findIndex((m) => m.id === row.id);
-        if (storedIdx < 0) {
-          allStored.unshift(mapped);
-          storageChanged = true;
-        } else {
-          const prev = allStored[storedIdx];
-          if (
-            prev.status !== mapped.status ||
-            prev.respondedAt !== mapped.respondedAt ||
-            prev.toUser?.id !== mapped.toUser?.id
-          ) {
-            allStored[storedIdx] = mergeMappedInvitationIntoList(prev, mapped);
+      if (!error && Array.isArray(data)) {
+        _lastMailFetchTimes.set(fetchKey, Date.now());
+        const cloudIds = new Set(data.map((r) => r.id).filter(Boolean));
+        const merged = [...localMessages];
+        const allStored = getAllMailMessages();
+        let storageChanged = false;
+
+        data.forEach((row) => {
+          const mapped = mapCloudInvitationRow(row);
+
+          const idx = merged.findIndex((m) => m.id === row.id);
+          if (idx >= 0) {
+            merged[idx] = mergeMappedInvitationIntoList(merged[idx], mapped);
+          } else {
+            merged.push(mapped);
+          }
+
+          const storedIdx = allStored.findIndex((m) => m.id === row.id);
+          if (storedIdx < 0) {
+            allStored.unshift(mapped);
+            storageChanged = true;
+          } else {
+            const prev = allStored[storedIdx];
+            if (
+              prev.status !== mapped.status ||
+              prev.respondedAt !== mapped.respondedAt ||
+              prev.toUser?.id !== mapped.toUser?.id
+            ) {
+              allStored[storedIdx] = mergeMappedInvitationIntoList(prev, mapped);
+              storageChanged = true;
+            }
+          }
+        });
+
+        let finalMerged = merged;
+        let finalAllStored = allStored;
+
+        // Cloud'da muvaffaqiyatli sessiya bilan o'qilganda endi bazada mavjud bo'lmagan eski UUID takliflarni tozalash
+        if (hasActiveSession) {
+          const shouldPruneMissing = (m) => {
+            if (m.type !== 'staff_invitation' || !isValidUUID(m.id)) return false;
+            if (cloudIds.has(m.id) || _inFlightInviteSyncs.has(String(m.id))) return false;
+            const { isSender, isRecipient } = matchInvitationParticipant(m, user);
+            return isSender || isRecipient;
+          };
+
+          const cleanedMerged = merged.filter((m) => !shouldPruneMissing(m));
+          const cleanedStored = allStored.filter((m) => !shouldPruneMissing(m));
+          if (cleanedStored.length !== allStored.length) {
             storageChanged = true;
           }
+          finalMerged = cleanedMerged;
+          finalAllStored = cleanedStored;
         }
-      });
 
-      let finalMerged = merged;
-      let finalAllStored = allStored;
-
-      // Cloud'da muvaffaqiyatli sessiya bilan o'qilganda endi bazada mavjud bo'lmagan eski UUID takliflarni tozalash
-      if (hasActiveSession) {
-        const shouldPruneMissing = (m) => {
-          if (m.type !== 'staff_invitation' || !isValidUUID(m.id)) return false;
-          if (cloudIds.has(m.id) || _inFlightInviteSyncs.has(String(m.id))) return false;
-          const { isSender, isRecipient } = matchInvitationParticipant(m, user);
-          return isSender || isRecipient;
-        };
-
-        const cleanedMerged = merged.filter((m) => !shouldPruneMissing(m));
-        const cleanedStored = allStored.filter((m) => !shouldPruneMissing(m));
-        if (cleanedStored.length !== allStored.length) {
-          storageChanged = true;
+        if (storageChanged) {
+          // Default silent=true: MailboxModal ochilishida cheksiz loop bo'lmasin
+          saveMailMessages(finalAllStored, { silent });
         }
-        finalMerged = cleanedMerged;
-        finalAllStored = cleanedStored;
+        return finalMerged;
       }
+    } catch (e) {}
 
-      if (storageChanged) {
-        // Default silent=true: MailboxModal ochilishida cheksiz loop bo'lmasin
-        saveMailMessages(finalAllStored, { silent });
-      }
-      return finalMerged;
+    return localMessages;
+  })();
+
+  _inFlightMailFetches.set(fetchKey, fetchPromise);
+  try {
+    return await fetchPromise;
+  } finally {
+    if (_inFlightMailFetches.get(fetchKey) === fetchPromise) {
+      _inFlightMailFetches.delete(fetchKey);
     }
-  } catch (e) {}
-
-  return localMessages;
+  }
 };
 
 /**

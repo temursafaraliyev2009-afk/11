@@ -3,6 +3,11 @@ import { useLanguage } from '../context/LanguageContext';
 import { useStore } from '../context/StoreContext';
 import { Clock, ArrowRight } from 'lucide-react';
 import { normalizeActivityRecord, formatMoneyUZS, formatNumberUZS } from '../utils/activityUtils';
+import {
+  isGramUnit,
+  resolveProductUnitWeightGrams,
+  formatGramUnitDualQty
+} from '../utils/weightUtils';
 
 export const ActivityHistoryPage = () => {
   const { t } = useLanguage();
@@ -102,7 +107,17 @@ export const ActivityHistoryPage = () => {
                           {idx + 1}. {it.name || it.productName} {it.isBonus ? '(BONUS 0 so‘m)' : ''}
                         </span>
                         <span className="text-slate-600 dark:text-slate-300 font-semibold">
-                          {it.isWeighted ? `${it.weightGrams} g` : `${formatNumberUZS(it.qty)} ${it.unit || 'dona'}`} — {it.isBonus ? '0 so‘m' : formatMoneyUZS(it.total)}
+                          {it.isWeighted
+                            ? `${it.weightGrams} g`
+                            : (it.isGramUnitSale || isGramUnit(it.unit))
+                              ? (() => {
+                                  const uw = resolveProductUnitWeightGrams(it.unitWeightGrams);
+                                  const sg = it.soldGrams !== undefined && it.soldGrams !== null
+                                    ? (Number(it.soldGrams) || 0)
+                                    : Math.round((Number(it.qty) || 0) * uw * 100) / 100;
+                                  return formatGramUnitDualQty(it.qty, sg);
+                                })()
+                              : `${formatNumberUZS(it.qty)} ${it.unit || 'dona'}`} — {it.isBonus ? '0 so‘m' : formatMoneyUZS(it.total)}
                         </span>
                       </div>
                     ))}

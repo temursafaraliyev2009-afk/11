@@ -26,6 +26,7 @@ import { useStore } from '../context/StoreContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useToast } from '../context/ToastContext';
 import { QuickActionModal } from '../components/QuickActionModal';
+import { useIsMobile } from '../utils/useIsMobile';
 
 export const Debts = ({ setActiveTab }) => {
   const {
@@ -45,6 +46,7 @@ export const Debts = ({ setActiveTab }) => {
 
   const { t } = useLanguage();
   const { notifySuccess, notifyDelete, notifyError, showUndoDelete } = useToast();
+  const isMobile = useIsMobile();
 
   const [searchQuery, setSearchQuery] = useState('');
   const [activeDebtTab, setActiveDebtTab] = useState('active'); // 'active' | 'paid' | 'all'
@@ -284,24 +286,24 @@ export const Debts = ({ setActiveTab }) => {
   const willBeFullyPaid = currentPayValue === currentDebtAmount && currentDebtAmount > 0;
 
   return (
-    <div className="space-y-6 sm:space-y-8 pb-16 font-sans select-none w-full max-w-[1600px] min-w-0 mx-auto">
+    <div className="space-y-6 sm:space-y-8 max-sm:space-y-3 pb-16 max-sm:pb-8 font-sans select-none w-full max-w-[1600px] min-w-0 mx-auto">
       {/* Top Header Row */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 max-sm:gap-2">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight flex items-center gap-3">
+          <h1 className="text-2xl sm:text-3xl max-sm:text-lg max-sm:flex-wrap max-sm:gap-1.5 font-black text-slate-900 tracking-tight flex items-center gap-3">
             <span>{t('debtsTitle', 'QARZLAR')}</span>
-            <span className="text-xs font-black px-3 py-1 bg-amber-50 text-amber-700 rounded-xl border border-amber-200 shadow-xs">
+            <span className="text-xs max-sm:text-[10px] font-black px-3 max-sm:px-2 py-1 max-sm:py-0.5 bg-amber-50 text-amber-700 rounded-xl max-sm:rounded-lg border border-amber-200 shadow-xs">
               {activeDebtsCount} {t('activeClients', 'faol mijoz')}
             </span>
           </h1>
-          <p className="text-xs font-medium text-slate-600 dark:text-slate-300 mt-1">
+          <p className="text-xs max-sm:text-[11px] font-medium text-slate-600 dark:text-slate-300 mt-1 max-sm:mt-0.5">
             Mijozlar qarzi va to‘lovlarini boshqaring.
           </p>
         </div>
 
         <button
           onClick={() => setIsAddDebtOpen(true)}
-          className="bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 active:scale-[0.98] text-white font-extrabold text-xs sm:text-sm py-3.5 px-6 rounded-2xl shadow-lg shadow-blue-600/25 flex items-center justify-center space-x-2 transition-all cursor-pointer"
+          className="bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 active:scale-[0.98] text-white font-extrabold text-xs sm:text-sm py-3.5 px-6 max-sm:w-full max-sm:py-2.5 max-sm:min-h-[40px] rounded-2xl max-sm:rounded-xl shadow-lg shadow-blue-600/25 flex items-center justify-center space-x-2 max-sm:space-x-1.5 transition-all cursor-pointer"
         >
           <Plus className="w-4 h-4 sm:w-5 sm:h-5 stroke-[2.5]" />
           <span>{t('btnAddDebt', 'Qarz qo‘shish')}</span>
@@ -309,122 +311,122 @@ export const Debts = ({ setActiveTab }) => {
       </div>
 
       {/* 4 REDESIGNED PREMIUM STAT CARDS */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
+      <div className="grid grid-cols-1 max-sm:grid-cols-2 sm:grid-cols-2 xl:grid-cols-4 gap-5 max-sm:gap-2">
         {/* Card 1: Jami faol qarz */}
-        <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-amber-200 transition-all duration-200 flex flex-col justify-between group relative overflow-hidden">
+        <div className="bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-amber-200 transition-all duration-200 flex flex-col justify-between group relative overflow-hidden">
           <div className="absolute -right-6 -top-6 w-24 h-24 bg-amber-50 rounded-full blur-2xl group-hover:bg-amber-100/70 transition-colors pointer-events-none"></div>
 
-          <div className="flex items-start justify-between relative z-10">
-            <div className="space-y-1">
-              <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
+          <div className="flex items-start justify-between gap-1.5 relative z-10">
+            <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
+              <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
                 {t('statTotalActiveDebt', 'Jami faol qarz')}
               </span>
-              <div className="text-2xl sm:text-[26px] font-black text-slate-900 tracking-tight leading-tight">
-                {totalActiveDebtSum.toLocaleString()} <span className="text-sm font-bold text-slate-600 dark:text-slate-300">{t('sum', 'so‘m')}</span>
+              <div className="text-2xl sm:text-[26px] max-sm:text-sm font-black text-slate-900 tracking-tight leading-tight tabular-nums">
+                {totalActiveDebtSum.toLocaleString()} <span className="text-sm max-sm:text-[10px] font-bold text-slate-600 dark:text-slate-300">{t('sum', 'so‘m')}</span>
               </div>
             </div>
 
-            <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-amber-500 to-amber-600 text-white flex items-center justify-center shadow-lg shadow-amber-500/25 shrink-0 group-hover:scale-105 transition-transform duration-200">
-              <Wallet className="w-6 h-6 stroke-[2.2]" />
+            <div className="w-12 h-12 max-sm:w-7 max-sm:h-7 rounded-2xl max-sm:rounded-lg bg-gradient-to-br from-amber-500 to-amber-600 text-white flex items-center justify-center shadow-lg shadow-amber-500/25 shrink-0 group-hover:scale-105 transition-transform duration-200">
+              <Wallet className="w-6 h-6 max-sm:w-3.5 max-sm:h-3.5 stroke-[2.2]" />
             </div>
           </div>
 
-          <div className="pt-4 mt-3 border-t border-slate-100 flex items-center justify-between text-xs relative z-10">
-            <div className="flex items-center space-x-1.5 font-bold text-amber-600 bg-amber-50 px-2.5 py-1 rounded-lg">
-              <Clock className="w-3.5 h-3.5" />
-              <span>{t('statTotalActiveDebtSub', 'qaytarilishi kutilmoqda')}</span>
+          <div className="pt-4 max-sm:pt-2 mt-3 max-sm:mt-2 border-t border-slate-100 flex items-center justify-between gap-1 text-xs max-sm:text-[10px] relative z-10">
+            <div className="flex items-center space-x-1.5 max-sm:space-x-1 font-bold text-amber-600 bg-amber-50 px-2.5 max-sm:px-1.5 py-1 max-sm:py-0.5 rounded-lg truncate">
+              <Clock className="w-3.5 h-3.5 max-sm:w-3 max-sm:h-3 shrink-0" />
+              <span className="truncate">{t('statTotalActiveDebtSub', 'kutilmoqda')}</span>
             </div>
-            <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+            <span className="text-[11px] max-sm:text-[10px] font-semibold text-slate-600 dark:text-slate-300 shrink-0">
               {activeDebtsCount} {t('itemsUnit', 'ta')}
             </span>
           </div>
         </div>
 
         {/* Card 2: Faol qarzdorlar */}
-        <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-blue-200 transition-all duration-200 flex flex-col justify-between group relative overflow-hidden">
+        <div className="bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-blue-200 transition-all duration-200 flex flex-col justify-between group relative overflow-hidden">
           <div className="absolute -right-6 -top-6 w-24 h-24 bg-blue-50 rounded-full blur-2xl group-hover:bg-blue-100/70 transition-colors pointer-events-none"></div>
 
-          <div className="flex items-start justify-between relative z-10">
-            <div className="space-y-1">
-              <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
+          <div className="flex items-start justify-between gap-1.5 relative z-10">
+            <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
+              <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
                 {t('statActiveDebtors', 'Faol qarzdorlar')}
               </span>
-              <div className="text-2xl sm:text-[26px] font-black text-slate-900 tracking-tight leading-tight">
-                {activeDebtsCount} <span className="text-sm font-bold text-slate-600 dark:text-slate-300">{t('activeClients', 'mijoz')}</span>
+              <div className="text-2xl sm:text-[26px] max-sm:text-sm font-black text-slate-900 tracking-tight leading-tight tabular-nums">
+                {activeDebtsCount} <span className="text-sm max-sm:text-[10px] font-bold text-slate-600 dark:text-slate-300">{t('activeClients', 'mijoz')}</span>
               </div>
             </div>
 
-            <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white flex items-center justify-center shadow-lg shadow-blue-600/25 shrink-0 group-hover:scale-105 transition-transform duration-200">
-              <Users className="w-6 h-6 stroke-[2.2]" />
+            <div className="w-12 h-12 max-sm:w-7 max-sm:h-7 rounded-2xl max-sm:rounded-lg bg-gradient-to-br from-blue-600 to-indigo-600 text-white flex items-center justify-center shadow-lg shadow-blue-600/25 shrink-0 group-hover:scale-105 transition-transform duration-200">
+              <Users className="w-6 h-6 max-sm:w-3.5 max-sm:h-3.5 stroke-[2.2]" />
             </div>
           </div>
 
-          <div className="pt-4 mt-3 border-t border-slate-100 flex items-center justify-between text-xs relative z-10">
-            <div className="flex items-center space-x-1.5 font-bold text-blue-600 bg-blue-50 px-2.5 py-1 rounded-lg">
-              <TrendingUp className="w-3.5 h-3.5" />
+          <div className="pt-4 max-sm:pt-2 mt-3 max-sm:mt-2 border-t border-slate-100 flex items-center justify-between gap-1 text-xs max-sm:text-[10px] relative z-10">
+            <div className="flex items-center space-x-1.5 max-sm:space-x-1 font-bold text-blue-600 bg-blue-50 px-2.5 max-sm:px-1.5 py-1 max-sm:py-0.5 rounded-lg truncate">
+              <TrendingUp className="w-3.5 h-3.5 max-sm:w-3 max-sm:h-3 shrink-0" />
               <span>{debts.length > 0 ? Math.round((activeDebtsCount / debts.length) * 100) : 0}% ulush</span>
             </div>
-            <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+            <span className="text-[11px] max-sm:text-[10px] font-semibold text-slate-600 dark:text-slate-300 shrink-0">
               {debts.length} {t('all', 'jami')}
             </span>
           </div>
         </div>
 
         {/* Card 3: To‘langan qarzlar */}
-        <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-emerald-200 transition-all duration-200 flex flex-col justify-between group relative overflow-hidden">
+        <div className="bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-emerald-200 transition-all duration-200 flex flex-col justify-between group relative overflow-hidden">
           <div className="absolute -right-6 -top-6 w-24 h-24 bg-emerald-50 rounded-full blur-2xl group-hover:bg-emerald-100/70 transition-colors pointer-events-none"></div>
 
-          <div className="flex items-start justify-between relative z-10">
-            <div className="space-y-1">
-              <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
+          <div className="flex items-start justify-between gap-1.5 relative z-10">
+            <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
+              <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
                 {t('statPaidDebts', 'To‘langan qarzlar')}
               </span>
-              <div className="text-2xl sm:text-[26px] font-black text-emerald-600 tracking-tight leading-tight">
-                {paidDebtsCount} <span className="text-sm font-bold text-emerald-700 dark:text-emerald-300">{t('itemsUnit', 'ta')}</span>
+              <div className="text-2xl sm:text-[26px] max-sm:text-sm font-black text-emerald-600 tracking-tight leading-tight tabular-nums">
+                {paidDebtsCount} <span className="text-sm max-sm:text-[10px] font-bold text-emerald-700 dark:text-emerald-300">{t('itemsUnit', 'ta')}</span>
               </div>
             </div>
 
-            <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white flex items-center justify-center shadow-lg shadow-emerald-500/25 shrink-0 group-hover:scale-105 transition-transform duration-200">
-              <CheckCircle2 className="w-6 h-6 stroke-[2.2]" />
+            <div className="w-12 h-12 max-sm:w-7 max-sm:h-7 rounded-2xl max-sm:rounded-lg bg-gradient-to-br from-emerald-500 to-teal-600 text-white flex items-center justify-center shadow-lg shadow-emerald-500/25 shrink-0 group-hover:scale-105 transition-transform duration-200">
+              <CheckCircle2 className="w-6 h-6 max-sm:w-3.5 max-sm:h-3.5 stroke-[2.2]" />
             </div>
           </div>
 
-          <div className="pt-4 mt-3 border-t border-slate-100 flex items-center justify-between text-xs relative z-10">
-            <div className="flex items-center space-x-1.5 font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-lg">
-              <Check className="w-3.5 h-3.5 stroke-[3]" />
-              <span>{totalPaidSum.toLocaleString()} {t('sum', 'so‘m')}</span>
+          <div className="pt-4 max-sm:pt-2 mt-3 max-sm:mt-2 border-t border-slate-100 flex items-center justify-between gap-1 text-xs max-sm:text-[10px] relative z-10">
+            <div className="flex items-center space-x-1.5 max-sm:space-x-1 font-bold text-emerald-700 bg-emerald-50 px-2.5 max-sm:px-1.5 py-1 max-sm:py-0.5 rounded-lg truncate">
+              <Check className="w-3.5 h-3.5 max-sm:w-3 max-sm:h-3 stroke-[3] shrink-0" />
+              <span className="truncate">{totalPaidSum.toLocaleString()} {t('sum', 'so‘m')}</span>
             </div>
-            <span className="text-[11px] font-semibold text-emerald-600">
+            <span className="text-[11px] max-sm:text-[10px] font-semibold text-emerald-600 shrink-0 max-sm:hidden">
               {t('statPaidDebtsSub', 'yopilgan')}
             </span>
           </div>
         </div>
 
         {/* Card 4: Kechikkan qarz */}
-        <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-rose-200 transition-all duration-200 flex flex-col justify-between group relative overflow-hidden">
+        <div className="bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-rose-200 transition-all duration-200 flex flex-col justify-between group relative overflow-hidden">
           <div className="absolute -right-6 -top-6 w-24 h-24 bg-rose-50 rounded-full blur-2xl group-hover:bg-rose-100/70 transition-colors pointer-events-none"></div>
 
-          <div className="flex items-start justify-between relative z-10">
-            <div className="space-y-1">
-              <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
+          <div className="flex items-start justify-between gap-1.5 relative z-10">
+            <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
+              <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
                 {t('statOverdueDebts', 'Kechikkan qarz')}
               </span>
-              <div className="text-2xl sm:text-[26px] font-black text-rose-600 tracking-tight leading-tight">
-                {overdueDebtSum.toLocaleString()} <span className="text-sm font-bold text-rose-700 dark:text-rose-300">{t('sum', 'so‘m')}</span>
+              <div className="text-2xl sm:text-[26px] max-sm:text-sm font-black text-rose-600 tracking-tight leading-tight tabular-nums">
+                {overdueDebtSum.toLocaleString()} <span className="text-sm max-sm:text-[10px] font-bold text-rose-700 dark:text-rose-300">{t('sum', 'so‘m')}</span>
               </div>
             </div>
 
-            <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-rose-500 to-red-600 text-white flex items-center justify-center shadow-lg shadow-rose-500/25 shrink-0 group-hover:scale-105 transition-transform duration-200">
-              <AlertTriangle className="w-6 h-6 stroke-[2.2]" />
+            <div className="w-12 h-12 max-sm:w-7 max-sm:h-7 rounded-2xl max-sm:rounded-lg bg-gradient-to-br from-rose-500 to-red-600 text-white flex items-center justify-center shadow-lg shadow-rose-500/25 shrink-0 group-hover:scale-105 transition-transform duration-200">
+              <AlertTriangle className="w-6 h-6 max-sm:w-3.5 max-sm:h-3.5 stroke-[2.2]" />
             </div>
           </div>
 
-          <div className="pt-4 mt-3 border-t border-slate-100 flex items-center justify-between text-xs relative z-10">
-            <div className="flex items-center space-x-1.5 font-bold text-rose-700 bg-rose-50 px-2.5 py-1 rounded-lg">
-              <AlertCircle className="w-3.5 h-3.5" />
+          <div className="pt-4 max-sm:pt-2 mt-3 max-sm:mt-2 border-t border-slate-100 flex items-center justify-between gap-1 text-xs max-sm:text-[10px] relative z-10">
+            <div className="flex items-center space-x-1.5 max-sm:space-x-1 font-bold text-rose-700 bg-rose-50 px-2.5 max-sm:px-1.5 py-1 max-sm:py-0.5 rounded-lg truncate">
+              <AlertCircle className="w-3.5 h-3.5 max-sm:w-3 max-sm:h-3 shrink-0" />
               <span>{overdueDebts.length} {t('statOverdueDebtsSub', 'kechikkan')}</span>
             </div>
-            <span className="text-[11px] font-semibold text-rose-500">
+            <span className="text-[11px] max-sm:text-[10px] font-semibold text-rose-500 shrink-0 max-sm:hidden">
               {dueTodayCount > 0 ? `${dueTodayCount} ta bugun` : t('statusOverdue', 'Kechikkan')}
             </span>
           </div>
@@ -432,10 +434,10 @@ export const Debts = ({ setActiveTab }) => {
       </div>
 
       {/* Tabs & Search Filter Toolbar */}
-      <div className="bg-white p-5 rounded-3xl border border-slate-200/80 shadow-xs flex flex-col sm:flex-row items-center justify-between gap-4">
+      <div className="bg-white p-5 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs flex flex-col md:flex-row items-center justify-between gap-4 max-sm:gap-2">
         {/* Search Bar with Autocomplete Suggestions */}
-        <div className="relative w-full sm:w-96">
-          <Search className="w-4 h-4 text-slate-400 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
+        <div className="relative w-full md:w-96">
+          <Search className="w-4 h-4 max-sm:w-3.5 max-sm:h-3.5 text-slate-400 absolute left-4 max-sm:left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
             placeholder={t('searchDebtorPlaceholder', 'Ism, telefon yoki mahsulot bo‘yicha qidirish...')}
@@ -445,7 +447,7 @@ export const Debts = ({ setActiveTab }) => {
               setSearchQuery(e.target.value);
               setShowSuggestions(true);
             }}
-            className="w-full pl-11 pr-10 py-3 bg-slate-50 border border-slate-200/90 rounded-2xl text-xs sm:text-sm font-semibold text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all"
+            className="w-full pl-11 max-sm:pl-8 pr-10 py-3 max-sm:py-2 bg-slate-50 border border-slate-200/90 rounded-2xl max-sm:rounded-xl text-xs sm:text-sm max-sm:text-xs font-semibold text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all"
           />
           {searchQuery && (
             <button
@@ -480,17 +482,17 @@ export const Debts = ({ setActiveTab }) => {
         </div>
 
         {/* 3 Main Views: Faol qarzlar, To'langan qarzlar, Barchasi */}
-        <div className="flex items-center space-x-2.5 w-full sm:w-auto overflow-x-auto sm:overflow-x-visible py-1.5 px-1 scrollbar-none">
+        <div className="flex items-center space-x-2.5 max-sm:space-x-1.5 w-full md:w-auto overflow-x-auto md:overflow-x-visible py-1.5 max-sm:py-0.5 px-1 max-sm:px-0 scrollbar-none">
           <button
             onClick={() => setActiveDebtTab('active')}
-            className={`btn-pill-base px-4 sm:px-5 py-2.5 rounded-2xl text-xs sm:text-sm ${
+            className={`btn-pill-base px-4 sm:px-5 max-sm:px-3 py-2.5 max-sm:py-1.5 rounded-2xl max-sm:rounded-xl text-xs sm:text-sm max-sm:text-[11px] ${
               activeDebtTab === 'active'
                 ? 'btn-pill-blue font-black'
                 : 'btn-pill-inactive'
             }`}
           >
             <span>{t('tabActiveDebts', 'Faol qarzlar')}</span>
-            <span className={`px-2 py-0.5 rounded-lg text-[11px] font-black transition-colors ${
+            <span className={`px-2 max-sm:px-1.5 py-0.5 rounded-lg text-[11px] max-sm:text-[10px] font-black transition-colors ${
               activeDebtTab === 'active' ? 'btn-pill-badge-active' : 'btn-pill-badge-inactive'
             }`}>
               {activeDebtsCount}
@@ -499,14 +501,14 @@ export const Debts = ({ setActiveTab }) => {
 
           <button
             onClick={() => setActiveDebtTab('paid')}
-            className={`btn-pill-base px-4 sm:px-5 py-2.5 rounded-2xl text-xs sm:text-sm ${
+            className={`btn-pill-base px-4 sm:px-5 max-sm:px-3 py-2.5 max-sm:py-1.5 rounded-2xl max-sm:rounded-xl text-xs sm:text-sm max-sm:text-[11px] ${
               activeDebtTab === 'paid'
                 ? 'btn-pill-emerald font-black'
                 : 'btn-pill-inactive'
             }`}
           >
             <span>{t('tabPaidDebts', 'To‘langan qarzlar')}</span>
-            <span className={`px-2 py-0.5 rounded-lg text-[11px] font-black transition-colors ${
+            <span className={`px-2 max-sm:px-1.5 py-0.5 rounded-lg text-[11px] max-sm:text-[10px] font-black transition-colors ${
               activeDebtTab === 'paid' ? 'btn-pill-badge-active' : 'btn-pill-badge-inactive'
             }`}>
               {paidDebtsCount}
@@ -515,14 +517,14 @@ export const Debts = ({ setActiveTab }) => {
 
           <button
             onClick={() => setActiveDebtTab('all')}
-            className={`btn-pill-base px-4 sm:px-5 py-2.5 rounded-2xl text-xs sm:text-sm ${
+            className={`btn-pill-base px-4 sm:px-5 max-sm:px-3 py-2.5 max-sm:py-1.5 rounded-2xl max-sm:rounded-xl text-xs sm:text-sm max-sm:text-[11px] ${
               activeDebtTab === 'all'
                 ? 'btn-pill-slate font-black'
                 : 'btn-pill-inactive'
             }`}
           >
             <span>{t('tabAllDebts', 'Barcha qarzlar')}</span>
-            <span className={`px-2 py-0.5 rounded-lg text-[11px] font-black transition-colors ${
+            <span className={`px-2 max-sm:px-1.5 py-0.5 rounded-lg text-[11px] max-sm:text-[10px] font-black transition-colors ${
               activeDebtTab === 'all' ? 'btn-pill-badge-active' : 'btn-pill-badge-inactive'
             }`}>
               {debts.length}
@@ -532,7 +534,90 @@ export const Debts = ({ setActiveTab }) => {
       </div>
 
       {/* Main Debt Table */}
-      <div className="bg-white rounded-3xl border border-slate-200/80 shadow-xs overflow-hidden w-full">
+      <div className="bg-white rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden w-full">
+        {isMobile ? (
+          <div className="p-2.5 space-y-2">
+            {displayedDebts.length === 0 ? (
+              <div className="text-center py-8 px-4 text-slate-500 dark:text-slate-300 font-semibold text-xs">
+                {activeDebtTab === 'active'
+                  ? 'Faol qarzlar mavjud emas'
+                  : activeDebtTab === 'paid'
+                    ? 'To‘langan qarzlar mavjud emas'
+                    : 'Hech qanday qarz topilmadi'}
+              </div>
+            ) : (
+              displayedDebts.map((d) => (
+                <div key={d.id} className="rounded-xl border border-slate-200/90 bg-slate-50/40 dark:bg-slate-900/30 p-3 space-y-1.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center space-x-2 min-w-0 flex-1">
+                      <div className="w-7 h-7 rounded-full bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-black text-[11px] flex items-center justify-center shrink-0 shadow-xs">
+                        {d.name?.charAt(0) || 'M'}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="font-extrabold text-slate-900 text-xs truncate">{d.name}</div>
+                        <div className="flex items-center gap-1 text-[10px] text-slate-600 font-semibold">
+                          <Phone className="w-2.5 h-2.5 text-slate-500 dark:text-slate-300 shrink-0" />
+                          <span className="font-mono truncate">{d.phone || '—'}</span>
+                        </div>
+                      </div>
+                    </div>
+                    <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-lg shrink-0 ${getStatusBadge(d)}`}>
+                      {getStatusText(d)}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 text-xs pt-0.5">
+                    <div>
+                      <span className={`font-black text-sm tabular-nums ${d.isPaid || Number(d.amount) === 0 ? 'text-emerald-600' : 'text-amber-600'}`}>
+                        {Number(d.amount).toLocaleString()} <span className="text-[10px] font-bold text-slate-600 dark:text-slate-300">so‘m</span>
+                      </span>
+                      {Number(d.paidAmount) > 0 && (
+                        <span className="ml-1.5 text-[10px] text-slate-500 dark:text-slate-300 font-bold">
+                          ({t('statusPaid', 'To‘langan')}: {Number(d.paidAmount).toLocaleString()})
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-right text-[10px] text-slate-500 shrink-0">
+                      {t('tableDueDate', 'Muddat')}: <span className="font-bold text-slate-800">{d.dueDate}</span>
+                    </div>
+                  </div>
+
+                  {d.note && (
+                    <div className="text-[11px] text-slate-600 bg-white/70 dark:bg-slate-800/40 rounded-lg px-2 py-1 border border-slate-200/60 truncate">
+                      {d.note}
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-end gap-1.5 pt-1.5 border-t border-slate-200/70">
+                    {!d.isPaid && Number(d.amount) > 0 && (
+                      <button
+                        onClick={() => openPayModal(d)}
+                        className="flex-1 min-h-[34px] px-2.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-extrabold text-[11px] flex items-center justify-center space-x-1 transition-colors border border-emerald-200/80 cursor-pointer shadow-xs"
+                      >
+                        <ArrowDownCircle className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                        <span>{t('btnPay', 'To‘lash')}</span>
+                      </button>
+                    )}
+                    <button
+                      onClick={() => openEditModal(d)}
+                      className="min-w-[34px] min-h-[34px] p-1.5 rounded-lg text-slate-500 hover:text-blue-600 hover:bg-blue-50 transition-colors cursor-pointer flex items-center justify-center"
+                      title={t('edit', 'Tahrirlash')}
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      onClick={() => setDeletingDebt(d)}
+                      className="min-w-[34px] min-h-[34px] p-1.5 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer flex items-center justify-center"
+                      title={t('delete', 'O‘chirish')}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        ) : (
         <div className="w-full overflow-hidden">
           <table className="w-full text-left text-xs font-sans table-fixed border-collapse">
             <colgroup>
@@ -668,13 +753,14 @@ export const Debts = ({ setActiveTab }) => {
             </tbody>
           </table>
         </div>
+        )}
       </div>
 
       {/* Pay Debt Modal */}
       {payingDebt && (
         <ModalPortal>
-        <div className="fixed inset-0 z-[99999] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 font-sans select-none animate-in fade-in duration-150">
-          <div className="bg-white rounded-3xl p-6 sm:p-7 w-full max-w-md shadow-2xl border border-slate-100 space-y-5">
+        <div className="fixed inset-0 z-[99999] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 max-sm:p-2.5 font-sans select-none animate-in fade-in duration-150">
+          <div className="bg-white rounded-3xl max-sm:rounded-2xl p-6 sm:p-7 max-sm:p-4 w-full max-w-md shadow-2xl border border-slate-100 space-y-5 max-sm:space-y-4 max-sm:max-h-[92dvh] max-sm:overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3.5">
               <div>
                 <h3 className="font-black text-slate-900 text-base sm:text-lg">
@@ -693,7 +779,7 @@ export const Debts = ({ setActiveTab }) => {
             </div>
 
             {/* Debt Overview Info Box */}
-            <div className="grid grid-cols-2 gap-3 p-4 bg-slate-50 rounded-2xl border border-slate-100">
+            <div className="grid grid-cols-2 max-sm:grid-cols-1 gap-3 p-4 max-sm:p-3 bg-slate-50 rounded-2xl border border-slate-100">
               <div>
                 <span className="text-[10px] uppercase font-bold text-slate-600 dark:text-slate-300 block">
                   {t('tableDebtorName', 'Mijoz')}:
@@ -712,7 +798,7 @@ export const Debts = ({ setActiveTab }) => {
 
             <form onSubmit={handlePaySubmit} className="space-y-4 text-xs">
               <div>
-                <div className="flex items-center justify-between mb-1.5">
+                <div className="flex items-center justify-between mb-1.5 max-sm:flex-col max-sm:items-start max-sm:gap-1">
                   <label className="font-bold text-slate-700">
                     {t('payAmountLabel', 'To‘lov summasi (so‘m)')} *
                   </label>
@@ -797,8 +883,8 @@ export const Debts = ({ setActiveTab }) => {
       {/* Delete Confirmation Modal */}
       {deletingDebt && (
         <ModalPortal>
-        <div className="fixed inset-0 z-[99999] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 font-sans select-none animate-in fade-in duration-150">
-          <div className="bg-white rounded-3xl p-6 w-full max-w-sm shadow-2xl border border-slate-100 space-y-4 text-center">
+        <div className="fixed inset-0 z-[99999] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 max-sm:p-2.5 font-sans select-none animate-in fade-in duration-150">
+          <div className="bg-white rounded-3xl max-sm:rounded-2xl p-6 max-sm:p-4 w-full max-w-sm shadow-2xl border border-slate-100 space-y-4 text-center max-sm:max-h-[92dvh] max-sm:overflow-y-auto">
             <div className="w-14 h-14 rounded-2xl bg-rose-50 border border-rose-100 text-rose-600 flex items-center justify-center mx-auto shadow-sm">
               <AlertTriangle className="w-7 h-7" />
             </div>
@@ -839,8 +925,8 @@ export const Debts = ({ setActiveTab }) => {
       {/* Edit Debt Modal */}
       {editingDebt && (
         <ModalPortal>
-        <div className="fixed inset-0 z-[99999] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 font-sans select-none animate-in fade-in duration-150">
-          <div className="bg-white rounded-3xl p-6 sm:p-7 w-full max-w-md shadow-2xl border border-slate-100 space-y-5">
+        <div className="fixed inset-0 z-[99999] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 max-sm:p-2.5 font-sans select-none animate-in fade-in duration-150">
+          <div className="bg-white rounded-3xl max-sm:rounded-2xl p-6 sm:p-7 max-sm:p-4 w-full max-w-md shadow-2xl border border-slate-100 space-y-5 max-sm:space-y-4 max-sm:max-h-[92dvh] max-sm:overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3.5">
               <div>
                 <h3 className="font-black text-slate-900 text-base sm:text-lg">
@@ -885,7 +971,7 @@ export const Debts = ({ setActiveTab }) => {
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 gap-3 max-sm:gap-2">
                 <div>
                   <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block mb-1.5">
                     {t('debtAmountInputLabel', 'Qarz miqdori (so‘m)')} *

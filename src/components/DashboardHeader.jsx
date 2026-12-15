@@ -28,6 +28,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useStore } from '../context/StoreContext';
 import { useLanguage } from '../context/LanguageContext';
+import { formatProductStockDisplay, formatSaleItemQtyDisplay } from '../utils/weightUtils';
 import { normalizeOrderStatus } from '../utils/orderStatusUtils';
 import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
@@ -127,7 +128,7 @@ export const DashboardHeader = ({
       window.removeEventListener('savatchi_invitation_accepted', updateCount);
       window.removeEventListener('savatchi_invitation_rejected', updateCount);
     };
-  }, [user]);
+  }, [user?.id, user?.email, user?.role]);
 
   const getInitials = (name) => {
     if (!name) return 'AZ';
@@ -179,7 +180,7 @@ export const DashboardHeader = ({
         imei.toLowerCase().includes(q)
       ) {
         const priceStr = Number(p.price || 0).toLocaleString() + ' so‘m';
-        const stockStr = `Qoldiq: ${p.stock ?? 0} ${p.unit || 'dona'}`;
+        const stockStr = `Qoldiq: ${formatProductStockDisplay(p)}`;
         results.push({
           type: 'product',
           id: p.id,
@@ -285,7 +286,7 @@ export const DashboardHeader = ({
         results.push({
           type: 'sale',
           id: s.id,
-          title: `${prod} (${s.qty || 1} ${s.unit || 'dona'})`,
+          title: `${prod} (${formatSaleItemQtyDisplay(s)})`,
           category: t('searchCategorySale', 'Savdo'),
           tab: 'sales',
           description: `${totalStr} • Sotuvchi: ${seller || 'Noma’lum'} • ${s.paymentType || 'Naqd'}`,
@@ -450,19 +451,19 @@ export const DashboardHeader = ({
   };
 
   return (
-    <header className="flex items-center justify-between px-6 lg:px-8 py-3.5 bg-transparent relative z-30 font-sans select-none">
+    <header className="flex max-sm:flex-wrap items-center justify-between max-sm:gap-1.5 px-6 max-sm:px-2.5 lg:px-8 py-3.5 max-sm:py-1.5 max-sm:pt-[calc(0.375rem+env(safe-area-inset-top,0px))] bg-transparent relative z-30 font-sans select-none">
       {/* Left Search Bar & Mobile Hamburger */}
-      <div className="flex items-center space-x-3 w-full max-w-md">
+      <div className="max-sm:contents flex items-center space-x-3 flex-1 min-w-0 max-w-md">
         <button
           onClick={onOpenMobileMenu}
-          className="lg:hidden p-2.5 rounded-2xl bg-white border border-slate-200/80 text-slate-600 hover:text-slate-900 shadow-xs cursor-pointer"
+          className="lg:hidden max-sm:order-1 max-sm:min-w-[38px] max-sm:min-h-[38px] max-sm:h-[38px] max-sm:flex max-sm:items-center max-sm:justify-center p-2.5 max-sm:p-2 rounded-2xl max-sm:rounded-xl bg-white border border-slate-200/80 text-slate-600 hover:text-slate-900 shadow-xs cursor-pointer shrink-0"
           aria-label="Menyuni ochish"
         >
-          <Menu className="w-5 h-5" />
+          <Menu className="w-5 h-5 max-sm:w-[18px] max-sm:h-[18px]" />
         </button>
 
-        <div className="relative flex-1" ref={searchContainerRef}>
-          <Search className="w-4 h-4 text-slate-400 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
+        <div className="relative flex-1 max-sm:order-3 max-sm:w-full max-sm:basis-full max-sm:flex-none" ref={searchContainerRef}>
+          <Search className="w-4 h-4 max-sm:w-3.5 max-sm:h-3.5 text-slate-400 absolute left-4 max-sm:left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
             placeholder={t('quickSearchPlaceholder', 'Tizim bo‘ylab qidirish...')}
@@ -478,12 +479,25 @@ export const DashboardHeader = ({
               }
             }}
             onKeyDown={handleSearchKeyDown}
-            className="w-full pl-11 pr-4 py-2.5 bg-white rounded-2xl border border-slate-200/80 shadow-xs text-xs font-semibold text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all"
+            className="w-full pl-11 pr-4 max-sm:pl-8 max-sm:pr-8 py-2.5 max-sm:py-1.5 bg-white rounded-2xl max-sm:rounded-xl border border-slate-200/80 shadow-xs text-xs font-semibold text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all"
           />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearchQuery('');
+                setIsSearchDropdownOpen(false);
+              }}
+              aria-label="Qidiruvni tozalash"
+              className="hidden max-sm:flex items-center justify-center absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
 
           {/* Quick Search Results Dropdown */}
           {isSearchDropdownOpen && searchQuery && searchQuery.trim().length > 0 && (
-            <div className="absolute left-0 right-0 top-full mt-2 bg-white rounded-2xl shadow-2xl border border-slate-200/90 z-50 overflow-hidden max-h-[420px] flex flex-col animate-in fade-in zoom-in-95 duration-150">
+            <div className="absolute left-0 right-0 top-full mt-2 bg-white rounded-2xl shadow-2xl border border-slate-200/90 z-50 overflow-hidden max-h-[420px] max-sm:max-h-[55dvh] flex flex-col animate-in fade-in zoom-in-95 duration-150">
               {searchResults.length === 0 ? (
                 <div className="p-6 text-center">
                   <div className="w-11 h-11 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center mx-auto mb-2.5">
@@ -548,11 +562,11 @@ export const DashboardHeader = ({
       </div>
 
       {/* Right Area: Mailbox, Language Switcher, Store Switcher, Account Dropdown */}
-      <div className="flex items-center space-x-2.5 sm:space-x-3">
+      <div className="flex items-center space-x-2.5 sm:space-x-3 max-sm:order-2 max-sm:ml-auto max-sm:space-x-1.5 sm:shrink-0 max-sm:min-w-0">
         {/* 0. Pochta va Xabarlar Tugmasi */}
         <button
           onClick={() => setIsMailboxOpen(true)}
-          className="relative flex items-center space-x-1.5 px-3 py-2 bg-white hover:bg-slate-50 rounded-2xl border border-slate-200/80 shadow-xs transition-colors text-xs font-bold text-slate-700 cursor-pointer"
+          className="relative flex items-center justify-center space-x-1.5 px-3 max-sm:px-2 py-2 max-sm:py-1.5 max-sm:min-h-[38px] max-sm:h-[38px] max-sm:min-w-[38px] bg-white hover:bg-slate-50 rounded-2xl max-sm:rounded-xl border border-slate-200/80 shadow-xs transition-colors text-xs font-bold text-slate-700 cursor-pointer shrink-0"
           title={t('mailboxTitle', 'Pochta va Xabarlar')}
         >
           <Mail className="w-4 h-4 text-blue-600 shrink-0" />
@@ -568,16 +582,19 @@ export const DashboardHeader = ({
 
         {/* 2. Interactive Store Switcher Pill & Dropdown */}
         {/* Store Type Pill / Switcher */}
-        <div className="relative" ref={storeMenuRef}>
+        <div className="relative sm:shrink-0 max-sm:min-w-0" ref={storeMenuRef}>
           {!isEmployee ? (
             <button
               onClick={() => setIsStoreSwitcherOpen(!isStoreSwitcherOpen)}
-              className="flex items-center space-x-2.5 px-3 py-2 bg-white hover:bg-slate-50 rounded-2xl border border-slate-200/80 shadow-xs transition-colors text-xs font-semibold text-slate-700 cursor-pointer"
+              className="flex items-center space-x-2.5 max-sm:space-x-1.5 px-3 max-sm:px-2 py-2 max-sm:py-1.5 max-sm:min-h-[38px] max-sm:h-[38px] bg-white hover:bg-slate-50 rounded-2xl max-sm:rounded-xl border border-slate-200/80 shadow-xs transition-colors text-xs font-semibold text-slate-700 cursor-pointer max-w-full"
               title={t('switchStore', 'Do‘konni almashtirish')}
             >
-              <div className="w-6 h-6 rounded-lg bg-blue-50 text-blue-600 border border-blue-200/60 flex items-center justify-center shrink-0">
-                <StoreIcon type={currentStoreType} className="w-3.5 h-3.5" />
+              <div className="w-6 h-6 max-sm:w-5 max-sm:h-5 rounded-lg bg-blue-50 text-blue-600 border border-blue-200/60 flex items-center justify-center shrink-0">
+                <StoreIcon type={currentStoreType} className="w-3.5 h-3.5 max-sm:w-3 max-sm:h-3" />
               </div>
+              <span className="hidden min-[360px]:max-sm:inline text-[11px] font-extrabold text-slate-900 truncate max-w-[78px]">
+                {currentStore?.name || storeConfig.name}
+              </span>
               <div className="text-left hidden sm:block">
                 <div className="text-[9px] text-slate-400 font-extrabold uppercase tracking-wider leading-none">
                   {t('store', 'Do‘kon')}
@@ -587,17 +604,17 @@ export const DashboardHeader = ({
                 </div>
               </div>
               <ChevronDown
-                className="w-3.5 h-3.5 text-slate-400 transition-transform duration-200"
+                className="w-3.5 h-3.5 text-slate-400 transition-transform duration-200 shrink-0"
                 style={{ transform: isStoreSwitcherOpen ? 'rotate(180deg)' : 'rotate(0deg)' }}
               />
             </button>
           ) : (
             <div
-              className="flex items-center space-x-2.5 px-3 py-2 bg-white rounded-2xl border border-slate-200/80 shadow-xs text-xs font-semibold text-slate-700 select-none"
+              className="flex items-center space-x-2.5 max-sm:space-x-1.5 px-3 max-sm:px-2 py-2 max-sm:py-1.5 max-sm:min-h-[38px] max-sm:h-[38px] bg-white rounded-2xl max-sm:rounded-xl border border-slate-200/80 shadow-xs text-xs font-semibold text-slate-700 select-none"
               title="Biriktirilgan do‘kon"
             >
-              <div className="w-6 h-6 rounded-lg bg-blue-50 text-blue-600 border border-blue-200/60 flex items-center justify-center shrink-0">
-                <StoreIcon type={currentStoreType} className="w-3.5 h-3.5" />
+              <div className="w-6 h-6 max-sm:w-5 max-sm:h-5 rounded-lg bg-blue-50 text-blue-600 border border-blue-200/60 flex items-center justify-center shrink-0">
+                <StoreIcon type={currentStoreType} className="w-3.5 h-3.5 max-sm:w-3 max-sm:h-3" />
               </div>
               <div className="text-left hidden sm:block">
                 <div className="text-[9px] text-slate-400 font-extrabold uppercase tracking-wider leading-none">
@@ -615,7 +632,7 @@ export const DashboardHeader = ({
 
           {/* Store Switcher Dropdown Menu (Faqat do'kon egasi uchun) */}
           {!isEmployee && isStoreSwitcherOpen && (
-            <div className="absolute right-0 mt-2 w-72 bg-white rounded-3xl shadow-2xl border border-slate-100 py-3 z-50 animate-in fade-in slide-in-from-top-2 duration-150 font-sans">
+            <div className="absolute right-0 mt-2 w-72 max-sm:fixed max-sm:left-2.5 max-sm:right-2.5 max-sm:top-[50px] max-sm:w-auto max-sm:mt-0 bg-white rounded-3xl max-sm:rounded-2xl shadow-2xl border border-slate-100 py-3 max-sm:py-2 z-50 animate-in fade-in slide-in-from-top-2 duration-150 font-sans">
               <div className="px-4 py-2 border-b border-slate-100 flex items-center justify-between">
                 <span className="text-xs font-black text-slate-900">{t('myStores', 'Mavjud do‘konlar')}</span>
                 <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-blue-600">
@@ -677,19 +694,19 @@ export const DashboardHeader = ({
         </div>
 
         {/* 3. User Profile Container & Account Menu */}
-        <div className="relative" ref={menuRef}>
+        <div className="relative shrink-0" ref={menuRef}>
           <button
             onClick={() => setIsProfileOpen(!isProfileOpen)}
-            className="flex items-center space-x-3 p-1.5 pr-3 rounded-2xl hover:bg-white transition-all focus:outline-none bg-white/70 border border-slate-200/60 shadow-xs cursor-pointer"
+            className="flex items-center space-x-3 max-sm:space-x-1 p-1.5 pr-3 max-sm:p-1 max-sm:pr-1.5 max-sm:min-h-[38px] max-sm:h-[38px] rounded-2xl max-sm:rounded-xl hover:bg-white transition-all focus:outline-none bg-white/70 border border-slate-200/60 shadow-xs cursor-pointer"
           >
             {user?.photoURL ? (
               <img
                 src={user.photoURL}
                 alt={user.displayName}
-                className="w-9 h-9 rounded-full object-cover shadow-xs ring-2 ring-blue-500/20"
+                className="w-9 h-9 max-sm:w-7 max-sm:h-7 rounded-full object-cover shadow-xs ring-2 ring-blue-500/20"
               />
             ) : (
-              <div className="w-9 h-9 rounded-full bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-black text-xs flex items-center justify-center shadow-md shadow-blue-500/20">
+              <div className="w-9 h-9 max-sm:w-7 max-sm:h-7 rounded-full bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-black text-xs max-sm:text-[11px] flex items-center justify-center shadow-md shadow-blue-500/20">
                 {getInitials(currentUserName || user?.displayName || 'Foydalanuvchi')}
               </div>
             )}
@@ -709,7 +726,7 @@ export const DashboardHeader = ({
 
           {/* Account Dropdown Popup Menu */}
           {isProfileOpen && (
-            <div className="absolute right-0 mt-2 w-72 bg-white rounded-3xl shadow-2xl border border-slate-100 py-3 z-50 animate-in fade-in slide-in-from-top-2 duration-200 font-sans">
+            <div className="absolute right-0 mt-2 w-72 max-sm:fixed max-sm:left-2.5 max-sm:right-2.5 max-sm:top-[50px] max-sm:w-auto max-sm:mt-0 max-sm:max-h-[82dvh] max-sm:overflow-y-auto bg-white rounded-3xl max-sm:rounded-2xl shadow-2xl border border-slate-100 py-3 max-sm:py-2 z-50 animate-in fade-in slide-in-from-top-2 duration-200 font-sans">
               {/* User Header in Dropdown */}
               <div className="px-5 py-2.5 border-b border-slate-100 mb-2">
                 <div className="font-black text-xs text-slate-900">
@@ -858,8 +875,8 @@ export const DashboardHeader = ({
       {/* Logout Confirmation Modal — rendered via portal to document.body */}
       {isLogoutConfirmOpen && (
         <ModalPortal>
-          <div className="fixed inset-0 z-[99999] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 font-sans select-none animate-in fade-in duration-150">
-            <div className="bg-white rounded-3xl p-6 w-full max-w-sm shadow-2xl border border-slate-100 space-y-4 text-center">
+          <div className="fixed inset-0 z-[99999] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 max-sm:p-2.5 font-sans select-none animate-in fade-in duration-150">
+            <div className="bg-white rounded-3xl max-sm:rounded-2xl p-6 max-sm:p-4 w-full max-w-sm shadow-2xl border border-slate-100 space-y-4 max-sm:space-y-3 text-center">
               <div className="w-14 h-14 rounded-2xl bg-rose-50 border border-rose-100 text-rose-600 flex items-center justify-center mx-auto shadow-sm">
                 <LogOut className="w-7 h-7" />
               </div>

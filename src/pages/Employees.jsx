@@ -447,17 +447,17 @@ export const Employees = () => {
   }
 
   return (
-    <div className="space-y-6 sm:space-y-8 pb-16 font-sans select-none max-w-[1600px] mx-auto">
+    <div className="space-y-6 sm:space-y-8 max-sm:space-y-3 pb-16 max-sm:pb-8 font-sans select-none max-w-[1600px] mx-auto">
       {/* Top Header & Add Employee Action */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 max-sm:gap-2">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight flex items-center gap-3">
+          <h1 className="text-2xl sm:text-3xl max-sm:text-lg max-sm:flex-wrap max-sm:gap-1.5 font-black text-slate-900 tracking-tight flex items-center gap-3">
             <span>{t('staffTitle', 'XODIMLAR VA ROLLARI')}</span>
-            <span className="text-xs font-black px-3 py-1 bg-blue-50 text-blue-700 rounded-xl border border-blue-200 shadow-xs">
+            <span className="text-xs max-sm:text-[10px] font-black px-3 max-sm:px-2 py-1 max-sm:py-0.5 bg-blue-50 text-blue-700 rounded-xl max-sm:rounded-lg border border-blue-200 shadow-xs">
               {currentCount} / {MAX_SLOTS} {t('slotsCapacityText', 'xodim')}
             </span>
           </h1>
-          <p className="text-xs font-medium text-slate-400 mt-1">
+          <p className="text-xs max-sm:text-[11px] font-medium text-slate-400 mt-1 max-sm:mt-0.5">
             Xodimlarni boshqaring. Rol nomini o‘zgartirish uchun istalgan xodim kartasini bosing.
           </p>
         </div>
@@ -471,7 +471,7 @@ export const Employees = () => {
             setIsAddOpen(true);
           }}
           disabled={availableSlots <= 0 || !isOwner}
-          className={`font-extrabold text-xs sm:text-sm py-3.5 px-6 rounded-2xl shadow-lg flex items-center justify-center space-x-2 transition-all ${availableSlots > 0 && isOwner
+          className={`font-extrabold text-xs sm:text-sm py-3.5 px-6 max-sm:w-full max-sm:py-2.5 max-sm:min-h-[40px] rounded-2xl max-sm:rounded-xl shadow-lg flex items-center justify-center space-x-2 max-sm:space-x-1.5 transition-all ${availableSlots > 0 && isOwner
               ? 'bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white shadow-blue-600/25 active:scale-[0.98] cursor-pointer'
               : 'bg-slate-200 text-slate-400 cursor-not-allowed shadow-none'
             }`}
@@ -484,7 +484,7 @@ export const Employees = () => {
 
       {/* Roli belgilanmagan foydalanuvchi uchun yo'l-yo'riq banneri */}
       {!isOwner && (
-        <div className="p-4 rounded-2xl bg-amber-50/80 border border-amber-200 text-amber-900 text-xs font-medium flex items-center justify-between gap-3 shadow-xs">
+        <div className="p-4 max-sm:p-3 rounded-2xl max-sm:rounded-xl bg-amber-50/80 border border-amber-200 text-amber-900 text-xs font-medium flex items-center justify-between gap-3 shadow-xs">
           <div className="flex items-center gap-2.5">
             <Shield className="w-4 h-4 text-amber-600 shrink-0" />
             <span>
@@ -495,30 +495,30 @@ export const Employees = () => {
       )}
 
       {/* Slots Capacity Box (Max 7 Slots Rule) */}
-      <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs flex flex-col sm:flex-row items-center justify-between gap-4">
-        <div className="flex items-center space-x-4">
-          <div className="w-12 h-12 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center font-black text-base border border-blue-100 shrink-0">
+      <div className="bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs flex flex-col sm:flex-row items-center justify-between gap-4 max-sm:gap-2">
+        <div className="flex items-center space-x-4 max-sm:space-x-2.5 max-sm:w-full">
+          <div className="w-12 h-12 max-sm:w-9 max-sm:h-9 rounded-2xl max-sm:rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center font-black text-base max-sm:text-xs border border-blue-100 shrink-0">
             {currentCount}/{MAX_SLOTS}
           </div>
-          <div>
-            <h3 className="font-extrabold text-slate-900 text-sm sm:text-base">
+          <div className="min-w-0">
+            <h3 className="font-extrabold text-slate-900 text-sm sm:text-base max-sm:text-xs">
               Jamoa a’zolari sig‘imi
             </h3>
-            <p className="text-xs text-slate-400 mt-0.5">
+            <p className="text-xs max-sm:text-[11px] text-slate-400 mt-0.5 max-sm:mt-0">
               Tarif bo‘yicha maksimal {MAX_SLOTS} tagacha xodim biriktirishingiz mumkin.
             </p>
           </div>
         </div>
 
-        <div className="flex items-center space-x-2 w-full sm:w-auto">
+        <div className="flex items-center space-x-2 max-sm:space-x-0 max-sm:flex-wrap max-sm:gap-1.5 w-full sm:w-auto">
           {Array.from({ length: MAX_SLOTS }).map((_, index) => (
             <div
               key={index}
-              className={`h-3 w-8 sm:w-10 rounded-full transition-all ${index < currentCount ? 'bg-blue-600' : 'bg-slate-100'
+              className={`h-3 max-sm:h-2 w-8 sm:w-10 max-sm:w-auto max-sm:flex-1 max-sm:min-w-[18px] rounded-full transition-all ${index < currentCount ? 'bg-blue-600' : 'bg-slate-100'
                 }`}
             />
           ))}
-          <span className="text-xs font-bold text-slate-600 pl-2">
+          <span className="text-xs max-sm:text-[11px] font-bold text-slate-600 pl-2 max-sm:pl-0 max-sm:w-full max-sm:pt-0.5">
             {availableSlots} {t('availableSlotsText', 'bo‘sh o‘rin')}
           </span>
         </div>
@@ -526,31 +526,31 @@ export const Employees = () => {
 
       {/* Yuborilgan takliflar (Kutilmoqda) bloki */}
       {pendingInvitations.length > 0 && (
-        <div className="bg-gradient-to-r from-amber-50/70 via-white to-blue-50/40 p-5 sm:p-6 rounded-3xl border border-amber-200/80 shadow-xs space-y-3">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center space-x-2.5">
-              <div className="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center font-bold">
-                <Clock className="w-4 h-4" />
+        <div className="bg-gradient-to-r from-amber-50/70 via-white to-blue-50/40 p-5 sm:p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-amber-200/80 shadow-xs space-y-3 max-sm:space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center space-x-2.5 max-sm:space-x-2 min-w-0">
+              <div className="w-8 h-8 max-sm:w-7 max-sm:h-7 rounded-xl max-sm:rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center font-bold shrink-0">
+                <Clock className="w-4 h-4 max-sm:w-3.5 max-sm:h-3.5" />
               </div>
-              <div>
-                <h4 className="font-black text-slate-900 text-xs sm:text-sm">
+              <div className="min-w-0">
+                <h4 className="font-black text-slate-900 text-xs sm:text-sm truncate">
                   Yuborilgan takliflar ({pendingInvitations.length})
                 </h4>
-                <p className="text-[11px] text-slate-500 font-medium">
+                <p className="text-[11px] max-sm:text-[10px] text-slate-500 font-medium max-sm:truncate">
                   Ushbu foydalanuvchilar o‘z Pochta bo‘limida taklifni qabul qilgach, avtomatik ravishda faol xodim bo‘lib qo‘shiladi.
                 </p>
               </div>
             </div>
-            <span className="text-[10px] font-extrabold px-2.5 py-1 rounded-full bg-amber-100 text-amber-800">
+            <span className="text-[10px] font-extrabold px-2.5 max-sm:px-2 py-1 max-sm:py-0.5 rounded-full bg-amber-100 text-amber-800 shrink-0">
               Kutilmoqda
             </span>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pt-1">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 max-sm:gap-2 pt-1">
             {pendingInvitations.map((inv) => (
               <div
                 key={inv.id}
-                className="bg-white p-3.5 rounded-2xl border border-slate-200/90 shadow-2xs flex items-center justify-between gap-2"
+                className="bg-white p-3.5 max-sm:p-2.5 rounded-2xl max-sm:rounded-xl border border-slate-200/90 shadow-2xs flex items-center justify-between gap-2"
               >
                 <div className="min-w-0">
                   <div className="font-extrabold text-slate-900 text-xs truncate">
@@ -559,7 +559,7 @@ export const Employees = () => {
                   <div className="text-[11px] text-slate-400 truncate mt-0.5">
                     {inv.toUser?.email}
                   </div>
-                  <div className="text-[10px] text-blue-600 font-bold mt-1">
+                  <div className="text-[10px] text-blue-600 font-bold mt-1 max-sm:mt-0.5">
                     Boshlang‘ich rol: "Xodim"
                   </div>
                 </div>
@@ -587,12 +587,12 @@ export const Employees = () => {
 
       {/* Employee Cards Grid yoki Bo'sh holat */}
       {displayEmployees.length === 0 ? (
-        <div className="bg-white rounded-3xl p-10 sm:p-14 text-center border border-slate-200/80 shadow-xs flex flex-col items-center justify-center space-y-4">
-          <div className="w-16 h-16 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center border border-blue-100 shadow-xs">
-            <Users className="w-8 h-8" />
+        <div className="bg-white rounded-3xl max-sm:rounded-2xl p-10 sm:p-14 max-sm:p-6 text-center border border-slate-200/80 shadow-xs flex flex-col items-center justify-center space-y-4 max-sm:space-y-3">
+          <div className="w-16 h-16 max-sm:w-12 max-sm:h-12 rounded-2xl max-sm:rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center border border-blue-100 shadow-xs">
+            <Users className="w-8 h-8 max-sm:w-6 max-sm:h-6" />
           </div>
           <div className="max-w-md space-y-1.5">
-            <h3 className="text-base sm:text-lg font-black text-slate-800">
+            <h3 className="text-base sm:text-lg max-sm:text-sm font-black text-slate-800">
               Ushbu do‘konda hali birorta ham xodim mavjud emas
             </h3>
             <p className="text-xs text-slate-500 font-medium leading-relaxed">
@@ -602,7 +602,7 @@ export const Employees = () => {
           {isOwner && availableSlots > 0 && (
             <button
               onClick={() => setIsAddOpen(true)}
-              className="mt-2 py-3 px-6 rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-extrabold text-xs shadow-lg shadow-blue-600/25 flex items-center gap-2 cursor-pointer transition-all active:scale-[0.98]"
+              className="mt-2 py-3 max-sm:py-2.5 px-6 rounded-2xl max-sm:rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-extrabold text-xs shadow-lg shadow-blue-600/25 flex items-center gap-2 cursor-pointer transition-all active:scale-[0.98]"
             >
               <Plus className="w-4 h-4 stroke-[2.5]" />
               <span>Xodim taklif qilish</span>
@@ -610,7 +610,7 @@ export const Employees = () => {
           )}
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5 max-sm:gap-2.5">
           {displayEmployees.map((emp) => (
             <div
               key={emp.id}
@@ -619,14 +619,14 @@ export const Employees = () => {
                   handleOpenStaffDetails(emp);
                 }
               }}
-              className={`bg-white rounded-3xl p-6 border border-slate-200/80 shadow-xs transition-all flex flex-col justify-between group relative overflow-hidden ${isOwner ? 'hover:shadow-md hover:border-blue-300 cursor-pointer' : 'cursor-default'
+              className={`bg-white rounded-3xl max-sm:rounded-2xl p-6 max-sm:p-3 border border-slate-200/80 shadow-xs transition-all flex flex-col justify-between group relative overflow-hidden ${isOwner ? 'hover:shadow-md hover:border-blue-300 cursor-pointer' : 'cursor-default'
                 }`}
               title={isOwner ? "Xodim ma’lumotlari va rolini o‘zgartirish uchun bosing" : undefined}
             >
-              <div className="flex items-start justify-between">
-                <div className="flex items-center space-x-3.5">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center space-x-3.5 max-sm:space-x-2.5 min-w-0">
                   <div
-                    className={`w-12 h-12 rounded-2xl ${emp.bg || 'bg-blue-600'} text-white font-black text-sm flex items-center justify-center shadow-md shadow-blue-600/20 shrink-0 overflow-hidden`}
+                    className={`w-12 h-12 max-sm:w-9 max-sm:h-9 rounded-2xl max-sm:rounded-xl ${emp.bg || 'bg-blue-600'} text-white font-black text-sm max-sm:text-xs flex items-center justify-center shadow-md shadow-blue-600/20 shrink-0 overflow-hidden`}
                   >
                     {emp.photoURL ? (
                       <img src={emp.photoURL} alt={emp.name} className="w-full h-full object-cover" />
@@ -634,12 +634,12 @@ export const Employees = () => {
                       emp.avatar || emp.name?.charAt(0) || 'X'
                     )}
                   </div>
-                  <div>
-                    <h3 className={`font-black text-slate-900 text-base leading-snug ${isOwner ? 'group-hover:text-blue-600' : ''} transition-colors`}>
+                  <div className="min-w-0">
+                    <h3 className={`font-black text-slate-900 text-base max-sm:text-sm leading-snug truncate ${isOwner ? 'group-hover:text-blue-600' : ''} transition-colors`}>
                       {emp.name}
                     </h3>
-                    <div className="flex items-center gap-1.5 mt-1">
-                      <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-lg border inline-block ${getRoleBadge(emp.role)}`}>
+                    <div className="flex items-center gap-1.5 mt-1 max-sm:mt-0.5 flex-wrap">
+                      <span className={`text-[11px] max-sm:text-[10px] font-bold px-2.5 max-sm:px-2 py-0.5 rounded-lg border inline-block ${getRoleBadge(emp.role)}`}>
                         {emp.role}
                       </span>
                       {isOwner && (
@@ -659,7 +659,7 @@ export const Employees = () => {
                       e.stopPropagation();
                       setDeletingStaff(emp);
                     }}
-                    className="p-2 rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                    className="p-2 max-sm:p-1.5 rounded-xl max-sm:rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer shrink-0"
                     title={t('delete', 'O‘chirish')}
                   >
                     <Trash2 className="w-4 h-4" />
@@ -667,24 +667,33 @@ export const Employees = () => {
                 )}
               </div>
 
-              <div className="mt-5 pt-4 border-t border-slate-100 space-y-2 text-xs text-slate-600">
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-400 font-medium flex items-center gap-1.5">
+              <div className="mt-5 max-sm:mt-2.5 pt-4 max-sm:pt-2 border-t border-slate-100 space-y-2 max-sm:space-y-1 text-xs max-sm:text-[11px] text-slate-600">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-400 font-medium flex items-center gap-1.5 shrink-0 max-sm:hidden">
                     <Mail className="w-3.5 h-3.5" />
                     Email:
                   </span>
-                  <span className="font-semibold text-slate-800 truncate max-w-[170px]">{emp.email}</span>
+                  <span className="font-semibold text-slate-800 truncate max-w-[170px] max-sm:max-w-full flex items-center gap-1.5">
+                    <Mail className="hidden max-sm:inline w-3 h-3 text-slate-400 shrink-0" />
+                    <span className="truncate">{emp.email}</span>
+                  </span>
                 </div>
 
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-400 font-medium flex items-center gap-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-400 font-medium flex items-center gap-1.5 shrink-0 max-sm:hidden">
                     <Phone className="w-3.5 h-3.5" />
                     Telefon:
                   </span>
-                  <span className="font-semibold text-slate-800">{emp.phone || '+998 90 000 00 00'}</span>
+                  <span className="font-semibold text-slate-800 flex items-center gap-1.5">
+                    <Phone className="hidden max-sm:inline w-3 h-3 text-slate-400 shrink-0" />
+                    <span>{emp.phone || '+998 90 000 00 00'}</span>
+                  </span>
+                  <span className="hidden max-sm:inline font-bold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-md text-[10px] shrink-0">
+                    {emp.lastActivity || 'Hozir faol'}
+                  </span>
                 </div>
 
-                <div className="flex items-center justify-between pt-1">
+                <div className="flex items-center justify-between pt-1 max-sm:hidden">
                   <span className="text-slate-400 font-medium flex items-center gap-1.5">
                     <Activity className="w-3.5 h-3.5" />
                     Faollik:
@@ -702,8 +711,8 @@ export const Employees = () => {
       {/* Add Staff / Send Invitation Modal (Talab 2) */}
       {isAddOpen && (
         <ModalPortal>
-          <div className="fixed inset-0 z-[99999] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 font-sans select-none animate-in fade-in duration-150">
-            <div className="bg-white rounded-3xl p-6 sm:p-7 w-full max-w-md shadow-2xl border border-slate-100 space-y-4">
+          <div className="fixed inset-0 z-[99999] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 max-sm:p-2.5 font-sans select-none animate-in fade-in duration-150">
+            <div className="bg-white rounded-3xl max-sm:rounded-2xl p-6 sm:p-7 max-sm:p-4 w-full max-w-md shadow-2xl border border-slate-100 space-y-4 max-sm:max-h-[92dvh] max-sm:overflow-y-auto">
               <div className="flex items-center justify-between border-b border-slate-100 pb-3.5">
                 <h3 className="font-black text-slate-900 text-base sm:text-lg">
                   {t('btnAddStaff', 'Xodim qo‘shish (Taklif yuborish)')}
@@ -738,7 +747,7 @@ export const Employees = () => {
                   <label className="font-bold text-slate-700 block mb-1.5">
                     {t('searchStaffAccountLabel', 'Akkauntni qidirish (Email, telefon yoki ID)')} *
                   </label>
-                  <div className="flex gap-2">
+                  <div className="flex gap-2 max-sm:flex-col">
                     <div className="relative flex-1">
                       <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
                       <input
@@ -902,11 +911,11 @@ export const Employees = () => {
       {selectedStaffForEdit && (
         <ModalPortal>
           <div
-            className="fixed inset-0 z-[99999] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 font-sans select-none animate-in fade-in duration-150"
+            className="fixed inset-0 z-[99999] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 max-sm:p-2.5 font-sans select-none animate-in fade-in duration-150"
             onClick={handleCloseStaffDetails}
           >
             <div
-              className="bg-white rounded-3xl p-6 sm:p-7 w-full max-w-md shadow-2xl border border-slate-100 space-y-5"
+              className="bg-white rounded-3xl max-sm:rounded-2xl p-6 sm:p-7 max-sm:p-4 w-full max-w-md shadow-2xl border border-slate-100 space-y-5 max-sm:space-y-4 max-sm:max-h-[92dvh] max-sm:overflow-y-auto"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex items-center justify-between border-b border-slate-100 pb-3.5">
@@ -957,7 +966,7 @@ export const Employees = () => {
               </div>
 
               {/* Edit Role Form — Qat'iy talab 4: Dropdown yo'q, faqat oddiy matn maydoni! */}
-              <form onSubmit={handleSaveRole} className="space-y-4 text-xs font-sans">
+              <form onSubmit={handleSaveRole} className="space-y-4 max-sm:space-y-3 text-xs font-sans">
                 <div>
                   <label className="font-bold text-slate-800 block mb-1.5">
                     Rol / Lavozim nomi *
@@ -969,7 +978,7 @@ export const Employees = () => {
                     placeholder="Masalan: Sotuvchi, Kassir, Omborchi, Boshqaruvchi..."
                     value={editingRole}
                     onChange={(e) => setEditingRole(e.target.value)}
-                    className="w-full p-3.5 bg-slate-50 border border-slate-200 focus:border-blue-500 rounded-2xl font-bold text-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 transition-all"
+                    className="w-full p-3.5 max-sm:p-2.5 bg-slate-50 border border-slate-200 focus:border-blue-500 rounded-2xl max-sm:rounded-xl font-bold text-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 transition-all"
                   />
                   <div className="mt-2 text-[11px] text-slate-500 leading-relaxed space-y-1">
                     <p className="font-medium text-slate-600">
@@ -981,18 +990,18 @@ export const Employees = () => {
                   </div>
                 </div>
 
-                <div className="flex items-center space-x-3 pt-2">
+                <div className="flex items-center space-x-3 max-sm:space-x-2 pt-2">
                   <button
                     type="button"
                     onClick={handleCloseStaffDetails}
-                    className="flex-1 py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-colors cursor-pointer"
+                    className="flex-1 py-3 max-sm:py-2.5 max-sm:min-h-[40px] rounded-2xl max-sm:rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-colors cursor-pointer"
                   >
                     {t('cancel', 'Bekor qilish')}
                   </button>
                   <button
                     type="submit"
                     disabled={isSavingRole || !editingRole.trim()}
-                    className="flex-1 py-3 rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-extrabold text-xs shadow-lg shadow-blue-600/25 transition-all flex items-center justify-center space-x-1.5 cursor-pointer disabled:opacity-50"
+                    className="flex-1 py-3 max-sm:py-2.5 max-sm:min-h-[40px] rounded-2xl max-sm:rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-extrabold text-xs shadow-lg shadow-blue-600/25 transition-all flex items-center justify-center space-x-1.5 cursor-pointer disabled:opacity-50"
                   >
                     <Check className="w-4 h-4" />
                     <span>{isSavingRole ? 'Saqlanmoqda...' : t('save', 'Saqlash')}</span>
@@ -1007,8 +1016,8 @@ export const Employees = () => {
       {/* Delete Staff Confirmation Modal */}
       {deletingStaff && (
         <ModalPortal>
-          <div className="fixed inset-0 z-[99999] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 font-sans select-none animate-in fade-in duration-150">
-            <div className="bg-white rounded-3xl p-6 w-full max-w-sm shadow-2xl border border-slate-100 space-y-4 text-center">
+          <div className="fixed inset-0 z-[99999] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 max-sm:p-2.5 font-sans select-none animate-in fade-in duration-150">
+            <div className="bg-white rounded-3xl max-sm:rounded-2xl p-6 max-sm:p-4 w-full max-w-sm shadow-2xl border border-slate-100 space-y-4 text-center max-sm:max-h-[92dvh] max-sm:overflow-y-auto">
               <div className="w-14 h-14 rounded-2xl bg-rose-50 border border-rose-100 text-rose-600 flex items-center justify-center mx-auto shadow-sm">
                 <Trash2 className="w-7 h-7" />
               </div>
