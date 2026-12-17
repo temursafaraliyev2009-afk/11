@@ -798,3 +798,78 @@ Migratsiyalardan oldin `rzrrvodiegjfwtebxxvo` (`savatchi`, `ap-northeast-2`, `Po
   - `savatchi_prod_clone` konteynerida `BEGIN; ... ROLLBACK;` ichidagi Owner/Employee/Outsider sintetik JWT ssenariy skripti `auth.users` FK schema ruxsati (`permission denied for schema auth` qayta tiklangan `auth` trigger sababli) tufayli yakuniga yetmay `CLONE_RLS_EXIT=3` bilan to‘xtadi (u yerda test qilinmagan hisoblanadi; klon esa `docker rm -f savatchi_prod_clone` bilan o‘chirildi).
   - LIVE Production da haqiqiy Owner/Employee hisoblariga kirib yozuvchi/o‘chiruvchi RLS/UI sinovlari ataylab bajarilmadi (Production ma’lumotlarini o‘zgartirmaslik qoidasiga ko‘ra `NOT TESTED` on live Prod writes).
   - Frontend (Vercel) hali React Router `7.18.8` buildi bilan deploy qilinmagan (topshiriq chegarasi bo‘yicha Git commit/push va Vercel deploy bajarilmadi).
+
+
+---
+
+# P. 4 ta Qolgan Muammo va «Qo‘shimcha gramm (qoldiq)» Inputi Tuzatishlari (2026-12-17)
+
+## P1. Vazifa 1 — Ombordagi 4-karta (`OMBOR UMUMIY QIYMATI`) dizayn muammosi (**PASS**)
+- **Asl muammo:** Desktop `1280×800` ekranda Ombor sahifasining 4-statistika kartasidagi (`OMBOR UMUMIY QIYMATI`) uzun kasrli summa (`1 361 714,613 so‘m`) o‘ng tomondagi yashil ikonka badge ustiga chiqib ketayotgan edi.
+- **Aniqlangan sabab:** `1280px` kenglikdagi 4 ustunli grid (`xl:grid-cols-4`) ichida har bir karta eni ~`217px` bo‘lib, `p-6` padding (`48px`) va `w-12` ikonka (`48px`) + `gap-2` (`8px`) ayirilgandan keyin matn maydoni atigi ~`113px` qolgan; chap konteynerda `flex-1` va uzun summalar uchun `xl` breakpointga mos shrift/`break-words` himoyasi yo‘q edi.
+- **O‘zgartirilgan fayl:** [src/pages/Inventory.jsx](file:///c:/Users/ASUS-PC/Desktop/LOYIHA/src/pages/Inventory.jsx) (`inventory-kpi-value-card`, `inventory-kpi-value-text`, `inventory-kpi-value-icon`).
+- **Qilingan tuzatish:** Faqat 4-kartada (qolgan 3 karta, ranglar, ikonka va uslubga tegmasdan) matn blokiga `flex-1 min-w-0`, kartaga `xl:p-5 gap-3 overflow-hidden` va qiymat qatoriga `xl:text-[17px] 2xl:text-[22px] leading-tight break-words` qo‘llandi.
+- **Test natijasi (`verify_5_fixes_complete.mjs`, real Chrome, katta summa `"138 771 198,087 so‘m"`):**
+  - `1280×800`: `overlap = false`, ikonka bilan bo‘shliq `iconGap = 12px`, gorizontal overflow `false` (**PASS**).
+  - `1024×768`: `overlap = false`, `iconGap = 12px`, gorizontal overflow `false` (**PASS**).
+  - `390×844`: `overlap = false`, `iconGap = 8px`, gorizontal overflow `false` (**PASS**).
+- **Qolgan xavf:** Yo‘q (faqat Vercel’ga hali deploy qilinmagan).
+
+## P2. Vazifa 2 — Storefront `/store/` dagi 3 ta buzilgan rasm (**PASS**)
+- **Asl muammo:** `/store/` sahifasidagi eski mock katalog va Hero bannerda 3 ta tashqi `images.unsplash.com` URL `404 / ERR_BLOCKED_BY_ORB` berayotgan edi:
+  1. `photo-1695048133142-1a20484d2569` (Hero 2-slayd + `Apple iPhone 15 Pro Max`)
+  2. `photo-1587049352847-4a222e784d38` (`Tabiiy Asal`)
+  3. `photo-1580481072645-022f9a6d83d0` (`Ergonomik Geymer & Ofis Kreslosi Pro`)
+- **Aniqlangan sabab:** Uchta tashqi Unsplash ID endi CDN da mavjud emas / CORS/ORB tomonidan bloklangan (qolgan 9 ta mahsulot va Hero 1/3 rasmlari `HEAD 200 image/jpeg` qaytardi).
+- **O‘zgartirilgan/qo‘shilgan fayllar:**
+  - Yangi lokal assetlar: `public/images/storefront/iphone-15-pro.jpg` (`469,607 B`), `public/images/storefront/zomin-honey.jpg` (`577,515 B`), `public/images/storefront/ergonomic-chair.jpg` (`475,904 B`).
+  - [src/components/Hero.jsx](file:///c:/Users/ASUS-PC/Desktop/LOYIHA/src/components/Hero.jsx), [src/data/products.js](file:///c:/Users/ASUS-PC/Desktop/LOYIHA/src/data/products.js), [src/components/ProductCard.jsx](file:///c:/Users/ASUS-PC/Desktop/LOYIHA/src/components/ProductCard.jsx), [src/components/ProductModal.jsx](file:///c:/Users/ASUS-PC/Desktop/LOYIHA/src/components/ProductModal.jsx).
+- **Qilingan tuzatish:** Faqat shu 3 ta mahsulot va Hero 2-slayd rasmi lokal `/images/storefront/*.jpg` fayllariga almashtirildi (qolgan 9 rasmga tegilmadi); `Hero.jsx`, `ProductCard.jsx` va `ProductModal.jsx` dagi `<img>` larga `/logo.svg` ga o‘tuvchi `onError` fallback qo‘shildi.
+- **Test natijasi:**
+  - Har 3 ta lokal rasm HTTP `200 image/jpeg` (**PASS**).
+  - Real Chrome `/store/` (jumladan Hero 2-slayd): 13/13 `<img>` yuklandi, `0` buzilgan rasm, `0` tarmoq xatosi (**PASS**).
+  - `onError` fallback testi: ataylab 404 URL berilganda rasm `/logo.svg` ga o‘tdi va `naturalWidth > 0` (**PASS**).
+- **Qolgan xavf:** Tashqi Unsplash rasmlari (qolgan 9 tasi) CDN ga bog‘liq bo‘lsa-da, hozir HTTP `200` beradi va `onError` fallback bilan himoyalangan.
+
+## P3. Vazifa 3 — Firebase ishlatilmaydigan dependency va 4 ta HIGH advisory (**PASS**)
+- **Asl muammo:** `firebase@12.19.0` -> `@firebase/firestore` -> `@firebase/firestore-compat` -> `@grpc/grpc-js` zanjirida 4 ta `HIGH` `npm audit` advisory mavjud edi.
+- **Aniqlangan holat:** Butun repository (`src/`, `scripts/`, testlar, `vite.config.js`, `package.json`) bo‘yicha tekshirilganda `src/firebase/firebase.js` hech qayerdan import qilinmagani, faol autentifikatsiya to‘liq Supabase Auth orqali ishlashi va Firebase production bundle ga kirmasligi tasdiqlandi.
+- **O‘zgartirilgan/o‘chirilgan fayllar:** `npm uninstall firebase` orqali [package.json](file:///c:/Users/ASUS-PC/Desktop/LOYIHA/package.json) va [package-lock.json](file:///c:/Users/ASUS-PC/Desktop/LOYIHA/package-lock.json) dan `firebase` (82 ta paket) olib tashlandi; ishlatilmagan `src/firebase/firebase.js` o‘chirildi; [vite.config.js](file:///c:/Users/ASUS-PC/Desktop/LOYIHA/vite.config.js) dan foydalanilmaydigan `firebase-vendor` chunk sharti olib tashlandi.
+- **Test natijasi:**
+  - `git grep -i -E "firebase|firestore" -- src/ package.json vite.config.js`: **0 ta moslik** (`GREP_FIREBASE_EXIT=1`) (**PASS**).
+  - `npm.cmd ls firebase @firebase/firestore @grpc/grpc-js`: **`(empty)`** (**PASS**).
+  - `npm.cmd audit --json`: **`{"info":0,"low":0,"moderate":0,"high":0,"critical":0,"total":0}`** (**PASS — 0 ta zaiflik**).
+  - Supabase Auth Owner & Employee login/logout (`verify_react_router_v7_chrome.mjs` — lokal Chrome): **7/7 blok PASS** (**PASS**).
+- **Qolgan xavf:** Yo‘q (`.env.example` izohi va `supabase/config.jsonc` shablon izohi kodga ta’sir qilmaydi).
+
+## P4. Vazifa 4 — Production'da Owner va Employee tekshiruvi
+- **Holat:**
+  - **Production Owner dashboard / Ombor / Savdo (oldindan ochiq sessiya, read-only):** **PASS** (avvalgi bosqichda jonli `https://www.savatchi.uz` da `Safaraliyev` / `KORZINKA` sessiyasi bilan Dashboard, Ombor va Savdo muvaffaqiyatli tekshirilgan).
+  - **Production Owner logout / Employee login & logout / Employee Owner-only sahifa cheklovi / 2-terminal yozish:** **NOT TESTED (Production)** — Production'da alohida Employee hisob ma’lumotlari mavjud emas, yangi test foydalanuvchi yaratish yoki mavjud sessiyadan chiqarish taqiqlangan (qoidaga ko‘ra taxmin qilinmadi; lokal izolyatsiyalangan PostgreSQL + Vite `--mode test` muhitida esa Owner va Employee login/logout hamda ruxsatlar to‘liq `PASS` qilgan).
+
+## P5. Vazifa 5 — «Qo‘shimcha gramm (qoldiq)» inputi faqat butun son bo‘lishi (**PASS**)
+- **Asl muammo:** Ombor mahsulotini tahrirlash modalidagi `Qo‘shimcha gramm (qoldiq)` inputi `step="any"` bilan ishlar edi va eski kasrli yozuvlar ochilganda inputga `631.3` / `300,3` kabi kasrli qiymat tushib qolar hamda foydalanuvchi kasr son kiritib saqlashi mumkin edi.
+- **Eski ma’lumotlardagi aniqlangan kasrli gramm yozuvlari (Production `rzrrvodiegjfwtebxxvo`, Section O dagi tekshiruvdan):**
+  1. `prod-1796499020688-5` (`unitWeightGrams = 1100`, `stockGrams = 118331.3`) -> `107 dona` + **`631,3 gramm` kasrli qoldiq**.
+  2. `prod-1797361421591-81` (`unitWeightGrams = 1500`, `stockGrams = 149500.5`) -> `99 dona` + **`1 000,5 gramm` kasrli qoldiq**.
+- **O‘zgartirilgan fayllar:** [src/utils/weightUtils.js](file:///c:/Users/ASUS-PC/Desktop/LOYIHA/src/utils/weightUtils.js), [src/pages/Inventory.jsx](file:///c:/Users/ASUS-PC/Desktop/LOYIHA/src/pages/Inventory.jsx).
+- **Qilingan xavfsiz va ma’lumotsiz-yo‘qotishli tuzatish:**
+  - `weightUtils.js` da `parseWholeGramRemainderInput(rawValue)` qo‘shildi: faqat bo‘sh (`''` -> `0`) yoki `0` va musbat butun son (`^\d+$`, `Number.isSafeInteger >= 0`) qabul qilinadi; `300.3`, `631.3`, `300,3`, `-1`, `NaN`, `Infinity`, `1e3` va harflar rad etiladi.
+  - `Inventory.jsx` Edit modalidagi `Qo‘shimcha gramm (qoldiq)` inputi `type="number" step="1" min="0" inputMode="numeric"`, `onKeyDown` da `. , - + e E` bloklandi, `<form noValidate>` + `handleSaveEdit` ichida ham majburiy server-saqlashdan oldin integer tekshiruvi qo‘yildi va noto‘g‘ri kiritishda darhol inline xato (`edit-product-remainder-error`) ko‘rsatiladi.
+  - **Eski kasrli qoldiqlarni himoya qilish:** `openEditModal` eski yozuvdagi kasrli qoldiqni (`631.3` yoki `1000.5`) inputga **kasr holda qo‘ymaydi** (inputda faqat butun qismi `631` / `1000` ko‘rinadi), lekin haqiqiy `_initialTotalGrams` (`118331.3` / `149500.5`), `_initialRawStock` va `_legacyFractionalRemainderGrams` ni alohida saqlaydi hamda sariq ogohlantirish chiqaradi: agar foydalanuvchi qoldiq maydonlarini o‘zgartirmasdan narx/nomini saqlasa (**no-op stock save**), DB dagi eski haqiqiy `stockGrams` **100% aniq (yaxlitlashsiz/kesishsiz)** saqlanib qoladi; foydalanuvchi yangi butun son kiritsa (`300`, `600`), shu butun qiymat bo‘yicha yangilanadi.
+- **Test natijasi:**
+  - Unit (`parseWholeGramRemainderInput`): `300`, `600`, `1000`, `0`, `''` -> **PASS**; `300.3`, `631.3`, `300,3`, `-1`, `NaN`, `Infinity`, `'1e3'`, `'abc'` -> rad etildi (**PASS**).
+  - Chrome E2E (`verify_5_fixes_complete.mjs`):
+    - `118331.3g` (`107 dona + 631.3g`) Edit ochilganda inputda `631` (`step="1" min="0"`) ko‘rindi + no-op narx tahriridan keyin DB `stockGrams = 118331.3` saqlandi (**PASS**).
+    - `300.3`, `631.3`, `-1` kiritilganda inline xato chiqdi va submit bloklandi (**PASS**).
+    - `300` -> DB `118000g` -> F5 dan keyin `300` saqlandi -> `600` -> DB `118300g` (**PASS**).
+- **Qolgan xavf:** Eski kasrli yozuvda foydalanuvchi ataylab `Qo‘shimcha gramm` ni o‘zgartirib saqlamasa, `stockGrams` aniq qoladi; agar o‘zgartirsa, yangi butun son qoidasi bo‘yicha saqlanadi (kutilgan xatti-harakat).
+
+## P6. Yakuniy Regression, Lint va Production Build (barcha tuzatishlardan keyin)
+- `node test_gram_final_verification.mjs`: **8/8 PASS** (`GRAM_EXIT=0`).
+- `node test_selected_fixes_and_sales_math.mjs`: **17/17 PASS** (`MATH_EXIT=0`).
+- `PGPORT=54322 PGPASSWORD=postgres node run_all_tests.js`: **45/45 fayl, 445/445 PASS, 0 FAIL, 0 SKIP** (`RUN_ALL_EXIT=0`).
+- `npm.cmd run lint`: **PASS** (`0` xato/ogohlantirish).
+- `npm.cmd run build`: **PASS** (`6.17s`, `2329` modul, `index-Bu5B2W_I.js` `448.00 kB` / gzip `128.44 kB`, `firebase-vendor` yo‘q).
+- `npm.cmd audit --json`: **0 vulnerabilities** (`0 critical, 0 high, 0 moderate, 0 low`).
+- **Deploy holati:** Git commit/push va Vercel deploy bu bosqichda bajarilmadi (kod faqat lokalda tayyor).

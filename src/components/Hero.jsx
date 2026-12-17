@@ -46,7 +46,7 @@ export const Hero = ({ selectedCategory, onSelectCategory }) => {
       bgGradient: 'from-blue-950 via-indigo-950 to-slate-950',
       accentColor: 'from-blue-400 to-cyan-300',
       btnText: t('banner2Btn', 'Texnikani ko‘rish'),
-      image: 'https://images.unsplash.com/photo-1695048133142-1a20484d2569?auto=format&fit=crop&w=800&q=80'
+      image: '/images/storefront/iphone-15-pro.jpg'
     },
     {
       id: 3,
@@ -122,6 +122,11 @@ export const Hero = ({ selectedCategory, onSelectCategory }) => {
                 <img
                   src={currentBanner.image}
                   alt={currentBanner.title}
+                  onError={(e) => {
+                    if (e.currentTarget.dataset.fallbackApplied) return;
+                    e.currentTarget.dataset.fallbackApplied = '1';
+                    e.currentTarget.src = '/logo.svg';
+                  }}
                   className="w-full h-full object-cover"
                 />
                 <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent" />

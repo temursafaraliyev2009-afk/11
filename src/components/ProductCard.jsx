@@ -56,6 +56,11 @@ export const ProductCard = ({ product }) => {
         <img
           src={product.image}
           alt={tProduct(product.name)}
+          onError={(e) => {
+            if (e.currentTarget.dataset.fallbackApplied) return;
+            e.currentTarget.dataset.fallbackApplied = '1';
+            e.currentTarget.src = '/logo.svg';
+          }}
           className="w-full h-full object-cover rounded-2xl group-hover:scale-105 transition-transform duration-500"
           loading="lazy"
         />

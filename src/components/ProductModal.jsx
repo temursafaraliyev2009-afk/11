@@ -48,6 +48,11 @@ export const ProductModal = () => {
             <img
               src={product.image}
               alt={tProduct(product.name)}
+              onError={(e) => {
+                if (e.currentTarget.dataset.fallbackApplied) return;
+                e.currentTarget.dataset.fallbackApplied = '1';
+                e.currentTarget.src = '/logo.svg';
+              }}
               className="w-full h-full object-cover"
             />
           </div>

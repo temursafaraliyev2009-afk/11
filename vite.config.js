@@ -20,9 +20,6 @@ export default defineConfig({
           if (normId.includes('node_modules/@supabase/')) {
             return 'supabase-vendor';
           }
-          if (normId.includes('node_modules/firebase/') || normId.includes('node_modules/@firebase/')) {
-            return 'firebase-vendor';
-          }
           if (normId.includes('node_modules/recharts/') || normId.includes('node_modules/d3-') || normId.includes('node_modules/victory-vendor/')) {
             return 'charts-vendor';
           }

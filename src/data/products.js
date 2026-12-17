@@ -56,7 +56,7 @@ export const PRODUCTS = [
     stock: 12,
     isPopular: true,
     isNew: true,
-    image: 'https://images.unsplash.com/photo-1695048133142-1a20484d2569?auto=format&fit=crop&w=600&q=80',
+    image: '/images/storefront/iphone-15-pro.jpg',
     description: 'A17 Pro chipli super quvvatli smartfon. Titandan ishlangan korpus, 48MP kamera tizimi va USB-C ultra-tezkor ulagich.',
     seller: 'iSpace Uzbekistan',
     specs: {
@@ -126,7 +126,7 @@ export const PRODUCTS = [
     stock: 19,
     isPopular: false,
     isNew: true,
-    image: 'https://images.unsplash.com/photo-1587049352847-4a222e784d38?auto=format&fit=crop&w=600&q=80',
+    image: '/images/storefront/zomin-honey.jpg',
     description: 'Zomin tog\'larining musaffo o\'t-o\'lanlaridan yig\'ilgan 100% tabiiy, shakar aralashmagan toza tog\' asali.',
     seller: 'Zomin Eco Products',
     specs: {
@@ -240,7 +240,7 @@ export const PRODUCTS = [
     stock: 7,
     isPopular: true,
     isNew: false,
-    image: 'https://images.unsplash.com/photo-1580481072645-022f9a6d83d0?auto=format&fit=crop&w=600&q=80',
+    image: '/images/storefront/ergonomic-chair.jpg',
     description: 'Umurtqa pog\'onasini to\'g\'ri tutuvchi, bel suanchig\'i va suyanchiq burchagi sozlana oladigan sifatli kreslo.',
     seller: 'Comfort Office Store',
     specs: {

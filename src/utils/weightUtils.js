@@ -177,6 +177,42 @@ export function parseGramUnitWeightInput(rawValue) {
   return { ok: true, isEmpty: false, grams: Number(num.toFixed(3)) };
 }
 
+/**
+ * Ombordagi mahsulotni tahrirlashda "Qo'shimcha gramm (qoldiq)" maydonini tekshiradi.
+ * Faqat 0 yoki musbat butun son (integer >= 0) qabul qilinadi; kasrli (300.3, 631.3),
+ * manfiy, NaN, Infinity va noto'g'ri formatlar qat'iyan rad etiladi.
+ */
+export function parseWholeGramRemainderInput(rawValue) {
+  if (rawValue === undefined || rawValue === null) {
+    return { ok: true, isEmpty: true, grams: 0 };
+  }
+  const str = String(rawValue).trim();
+  if (str === '') {
+    return { ok: true, isEmpty: true, grams: 0 };
+  }
+  if (!/^\d+$/.test(str)) {
+    const looksDecimal = /[.,]/.test(str);
+    return {
+      ok: false,
+      isEmpty: false,
+      grams: 0,
+      error: looksDecimal
+        ? 'Qo‘shimcha gramm miqdori faqat butun son bo‘lishi kerak (kasr qiymat mumkin emas).'
+        : 'Qo‘shimcha gramm miqdori faqat 0 yoki musbat butun son bo‘lishi kerak.'
+    };
+  }
+  const num = Number(str);
+  if (!Number.isSafeInteger(num) || num < 0) {
+    return {
+      ok: false,
+      isEmpty: false,
+      grams: 0,
+      error: 'Qo‘shimcha gramm miqdori faqat butun son (>= 0) bo‘lishi kerak.'
+    };
+  }
+  return { ok: true, isEmpty: false, grams: num };
+}
+
 export function getProductTotalGrams(stockOrProduct, unitWeightOverride) {
   const isObj = stockOrProduct && typeof stockOrProduct === 'object';
   const unitW = resolveProductUnitWeightGrams(
