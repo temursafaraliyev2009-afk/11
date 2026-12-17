@@ -8,42 +8,51 @@ import { Sidebar } from './components/Sidebar';
 import { DashboardHeader } from './components/DashboardHeader';
 import { BackgroundWaves } from './components/BackgroundWaves';
 
+const lazyNamed = (importer, exportName) =>
+  React.lazy(() => importer().then((m) => ({ default: m[exportName] })));
+
+const RouteSuspenseFallback = () => (
+  <div className="min-h-[240px] flex items-center justify-center">
+    <div className="w-7 h-7 border-3 border-blue-600 border-t-transparent rounded-full animate-spin" />
+  </div>
+);
+
 // Admin Pages
-import { Login } from './pages/Login';
-import { StoreTypeSelection } from './pages/StoreTypeSelection';
-import { Dashboard } from './pages/Dashboard';
-import { Sales } from './pages/Sales';
-import { Inventory } from './pages/Inventory';
-import { Debts } from './pages/Debts';
-import { Reports } from './pages/Reports';
-import { Orders } from './pages/Orders';
-import { Employees } from './pages/Employees';
-import { ActivityHistory } from './pages/ActivityHistory';
-import { Rentals } from './pages/Rentals';
-import { Installments } from './pages/Installments';
-import { Expenses } from './pages/Expenses';
+const Login = lazyNamed(() => import('./pages/Login'), 'Login');
+const StoreTypeSelection = lazyNamed(() => import('./pages/StoreTypeSelection'), 'StoreTypeSelection');
+const Dashboard = lazyNamed(() => import('./pages/Dashboard'), 'Dashboard');
+const Sales = lazyNamed(() => import('./pages/Sales'), 'Sales');
+const Inventory = lazyNamed(() => import('./pages/Inventory'), 'Inventory');
+const Debts = lazyNamed(() => import('./pages/Debts'), 'Debts');
+const Reports = lazyNamed(() => import('./pages/Reports'), 'Reports');
+const Orders = lazyNamed(() => import('./pages/Orders'), 'Orders');
+const Employees = lazyNamed(() => import('./pages/Employees'), 'Employees');
+const ActivityHistory = lazyNamed(() => import('./pages/ActivityHistory'), 'ActivityHistory');
+const Rentals = lazyNamed(() => import('./pages/Rentals'), 'Rentals');
+const Installments = lazyNamed(() => import('./pages/Installments'), 'Installments');
+const Expenses = lazyNamed(() => import('./pages/Expenses'), 'Expenses');
 
 // Storefront Pages
-import { HomePage } from './pages/HomePage';
-import { OrdersPage } from './pages/OrdersPage';
-import { WishlistPage } from './pages/WishlistPage';
-import { AnalyticsPage } from './pages/AnalyticsPage';
-import { SellerDashboard } from './pages/SellerDashboard';
-import { SalesPage } from './pages/SalesPage';
-import { InventoryPage } from './pages/InventoryPage';
-import { StaffPage } from './pages/StaffPage';
-import { DebtorsPage } from './pages/DebtorsPage';
-import { ReportsPage } from './pages/ReportsPage';
-import { ActivityHistoryPage } from './pages/ActivityHistoryPage';
-import { RentalsPage } from './pages/RentalsPage';
-import { InstallmentsPage } from './pages/InstallmentsPage';
+const HomePage = lazyNamed(() => import('./pages/HomePage'), 'HomePage');
+const OrdersPage = lazyNamed(() => import('./pages/OrdersPage'), 'OrdersPage');
+const WishlistPage = lazyNamed(() => import('./pages/WishlistPage'), 'WishlistPage');
+const AnalyticsPage = lazyNamed(() => import('./pages/AnalyticsPage'), 'AnalyticsPage');
+const SellerDashboard = lazyNamed(() => import('./pages/SellerDashboard'), 'SellerDashboard');
+const SalesPage = lazyNamed(() => import('./pages/SalesPage'), 'SalesPage');
+const InventoryPage = lazyNamed(() => import('./pages/InventoryPage'), 'InventoryPage');
+const StaffPage = lazyNamed(() => import('./pages/StaffPage'), 'StaffPage');
+const DebtorsPage = lazyNamed(() => import('./pages/DebtorsPage'), 'DebtorsPage');
+const ReportsPage = lazyNamed(() => import('./pages/ReportsPage'), 'ReportsPage');
+const ActivityHistoryPage = lazyNamed(() => import('./pages/ActivityHistoryPage'), 'ActivityHistoryPage');
+const RentalsPage = lazyNamed(() => import('./pages/RentalsPage'), 'RentalsPage');
+const InstallmentsPage = lazyNamed(() => import('./pages/InstallmentsPage'), 'InstallmentsPage');
 
 // Storefront Components
-import { Header } from './components/Header';
-import { CartDrawer } from './components/CartDrawer';
-import { CheckoutModal } from './components/CheckoutModal';
-import { ToastContainer } from './components/Toast';
-import { ProductModal } from './components/ProductModal';
+const Header = lazyNamed(() => import('./components/Header'), 'Header');
+const CartDrawer = lazyNamed(() => import('./components/CartDrawer'), 'CartDrawer');
+const CheckoutModal = lazyNamed(() => import('./components/CheckoutModal'), 'CheckoutModal');
+const ToastContainer = lazyNamed(() => import('./components/Toast'), 'ToastContainer');
+const ProductModal = lazyNamed(() => import('./components/ProductModal'), 'ProductModal');
 
 // ─── Admin Dashboard Layout ───────────────────────────────────────────────────
 const VALID_DASHBOARD_TABS = new Set([
@@ -170,17 +179,19 @@ function DashboardLayout() {
           />
         </div>
         <main className="sv-compact-main flex-1 px-3 sm:px-6 lg:px-8 max-sm:px-2.5 py-5 max-sm:py-2.5 overflow-y-auto overflow-x-hidden min-h-0 min-w-0 max-w-full scroll-smooth">
-          {activeTab === 'dashboard' && <Dashboard setActiveTab={setActiveTab} />}
-          {activeTab === 'sales' && <Sales />}
-          {activeTab === 'inventory' && <Inventory />}
-          {activeTab === 'debtors' && (isDebtsAllowed ? <Debts /> : <Dashboard setActiveTab={setActiveTab} />)}
-          {activeTab === 'rentals' && (isRentalAllowed ? <Rentals setActiveTab={setActiveTab} /> : <Dashboard setActiveTab={setActiveTab} />)}
-          {activeTab === 'installments' && (isInstallmentAllowed ? <Installments setActiveTab={setActiveTab} /> : <Dashboard setActiveTab={setActiveTab} />)}
-          {activeTab === 'reports' && (!isEmployee ? <Reports /> : <Dashboard setActiveTab={setActiveTab} />)}
-          {activeTab === 'orders' && <Orders />}
-          {activeTab === 'staff' && (!isEmployee ? <Employees /> : <Dashboard setActiveTab={setActiveTab} />)}
-          {activeTab === 'history' && (!isEmployee ? <ActivityHistory /> : <Dashboard setActiveTab={setActiveTab} />)}
-          {activeTab === 'expenses' && <Expenses />}
+          <React.Suspense fallback={<RouteSuspenseFallback />}>
+            {activeTab === 'dashboard' && <Dashboard setActiveTab={setActiveTab} />}
+            {activeTab === 'sales' && <Sales />}
+            {activeTab === 'inventory' && <Inventory />}
+            {activeTab === 'debtors' && (isDebtsAllowed ? <Debts /> : <Dashboard setActiveTab={setActiveTab} />)}
+            {activeTab === 'rentals' && (isRentalAllowed ? <Rentals setActiveTab={setActiveTab} /> : <Dashboard setActiveTab={setActiveTab} />)}
+            {activeTab === 'installments' && (isInstallmentAllowed ? <Installments setActiveTab={setActiveTab} /> : <Dashboard setActiveTab={setActiveTab} />)}
+            {activeTab === 'reports' && (!isEmployee ? <Reports /> : <Dashboard setActiveTab={setActiveTab} />)}
+            {activeTab === 'orders' && <Orders />}
+            {activeTab === 'staff' && (!isEmployee ? <Employees /> : <Dashboard setActiveTab={setActiveTab} />)}
+            {activeTab === 'history' && (!isEmployee ? <ActivityHistory /> : <Dashboard setActiveTab={setActiveTab} />)}
+            {activeTab === 'expenses' && <Expenses />}
+          </React.Suspense>
         </main>
       </div>
     </div>
@@ -195,11 +206,13 @@ function StoreFrontLayout() {
 
   return (
     <div className="min-h-screen bg-gray-50 dark:bg-slate-950 text-gray-900 dark:text-gray-100 transition-colors duration-300">
+      <React.Suspense fallback={<RouteSuspenseFallback />}>
       <Header
         searchQuery={searchQuery}
         setSearchQuery={setSearchQuery}
         onSelectCategory={setSelectedCategory}
       />
+      <React.Suspense fallback={<RouteSuspenseFallback />}>
       <Routes>
         <Route
           path="/"
@@ -288,11 +301,13 @@ function StoreFrontLayout() {
         />
         <Route path="*" element={<Navigate to="/store/" replace />} />
       </Routes>
+      </React.Suspense>
       {/* Global Overlays */}
       <CartDrawer />
       <CheckoutModal />
       <ProductModal />
       <ToastContainer />
+      </React.Suspense>
     </div>
   );
 }
@@ -301,7 +316,8 @@ function StoreFrontLayout() {
 export function App() {
   return (
     <BrowserRouter>
-      <Routes>
+      <React.Suspense fallback={<RouteSuspenseFallback />}>
+        <Routes>
         {/* Storefront: public, no auth required */}
         <Route path="/store/*" element={<StoreFrontLayout />} />
 
@@ -328,9 +344,10 @@ export function App() {
           }
         />
 
-        {/* Catch-all */}
-        <Route path="*" element={<RootRedirect />} />
-      </Routes>
+          {/* Catch-all */}
+          <Route path="*" element={<RootRedirect />} />
+        </Routes>
+      </React.Suspense>
     </BrowserRouter>
   );
 }

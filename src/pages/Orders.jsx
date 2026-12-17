@@ -136,7 +136,7 @@ export const Orders = () => {
         {/* Card 1: Jami buyurtmalar */}
         <div className="bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-purple-200 transition-all flex items-center justify-between gap-2 group">
           <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
-            <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
+            <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
               {t('statTotalOrders', 'Jami buyurtmalar')}
             </span>
             <div className="text-2xl sm:text-[26px] max-sm:text-base font-black text-slate-900 tracking-tight tabular-nums">
@@ -151,7 +151,7 @@ export const Orders = () => {
         {/* Card 2: Hali yo'lda */}
         <div className="bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-amber-200 transition-all flex items-center justify-between gap-2 group">
           <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
-            <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
+            <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
               {t('statOnTheWay', 'Hali yo‘lda')}
             </span>
             <div className="text-2xl sm:text-[26px] max-sm:text-base font-black text-amber-600 tracking-tight tabular-nums">
@@ -166,7 +166,7 @@ export const Orders = () => {
         {/* Card 3: Yetkazildi */}
         <div className="bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-emerald-200 transition-all flex items-center justify-between gap-2 group">
           <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
-            <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
+            <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
               {t('statDelivered', 'Yetkazildi')}
             </span>
             <div className="text-2xl sm:text-[26px] max-sm:text-base font-black text-emerald-600 tracking-tight tabular-nums">
@@ -181,7 +181,7 @@ export const Orders = () => {
         {/* Card 4: Jami summa */}
         <div className="bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-blue-200 transition-all flex items-center justify-between gap-2 group">
           <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
-            <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
+            <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
               {t('statTotalOrderSum', 'Jami buyurtma summasi')}
             </span>
             <div className="text-2xl sm:text-[26px] max-sm:text-sm font-black text-slate-900 tracking-tight tabular-nums">

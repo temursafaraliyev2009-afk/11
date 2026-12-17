@@ -318,7 +318,7 @@ export const Debts = ({ setActiveTab }) => {
 
           <div className="flex items-start justify-between gap-1.5 relative z-10">
             <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
-              <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
+              <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
                 {t('statTotalActiveDebt', 'Jami faol qarz')}
               </span>
               <div className="text-2xl sm:text-[26px] max-sm:text-sm font-black text-slate-900 tracking-tight leading-tight tabular-nums">
@@ -334,7 +334,7 @@ export const Debts = ({ setActiveTab }) => {
           <div className="pt-4 max-sm:pt-2 mt-3 max-sm:mt-2 border-t border-slate-100 flex items-center justify-between gap-1 text-xs max-sm:text-[10px] relative z-10">
             <div className="flex items-center space-x-1.5 max-sm:space-x-1 font-bold text-amber-600 bg-amber-50 px-2.5 max-sm:px-1.5 py-1 max-sm:py-0.5 rounded-lg truncate">
               <Clock className="w-3.5 h-3.5 max-sm:w-3 max-sm:h-3 shrink-0" />
-              <span className="truncate">{t('statTotalActiveDebtSub', 'kutilmoqda')}</span>
+              <span className="sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight">{t('statTotalActiveDebtSub', 'kutilmoqda')}</span>
             </div>
             <span className="text-[11px] max-sm:text-[10px] font-semibold text-slate-600 dark:text-slate-300 shrink-0">
               {activeDebtsCount} {t('itemsUnit', 'ta')}
@@ -348,7 +348,7 @@ export const Debts = ({ setActiveTab }) => {
 
           <div className="flex items-start justify-between gap-1.5 relative z-10">
             <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
-              <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
+              <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
                 {t('statActiveDebtors', 'Faol qarzdorlar')}
               </span>
               <div className="text-2xl sm:text-[26px] max-sm:text-sm font-black text-slate-900 tracking-tight leading-tight tabular-nums">
@@ -378,7 +378,7 @@ export const Debts = ({ setActiveTab }) => {
 
           <div className="flex items-start justify-between gap-1.5 relative z-10">
             <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
-              <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
+              <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
                 {t('statPaidDebts', 'To‘langan qarzlar')}
               </span>
               <div className="text-2xl sm:text-[26px] max-sm:text-sm font-black text-emerald-600 tracking-tight leading-tight tabular-nums">
@@ -394,7 +394,7 @@ export const Debts = ({ setActiveTab }) => {
           <div className="pt-4 max-sm:pt-2 mt-3 max-sm:mt-2 border-t border-slate-100 flex items-center justify-between gap-1 text-xs max-sm:text-[10px] relative z-10">
             <div className="flex items-center space-x-1.5 max-sm:space-x-1 font-bold text-emerald-700 bg-emerald-50 px-2.5 max-sm:px-1.5 py-1 max-sm:py-0.5 rounded-lg truncate">
               <Check className="w-3.5 h-3.5 max-sm:w-3 max-sm:h-3 stroke-[3] shrink-0" />
-              <span className="truncate">{totalPaidSum.toLocaleString()} {t('sum', 'so‘m')}</span>
+              <span className="sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight">{totalPaidSum.toLocaleString()} {t('sum', 'so‘m')}</span>
             </div>
             <span className="text-[11px] max-sm:text-[10px] font-semibold text-emerald-600 shrink-0 max-sm:hidden">
               {t('statPaidDebtsSub', 'yopilgan')}
@@ -408,7 +408,7 @@ export const Debts = ({ setActiveTab }) => {
 
           <div className="flex items-start justify-between gap-1.5 relative z-10">
             <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
-              <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
+              <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
                 {t('statOverdueDebts', 'Kechikkan qarz')}
               </span>
               <div className="text-2xl sm:text-[26px] max-sm:text-sm font-black text-rose-600 tracking-tight leading-tight tabular-nums">

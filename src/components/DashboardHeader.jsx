@@ -32,10 +32,12 @@ import { formatProductStockDisplay, formatSaleItemQtyDisplay } from '../utils/we
 import { normalizeOrderStatus } from '../utils/orderStatusUtils';
 import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
-import { SettingsModal } from './SettingsModal';
-import { MailboxModal } from './MailboxModal';
-import { HelpModal } from './HelpModal';
-import { CreateStoreModal } from './CreateStoreModal';
+const lazyNamed = (importer, exportName) =>
+  React.lazy(() => importer().then((m) => ({ default: m[exportName] })));
+const SettingsModal = lazyNamed(() => import('./SettingsModal'), 'SettingsModal');
+const MailboxModal = lazyNamed(() => import('./MailboxModal'), 'MailboxModal');
+const HelpModal = lazyNamed(() => import('./HelpModal'), 'HelpModal');
+const CreateStoreModal = lazyNamed(() => import('./CreateStoreModal'), 'CreateStoreModal');
 import { StoreIcon } from './StoreIcon';
 import { getPendingInvitationsCount, getPendingInvitationsCountAsync } from '../services/mailService';
 
@@ -861,16 +863,24 @@ export const DashboardHeader = ({
       </div>
 
       {/* Main Profile Details Modal Panel */}
-      <SettingsModal
-        isOpen={isSettingsOpen}
-        onClose={() => setIsSettingsOpen(false)}
-      />
+      {isSettingsOpen && (
+        <React.Suspense fallback={null}>
+          <SettingsModal
+            isOpen={isSettingsOpen}
+            onClose={() => setIsSettingsOpen(false)}
+          />
+        </React.Suspense>
+      )}
 
       {/* Mailbox & Invitations Modal */}
-      <MailboxModal
-        isOpen={isMailboxOpen}
-        onClose={() => setIsMailboxOpen(false)}
-      />
+      {isMailboxOpen && (
+        <React.Suspense fallback={null}>
+          <MailboxModal
+            isOpen={isMailboxOpen}
+            onClose={() => setIsMailboxOpen(false)}
+          />
+        </React.Suspense>
+      )}
 
       {/* Logout Confirmation Modal — rendered via portal to document.body */}
       {isLogoutConfirmOpen && (
@@ -912,16 +922,24 @@ export const DashboardHeader = ({
       )}
 
       {/* Help & Support Modal */}
-      <HelpModal
-        isOpen={isHelpOpen}
-        onClose={() => setIsHelpOpen(false)}
-      />
+      {isHelpOpen && (
+        <React.Suspense fallback={null}>
+          <HelpModal
+            isOpen={isHelpOpen}
+            onClose={() => setIsHelpOpen(false)}
+          />
+        </React.Suspense>
+      )}
 
       {/* Create New Store Modal */}
-      <CreateStoreModal
-        isOpen={isCreateStoreOpen}
-        onClose={() => setIsCreateStoreOpen(false)}
-      />
+      {isCreateStoreOpen && (
+        <React.Suspense fallback={null}>
+          <CreateStoreModal
+            isOpen={isCreateStoreOpen}
+            onClose={() => setIsCreateStoreOpen(false)}
+          />
+        </React.Suspense>
+      )}
     </header>
   );
 };

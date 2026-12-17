@@ -380,14 +380,16 @@ export const getStoreEmployeesFromStorage = (storeId) => {
 /**
  * Muayyan do'konga xodimlar ro'yxatini yozish
  */
-export const saveStoreEmployeesToStorage = (storeId, employees) => {
+export const saveStoreEmployeesToStorage = (storeId, employees, { silent = false } = {}) => {
   try {
     localStorage.setItem(EMPLOYEES_STORAGE_PREFIX + storeId, JSON.stringify(employees));
-    window.dispatchEvent(
-      new CustomEvent('savatchi_employees_storage_updated', {
-        detail: { storeId, employees }
-      })
-    );
+    if (!silent) {
+      window.dispatchEvent(
+        new CustomEvent('savatchi_employees_storage_updated', {
+          detail: { storeId, employees }
+        })
+      );
+    }
   } catch (e) {
     console.error('Error saving store employees:', e);
   }
@@ -1501,12 +1503,25 @@ const _inFlightMailFetches = new Map();
 const _lastMailFetchTimes = new Map();
 const MAIL_FETCH_TTL_MS = 3000;
 
+export const invalidateMailFetchCache = (user = null) => {
+  if (!user) {
+    _lastMailFetchTimes.clear();
+    _inFlightMailFetches.clear();
+    return;
+  }
+  const userEmail = (user.email || '').trim().toLowerCase();
+  const userId = user.id || user.uid || user.sub;
+  const fetchKey = `${userId || ''}|${userEmail || ''}`;
+  _lastMailFetchTimes.delete(fetchKey);
+  _inFlightMailFetches.delete(fetchKey);
+};
+
 /**
  * Multi-device pochta xabarlarini asinxron olish:
  * Supabase cloud 'staff_invitations' jadvalidan va mahalliy keshdan birlashtirib qaytaradi,
  * hamda yangi/o'zgargan/o'chirilgan holatlarni mahalliy xotirada yangilaydi.
  */
-export const getUserMailMessagesAsync = async (user, { silent = true, force = false } = {}) => {
+export const getUserMailMessagesAsync = async (user, { silent = true, force = false, useCache = false } = {}) => {
   const localMessages = getUserMailMessages(user);
   if (!user) return localMessages;
 
@@ -1520,9 +1535,11 @@ export const getUserMailMessagesAsync = async (user, { silent = true, force = fa
     if (existing) {
       return await existing;
     }
-    const lastAt = _lastMailFetchTimes.get(fetchKey) || 0;
-    if (Date.now() - lastAt < MAIL_FETCH_TTL_MS) {
-      return localMessages;
+    if (useCache && localMessages.length > 0) {
+      const lastAt = _lastMailFetchTimes.get(fetchKey) || 0;
+      if (Date.now() - lastAt < MAIL_FETCH_TTL_MS) {
+        return localMessages;
+      }
     }
   }
 

@@ -321,7 +321,7 @@ export const getSaleFinancials = (sale, productsList = []) => {
 
   // 2. Qarz yoki muddatli to'lov badali undiruvi (Kassa kirimi)
   if (isDebtCollectionSale(sale)) {
-    const collectedAmount = Number(sale.total) !== undefined && !isNaN(Number(sale.total))
+    const collectedAmount = sale.total !== undefined && sale.total !== null && Number.isFinite(Number(sale.total))
       ? Number(sale.total)
       : (Number(sale.price) || 0);
 
@@ -1276,8 +1276,8 @@ export const calculateReportPeriodExpenses = (expenses = [], timeFilter = 'Bugun
       if (!d) return false;
       if (timeFilter === 'Bugun') return d === todayStr;
       if (timeFilter === 'Hafta') return d >= weekStartStr && d <= todayStr;
-      if (timeFilter === 'Oy') return d.startsWith(yearMonth);
-      if (timeFilter === 'Yil') return d.startsWith(year);
+      if (timeFilter === 'Oy') return d.startsWith(yearMonth) && d <= todayStr;
+      if (timeFilter === 'Yil') return d.startsWith(year) && d <= todayStr;
       return false;
     })
     .reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
@@ -1308,6 +1308,12 @@ export const applyExpensesToReportChart = (rawData = [], expenses = [], timeFilt
         activeSlotCount += 1;
       }
     });
+    if (todayExp !== 0 && activeSlotCount === 0 && rawData.length > 0) {
+      const curHour = getTashkentHour(referenceDate);
+      const fallbackIdx = Math.min(Math.max(0, curHour), rawData.length - 1);
+      activeSlotRankByIndex.set(fallbackIdx, 0);
+      activeSlotCount = 1;
+    }
   }
 
   return rawData.map((point, idx) => {
@@ -1366,7 +1372,8 @@ export const applyExpensesToReportChart = (rawData = [], expenses = [], timeFilt
     if (slotExpenses === 0) return point;
 
     const newXarajat = (point.xarajat || 0) + slotExpenses;
-    const newFoyda = (point.savdo || 0) - newXarajat;
+    const baseFoyda = point.foyda !== undefined ? Number(point.foyda) || 0 : ((point.savdo || 0) - (point.xarajat || 0));
+    const newFoyda = baseFoyda - slotExpenses;
     return {
       ...point,
       xarajat: newXarajat,
@@ -1374,4 +1381,44 @@ export const applyExpensesToReportChart = (rawData = [], expenses = [], timeFilt
       isLoss: newFoyda < 0
     };
   });
+};
+
+/**
+ * Eng ko'p sotilgan tovarlar ro'yxati uchun haqiqiy o'lchov birligini aniqlaydi:
+ * - 'kg' / weighted -> 'kg'
+ * - 'gramm' / isGramUnitSale -> 'gramm'
+ * - qolgan barcha birliklar -> 'dona'
+ */
+export const resolveTopProductDisplayUnit = (item, catalogProduct = null) => {
+  if (item?.isWeighted === true) return 'kg';
+  const rawUnit = String(item?.unit || catalogProduct?.unit || '').trim().toLowerCase();
+  if (rawUnit === 'kg' || rawUnit === 'kilogramm' || rawUnit === 'kilogram') {
+    return 'kg';
+  }
+  if (
+    item?.isGramUnitSale === true ||
+    rawUnit === 'gramm' ||
+    rawUnit === 'gram' ||
+    rawUnit === 'gr' ||
+    rawUnit === 'g'
+  ) {
+    return 'gramm';
+  }
+  return 'dona';
+};
+
+/**
+ * Eng ko'p sotilgan tovarlar kartasi uchun miqdorni kerakli birlikda formatlaydi:
+ * - kg -> "0,909 kg"
+ * - gramm -> "1000 gramm" (dona ga aylantirilmaydi)
+ * - qolganlari -> "5 dona"
+ */
+export const formatTopProductQuantity = (item) => {
+  const unit = resolveTopProductDisplayUnit(item);
+  const rawVal = unit === 'gramm'
+    ? (Number(item?.soldGrams) || 0)
+    : (Number(item?.qty) || 0);
+  const cleanVal = Number.isFinite(rawVal) ? Number(rawVal.toFixed(3)) : 0;
+  const numStr = cleanVal.toString().replace('.', ',');
+  return `${numStr} ${unit}`;
 };

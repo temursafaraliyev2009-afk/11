@@ -365,13 +365,13 @@ export const Expenses = () => {
         {/* Jami xarajatlar */}
         <div className="bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-orange-200 transition-all flex items-center justify-between gap-2 group">
           <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
-            <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
+            <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
               Jami xarajatlar
             </span>
             <div className="text-2xl sm:text-[26px] max-sm:text-sm font-black text-slate-900 tracking-tight tabular-nums">
               {stats.total.toLocaleString()} <span className="text-sm max-sm:text-[10px] font-bold text-slate-600 dark:text-slate-300">so'm</span>
             </div>
-            <div className="text-[11px] max-sm:text-[10px] font-bold text-slate-600 dark:text-slate-300 mt-1 max-sm:mt-0.5 truncate">
+            <div className="text-[11px] max-sm:text-[10px] font-bold text-slate-600 dark:text-slate-300 mt-1 max-sm:mt-0.5 sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
               Barcha vaqt bo'yicha
             </div>
           </div>
@@ -383,13 +383,13 @@ export const Expenses = () => {
         {/* O'rtacha xarajat */}
         <div className="bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-blue-200 transition-all flex items-center justify-between gap-2 group">
           <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
-            <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
+            <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
               O'rtacha xarajat
             </span>
             <div className="text-2xl sm:text-[26px] max-sm:text-sm font-black text-blue-600 tracking-tight tabular-nums">
               {stats.avg.toLocaleString()} <span className="text-sm max-sm:text-[10px] font-bold text-blue-700 dark:text-blue-300">so'm</span>
             </div>
-            <div className="text-[11px] max-sm:text-[10px] font-bold text-slate-600 dark:text-slate-300 mt-1 max-sm:mt-0.5 truncate">
+            <div className="text-[11px] max-sm:text-[10px] font-bold text-slate-600 dark:text-slate-300 mt-1 max-sm:mt-0.5 sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
               Har bir yozuv uchun
             </div>
           </div>
@@ -401,13 +401,13 @@ export const Expenses = () => {
         {/* Jami yozuvlar */}
         <div className="bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-emerald-200 transition-all flex items-center justify-between gap-2 group">
           <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
-            <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
+            <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
               Jami yozuvlar
             </span>
             <div className="text-2xl sm:text-[26px] max-sm:text-base font-black text-emerald-600 tracking-tight tabular-nums">
               {stats.count} <span className="text-sm max-sm:text-[10px] font-bold text-emerald-700 dark:text-emerald-300">ta</span>
             </div>
-            <div className="text-[11px] max-sm:text-[10px] font-bold text-slate-600 dark:text-slate-300 mt-1 max-sm:mt-0.5 truncate">
+            <div className="text-[11px] max-sm:text-[10px] font-bold text-slate-600 dark:text-slate-300 mt-1 max-sm:mt-0.5 sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
               Oylik
             </div>
           </div>
@@ -419,13 +419,13 @@ export const Expenses = () => {
         {/* Savdoga nisbati */}
         <div className="bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-purple-200 transition-all flex items-center justify-between gap-2 group">
           <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
-            <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
+            <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
               Savdoga nisbatan
             </span>
             <div className="text-2xl sm:text-[26px] max-sm:text-base font-black text-purple-600 dark:text-purple-400 tracking-tight tabular-nums">
               {stats.salesRatio}%
             </div>
-            <div className="text-[11px] max-sm:text-[10px] font-bold text-slate-600 dark:text-slate-300 mt-1 max-sm:mt-0.5 truncate">
+            <div className="text-[11px] max-sm:text-[10px] font-bold text-slate-600 dark:text-slate-300 mt-1 max-sm:mt-0.5 sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
               <Percent className="w-3 h-3 inline" /> Xarajat / Tushum
             </div>
           </div>

@@ -138,6 +138,8 @@ export const Sidebar = ({ activeTab, setActiveTab, isOpen, setIsOpen }) => {
             {/* Expandable "Boshqalar" Menu — Egasi va xodimlar uchun (xodimlar faqat xarajatlarni ko'radi) */}
               <div className="pt-1.5 max-sm:pt-1">
                 <button
+                  type="button"
+                  aria-expanded={isOthersOpen}
                   onClick={() => setIsOthersOpen(!isOthersOpen)}
                   className={`w-full flex items-center justify-between px-4 py-3.5 max-sm:px-3 max-sm:py-2.5 rounded-2xl max-sm:rounded-xl text-xs font-bold transition-all duration-200 ${
                     activeTab === 'staff' || activeTab === 'history' || activeTab === 'expenses'

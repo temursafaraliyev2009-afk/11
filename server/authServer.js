@@ -17,7 +17,27 @@ const app = express();
 const PORT = process.env.PORT || 5000;
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || process.env.VITE_GOOGLE_CLIENT_ID || '';
 
-app.use(cors({ origin: true, credentials: true }));
+const allowedCorsOrigins = new Set([
+  'http://localhost:5173',
+  'http://127.0.0.1:5173',
+  'http://localhost:4173',
+  'http://127.0.0.1:4173',
+  'https://savatchi.uz',
+  'https://www.savatchi.uz',
+  ...(process.env.CORS_ALLOWED_ORIGINS
+    ? process.env.CORS_ALLOWED_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean)
+    : []),
+]);
+
+app.use(cors({
+  origin(origin, callback) {
+    if (!origin || allowedCorsOrigins.has(origin)) {
+      return callback(null, true);
+    }
+    return callback(new Error(`CORS origin blocked: ${origin}`), false);
+  },
+  credentials: true,
+}));
 app.use(express.json());
 
 // ============================================================================

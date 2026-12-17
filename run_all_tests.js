@@ -14,8 +14,23 @@ import { fileURLToPath } from 'url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+const {
+  LIVE_OR_BROWSER_EXCLUDED_TESTS,
+  assertSafeTestEnvironment,
+  buildSanitizedTestEnv,
+} = await import('./scripts/testSafetyGuard.js');
+
+assertSafeTestEnvironment({ env: process.env, contextName: 'run_all_tests.js' });
+const sanitizedChildEnv = buildSanitizedTestEnv(process.env);
+const allowLiveE2E = process.env.ALLOW_LIVE_E2E === '1';
+
 const testFiles = fs.readdirSync(__dirname)
-  .filter(file => file.startsWith('test_') && file.endsWith('.js') && file !== 'run_all_tests.js' && file !== 'test_local_postgresql_harness.js')
+  .filter(file => {
+    if (!file.startsWith('test_') || !file.endsWith('.js')) return false;
+    if (file === 'run_all_tests.js' || file === 'test_local_postgresql_harness.js') return false;
+    if (!allowLiveE2E && LIVE_OR_BROWSER_EXCLUDED_TESTS.has(file)) return false;
+    return true;
+  })
   .sort();
 
 const results = [];
@@ -34,7 +49,7 @@ for (const file of testFiles) {
   let exitCode = 0;
 
   try {
-    stdout = execSync(`node "${file}"`, { cwd: __dirname, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    stdout = execSync(`node "${file}"`, { cwd: __dirname, env: sanitizedChildEnv, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
   } catch (err) {
     stdout = err.stdout ? err.stdout.toString() : '';
     stderr = err.stderr ? err.stderr.toString() : '';

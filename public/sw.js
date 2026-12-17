@@ -1,6 +1,6 @@
 // Savatchi minimal Network-First PWA Service Worker
 // Supabase API, Auth va Realtime so'rovlariga tegmaydi; oflayn PWA ochilishini qo'llab-quvvatlaydi.
-const CACHE_NAME = 'savatchi-app-shell-v1';
+const CACHE_NAME = 'savatchi-app-shell-v2';
 const APP_SHELL_URLS = ['/', '/index.html', '/manifest.webmanifest', '/favicon.svg', '/logo.svg'];
 
 self.addEventListener('install', (event) => {

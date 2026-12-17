@@ -673,18 +673,32 @@ export const findAccountByIdentifierAsync = async (identifier) => {
 
   // 2. Supabase Cloud orqali qidirish (Multi-device va boshqa brauzer/qurilmalar uchun)
   try {
-    const queryPhoneDigits = normalizePhone(identifier);
+    let data = null;
+    let error = null;
 
-    let queryBuilder = supabase.from('profiles').select('*');
-    if (query.includes('@')) {
-      queryBuilder = queryBuilder.ilike('email', query);
-    } else if (queryPhoneDigits.length >= 7) {
-      queryBuilder = queryBuilder.or(`phone.eq.${identifier.trim()},phone.ilike.%${queryPhoneDigits}%`);
+    // Yangi xavfsiz RPC orqali aniq moslik bo'yicha qidirish (M2 RLS hardening)
+    const { data: rpcData, error: rpcError } = await supabase
+      .rpc('find_profile_by_identifier_rpc', { p_identifier: identifier.trim() });
+
+    if (!rpcError) {
+      data = Array.isArray(rpcData) ? (rpcData[0] || null) : (rpcData || null);
     } else {
-      queryBuilder = queryBuilder.or(`id.eq.${query},email.ilike.${query}%`);
-    }
+      // Fallback: agar migratsiya hali qo'llanmagan bo'lsa eski queryBuilder bilan urinish
+      const queryPhoneDigits = normalizePhone(identifier);
 
-    const { data, error } = await queryBuilder.maybeSingle();
+      let queryBuilder = supabase.from('profiles').select('*');
+      if (query.includes('@')) {
+        queryBuilder = queryBuilder.ilike('email', query);
+      } else if (queryPhoneDigits.length >= 7) {
+        queryBuilder = queryBuilder.or(`phone.eq.${identifier.trim()},phone.ilike.%${queryPhoneDigits}%`);
+      } else {
+        queryBuilder = queryBuilder.or(`id.eq.${query},email.ilike.${query}%`);
+      }
+
+      const fallbackRes = await queryBuilder.maybeSingle();
+      data = fallbackRes.data;
+      error = fallbackRes.error;
+    }
 
     if (!error && data) {
       const cloudAccount = {

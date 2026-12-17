@@ -81,7 +81,7 @@ export const StatCard = ({
           </div>
 
           <div className="min-w-0 flex-1">
-            <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block mb-0.5 max-sm:pr-8 truncate">
+            <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block mb-0.5 max-sm:pr-8 sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
               {title}
             </span>
             <div className="flex items-baseline flex-wrap gap-x-1.5 max-sm:mt-1">

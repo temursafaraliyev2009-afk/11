@@ -46,7 +46,8 @@ import {
   parseGramUnitWeightInput,
   formatDecimalCommaUZ,
   formatGramUnitStockLines,
-  splitGramUnitStockParts
+  splitGramUnitStockParts,
+  composeGramUnitStockFromParts
 } from '../utils/weightUtils';
 import { useIsMobile } from '../utils/useIsMobile';
 
@@ -168,12 +169,24 @@ export const Inventory = () => {
   const openEditModal = (prod) => {
     const pct = normalizeDiscountPercent(prod?.discountPercent);
     const thresh = getProductStockThresholds(prod, prod?.storeType || effectiveStoreType);
+    const isGram = isGramUnit(prod?.unit);
+    const resolvedUnitW = isGram ? resolveProductUnitWeightGrams(prod) : 1000;
+    const gramParts = isGram ? splitGramUnitStockParts(prod, resolvedUnitW) : null;
     setEditingProduct({
       ...prod,
       discountPercent: pct > 0 ? String(pct) : '',
       lowStockThreshold: String(thresh.low),
       sufficientStockThreshold: String(thresh.sufficient),
-      unitWeightGrams: isGramUnit(prod?.unit) ? String(resolveProductUnitWeightGrams(prod)) : '1000'
+      unitWeightGrams: isGram ? String(resolvedUnitW) : '1000',
+      ...(isGram ? {
+        stock: String(gramParts.wholeUnits),
+        stockRemainderGrams: gramParts.remainderGrams > 0 ? String(gramParts.remainderGrams) : '',
+        _initialWholeUnits: String(gramParts.wholeUnits),
+        _initialRemainderGrams: gramParts.remainderGrams > 0 ? String(gramParts.remainderGrams) : '',
+        _initialTotalGrams: gramParts.totalGrams,
+        _initialUnitWeightGrams: resolvedUnitW,
+        _initialRawStock: Number(prod?.stock) || 0,
+      } : {})
     });
   };
 
@@ -195,6 +208,8 @@ export const Inventory = () => {
       return;
     }
     let resolvedUnitWeightGrams;
+    let nextStockValue = Number(editingProduct.stock);
+    let nextStockGramsValue;
     if (isGramUnit(editingProduct.unit)) {
       const unitWeightCheck = parseGramUnitWeightInput(editingProduct.unitWeightGrams);
       if (!unitWeightCheck.ok) {
@@ -202,6 +217,32 @@ export const Inventory = () => {
         return;
       }
       resolvedUnitWeightGrams = unitWeightCheck.grams;
+      const wholeRaw = String(editingProduct.stock ?? '').trim();
+      const wholeNum = Number(wholeRaw);
+      if (wholeRaw === '' || !Number.isFinite(wholeNum) || wholeNum < 0 || !Number.isInteger(wholeNum)) {
+        notifyError('Qoldiq xatosi', 'Gramm mahsuloti uchun qoldiq miqdori faqat butun dona soni bo‘lishi kerak.');
+        return;
+      }
+      const remRaw = String(editingProduct.stockRemainderGrams ?? '').trim().replace(',', '.');
+      const remNum = remRaw === '' ? 0 : Number(remRaw);
+      if (!Number.isFinite(remNum) || remNum < 0) {
+        notifyError('Qoldiq xatosi', 'Qo‘shimcha gramm miqdori 0 dan kichik bo‘lmasligi kerak.');
+        return;
+      }
+      const isUnchangedGramStock = (
+        editingProduct._initialTotalGrams !== undefined &&
+        String(wholeNum) === String(editingProduct._initialWholeUnits ?? '') &&
+        remRaw === String(editingProduct._initialRemainderGrams ?? '') &&
+        resolvedUnitWeightGrams === editingProduct._initialUnitWeightGrams
+      );
+      if (isUnchangedGramStock) {
+        nextStockValue = editingProduct._initialRawStock;
+        nextStockGramsValue = editingProduct._initialTotalGrams;
+      } else {
+        const composed = composeGramUnitStockFromParts(wholeNum, remNum, resolvedUnitWeightGrams);
+        nextStockValue = composed.stock;
+        nextStockGramsValue = composed.stockGrams;
+      }
     }
     try {
       const resolvedCat = addStoreCategory ? addStoreCategory(editingProduct.category) : editingProduct.category;
@@ -210,11 +251,14 @@ export const Inventory = () => {
         price: Number(editingProduct.price),
         discountPercent: discountCheck.percent,
         costPrice: Number(editingProduct.costPrice) || Math.round(Number(editingProduct.price) * 0.75),
-        stock: Number(editingProduct.stock),
+        stock: nextStockValue,
         lowStockThreshold: threshCheck.low,
         sufficientStockThreshold: threshCheck.sufficient,
         unit: editingProduct.unit,
-        ...(isGramUnit(editingProduct.unit) ? { unitWeightGrams: resolvedUnitWeightGrams } : {}),
+        ...(isGramUnit(editingProduct.unit) ? {
+          unitWeightGrams: resolvedUnitWeightGrams,
+          stockGrams: nextStockGramsValue
+        } : {}),
         category: resolvedCat || editingProduct.category,
         brand: editingProduct.brand,
         storage: editingProduct.storage,
@@ -1025,12 +1069,28 @@ export const Inventory = () => {
                       value={editingProduct.unit}
                       onChange={(e) => {
                         const nextUnit = e.target.value;
+                        const wasGram = isGramUnit(editingProduct.unit);
+                        const willBeGram = isGramUnit(nextUnit);
+                        const nextUnitW = willBeGram
+                          ? (Number(editingProduct.unitWeightGrams) > 0 ? Number(editingProduct.unitWeightGrams) : resolveProductUnitWeightGrams(editingProduct))
+                          : editingProduct.unitWeightGrams;
+                        let nextStock = editingProduct.stock;
+                        let nextRem = editingProduct.stockRemainderGrams ?? '';
+                        if (!wasGram && willBeGram) {
+                          const parts = splitGramUnitStockParts({ stock: Number(editingProduct.stock) || 0, unitWeightGrams: nextUnitW }, nextUnitW);
+                          nextStock = String(parts.wholeUnits);
+                          nextRem = parts.remainderGrams > 0 ? String(parts.remainderGrams) : '';
+                        } else if (wasGram && !willBeGram) {
+                          const composed = composeGramUnitStockFromParts(editingProduct.stock, editingProduct.stockRemainderGrams, nextUnitW || 1000);
+                          nextStock = String(composed.stock);
+                          nextRem = '';
+                        }
                         setEditingProduct({
                           ...editingProduct,
                           unit: nextUnit,
-                          unitWeightGrams: isGramUnit(nextUnit)
-                            ? (editingProduct.unitWeightGrams || String(resolveProductUnitWeightGrams(editingProduct)))
-                            : editingProduct.unitWeightGrams
+                          unitWeightGrams: willBeGram ? String(nextUnitW) : nextUnitW,
+                          stock: nextStock,
+                          stockRemainderGrams: nextRem
                         });
                       }}
                       className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl font-semibold text-slate-900 focus:outline-none cursor-pointer"
@@ -1084,9 +1144,13 @@ export const Inventory = () => {
                       if (!wc.ok) {
                         return <p className="text-[11px] font-bold text-rose-600 dark:text-rose-400 leading-snug">{wc.error}</p>;
                       }
-                      const stockNum = Number(editingProduct.stock) || 0;
+                      const composedPreview = composeGramUnitStockFromParts(
+                        editingProduct.stock,
+                        editingProduct.stockRemainderGrams,
+                        wc.grams
+                      );
                       const stockDisplay = formatGramUnitStockLines(
-                        { ...editingProduct, stock: stockNum, unitWeightGrams: wc.grams },
+                        { ...editingProduct, stock: composedPreview.stock, stockGrams: composedPreview.stockGrams, unitWeightGrams: wc.grams },
                         wc.grams
                       );
                       return (
@@ -1122,20 +1186,69 @@ export const Inventory = () => {
                     />
                   </div>
 
-                  <div>
-                    <label className="font-bold text-slate-700 block mb-1">
-                      {t('colStock', 'Qoldiq miqdori')} *
-                    </label>
-                    <input
-                      type="number"
-                      step="any"
-                      min="0"
-                      required
-                      value={editingProduct.stock}
-                      onChange={(e) => setEditingProduct({ ...editingProduct, stock: e.target.value })}
-                      className="w-full p-3 max-sm:p-2.5 bg-slate-50 border border-slate-200 rounded-2xl max-sm:rounded-xl font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-                    />
-                  </div>
+                  {isGramUnit(editingProduct.unit) ? (
+                    <div className="space-y-2">
+                      <div>
+                        <label className="font-bold text-slate-700 block mb-1">
+                          {t('colStock', 'Qoldiq miqdori')} (butun dona) *
+                        </label>
+                        <input
+                          type="number"
+                          step="1"
+                          min="0"
+                          required
+                          data-testid="edit-product-stock-whole-input"
+                          value={editingProduct.stock}
+                          onKeyDown={(e) => {
+                            if (['.', ',', '-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                          }}
+                          onChange={(e) => {
+                            const cleaned = e.target.value.replace(/[.,]/g, '');
+                            setEditingProduct({ ...editingProduct, stock: cleaned });
+                          }}
+                          className="w-full p-3 max-sm:p-2.5 bg-slate-50 border border-slate-200 rounded-2xl max-sm:rounded-xl font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                        />
+                      </div>
+                      <div>
+                        <label className="font-bold text-slate-700 block mb-1 text-[11px]">
+                          Qo‘shimcha gramm (qoldiq)
+                        </label>
+                        <div className="flex items-stretch rounded-2xl max-sm:rounded-xl border border-slate-200 bg-slate-50 overflow-hidden focus-within:ring-2 focus-within:ring-blue-500/20">
+                          <input
+                            type="number"
+                            step="any"
+                            min="0"
+                            placeholder="0"
+                            data-testid="edit-product-stock-remainder-grams"
+                            value={editingProduct.stockRemainderGrams ?? ''}
+                            onKeyDown={(e) => {
+                              if (['-', '+', 'e', 'E'].includes(e.key)) e.preventDefault();
+                            }}
+                            onChange={(e) => setEditingProduct({ ...editingProduct, stockRemainderGrams: e.target.value })}
+                            className="flex-1 min-w-0 p-2.5 bg-transparent font-bold text-slate-900 focus:outline-none tabular-nums"
+                          />
+                          <span className="px-3 flex items-center justify-center bg-slate-200/60 dark:bg-slate-700/60 text-[11px] font-extrabold text-slate-600 dark:text-slate-300 shrink-0 select-none">
+                            gramm
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <div>
+                      <label className="font-bold text-slate-700 block mb-1">
+                        {t('colStock', 'Qoldiq miqdori')} *
+                      </label>
+                      <input
+                        type="number"
+                        step="any"
+                        min="0"
+                        required
+                        value={editingProduct.stock}
+                        onChange={(e) => setEditingProduct({ ...editingProduct, stock: e.target.value })}
+                        className="w-full p-3 max-sm:p-2.5 bg-slate-50 border border-slate-200 rounded-2xl max-sm:rounded-xl font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                      />
+                    </div>
+                  )}
                 </div>
 
                 <div>

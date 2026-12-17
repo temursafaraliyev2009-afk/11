@@ -38,13 +38,13 @@ import {
   formatChartAxisNumber,
   computeChartDomain,
   calculateGrowthMetrics,
-  getPaidSaleBreakdownLines
+  getPaidSaleBreakdownLines,
+  resolveTopProductDisplayUnit,
+  formatTopProductQuantity
 } from '../utils/financeUtils.js';
 import {
-  isGramUnit,
   resolveProductUnitWeightGrams,
-  roundStockQty,
-  formatGramUnitDualQty
+  roundStockQty
 } from '../utils/weightUtils.js';
 import { useIsMobile } from '../utils/useIsMobile';
 
@@ -401,6 +401,14 @@ export const Sales = () => {
   // Top Products from real sales data
   const topProductsList = useMemo(() => {
     const filtered = filterSalesByPeriod(selectedPeriod);
+    const productByIdMap = new Map();
+    const productByNameMap = new Map();
+    (products || []).forEach((p) => {
+      if (!p) return;
+      if (p.id !== undefined && p.id !== null) productByIdMap.set(String(p.id), p);
+      if (p.name) productByNameMap.set(String(p.name).trim().toLowerCase(), p);
+    });
+
     const productMap = {};
     filtered.forEach(s => {
       const entryLines = (Array.isArray(s.items) && s.items.length > 0)
@@ -408,20 +416,30 @@ export const Sales = () => {
         : [s];
       entryLines.forEach(it => {
         const name = it.productName || it.product || 'Noma\'lum';
-        const itUnit = it.unit || 'dona';
-        const isGram = it.isGramUnitSale === true || isGramUnit(itUnit);
+        const linePid = it.productId ?? it.product_id;
+        const catalogProd = (linePid !== undefined && linePid !== null && productByIdMap.get(String(linePid)))
+          || productByNameMap.get(String(name).trim().toLowerCase())
+          || null;
+        const canonicalUnit = resolveTopProductDisplayUnit(it, catalogProd);
         if (!productMap[name]) {
-          productMap[name] = { qty: 0, soldGrams: 0, isGramUnitSale: isGram, total: 0, unit: itUnit };
+          productMap[name] = { qty: 0, soldGrams: 0, unit: canonicalUnit, total: 0 };
         }
-        const q = Number(it.qty) || 0;
-        productMap[name].qty = roundStockQty(productMap[name].qty + (q > 0 ? q : 1));
-        if (isGram) {
-          productMap[name].isGramUnitSale = true;
-          const uw = resolveProductUnitWeightGrams(it.unitWeightGrams);
+        const rawQty = Number(it.qty);
+        const q = Number.isFinite(rawQty) && rawQty > 0 ? rawQty : 0;
+        if (canonicalUnit === 'kg') {
+          const lineKg = q > 0
+            ? q
+            : (Number(it.weightGrams) > 0 ? roundStockQty(Number(it.weightGrams) / 1000) : 1);
+          productMap[name].qty = roundStockQty(productMap[name].qty + lineKg);
+        } else if (canonicalUnit === 'gramm') {
+          const uw = resolveProductUnitWeightGrams(it.unitWeightGrams ?? catalogProd);
           const sg = it.soldGrams !== undefined && it.soldGrams !== null
             ? (Number(it.soldGrams) || 0)
-            : Math.round((q > 0 ? q : 1) * uw * 100) / 100;
-          productMap[name].soldGrams += sg;
+            : Math.round((q > 0 ? q : 1) * uw * 1000) / 1000;
+          productMap[name].soldGrams = Math.round((productMap[name].soldGrams + sg) * 1000) / 1000;
+          productMap[name].qty = roundStockQty(productMap[name].qty + (q > 0 ? q : 1));
+        } else {
+          productMap[name].qty = roundStockQty(productMap[name].qty + (q > 0 ? q : 1));
         }
         productMap[name].total += Number(it.total) || 0;
       });
@@ -434,22 +452,41 @@ export const Sales = () => {
       name,
       qty: data.qty,
       soldGrams: data.soldGrams,
-      isGramUnitSale: data.isGramUnitSale,
       unit: data.unit,
       total: data.total
     }));
-  }, [sales, selectedPeriod]);
+  }, [sales, products, selectedPeriod]);
 
   // Seller Stats from real sales data
   const sellerStats = useMemo(() => {
     const filtered = filterSalesByPeriod(selectedPeriod);
+    const productByNameMap = new Map();
+    (products || []).forEach((p) => {
+      if (p?.name && p.id !== undefined && p.id !== null) {
+        productByNameMap.set(String(p.name).trim().toLowerCase(), String(p.id).trim());
+      }
+    });
     const sellerMap = {};
     filtered.forEach(s => {
       const seller = s.seller || 'Noma\'lum';
-      if (!sellerMap[seller]) sellerMap[seller] = { salesCount: 0, total: 0, itemsSold: 0 };
+      if (!sellerMap[seller]) sellerMap[seller] = { salesCount: 0, total: 0, itemsSold: 0, productNamesSet: new Set() };
       sellerMap[seller].salesCount += 1;
       sellerMap[seller].total += Number(s.total) || 0;
       sellerMap[seller].itemsSold += Number(s.qty) || 1;
+      const lines = (Array.isArray(s.items) && s.items.length > 0) ? s.items : [s];
+      lines.forEach((it) => {
+        if (!it || it.isBonus) return;
+        const nm = String(it.productName || it.product || it.name || '').trim();
+        const rawPid = it.productId !== undefined && it.productId !== null
+          ? String(it.productId).trim()
+          : (it.product_id !== undefined && it.product_id !== null ? String(it.product_id).trim() : '');
+        const pid = rawPid || (nm ? (productByNameMap.get(nm.toLowerCase()) || '') : '');
+        if (pid) {
+          sellerMap[seller].productNamesSet.add(`id:${pid}`);
+        } else if (nm) {
+          sellerMap[seller].productNamesSet.add(`name:${nm.toLowerCase()}`);
+        }
+      });
     });
     const bgColors = ['bg-blue-600', 'bg-indigo-600', 'bg-emerald-600', 'bg-purple-600', 'bg-amber-600'];
     return Object.entries(sellerMap)
@@ -460,10 +497,12 @@ export const Sales = () => {
         salesCount: data.salesCount,
         total: data.total,
         itemsSold: data.itemsSold,
+        productNamesSet: data.productNamesSet,
+        uniqueProductCount: data.productNamesSet.size,
         initial: name.charAt(0).toUpperCase(),
         bg: bgColors[i % bgColors.length]
       }));
-  }, [sales, selectedPeriod]);
+  }, [sales, products, selectedPeriod]);
 
   return (
     <div className="space-y-6 sm:space-y-8 max-sm:space-y-3 pb-16 max-sm:pb-8 font-sans select-none max-w-[1600px] mx-auto">
@@ -809,7 +848,7 @@ export const Sales = () => {
                 <div className="flex items-center space-x-2.5 max-sm:space-x-2">
                   <span className="w-3 h-3 max-sm:w-2.5 max-sm:h-2.5 rounded-full bg-emerald-500 shrink-0"></span>
                   <div className="min-w-0">
-                    <div className="text-xs max-sm:text-[11px] font-bold text-slate-800 truncate">
+                    <div className="text-xs max-sm:text-[11px] font-bold text-slate-800 sm:truncate max-sm:whitespace-normal max-sm:leading-tight">
                       {t('kpiCash', 'Naqd')} <span className="font-semibold text-slate-600 dark:text-slate-300 tabular-nums">{currentStats.cashSales.toLocaleString()} {t('sum', 'so‘m')}</span>
                     </div>
                     <div className="text-[11px] max-sm:text-[10px] font-bold text-slate-600 dark:text-slate-300">
@@ -821,7 +860,7 @@ export const Sales = () => {
                 <div className="flex items-center space-x-2.5 max-sm:space-x-2">
                   <span className="w-3 h-3 max-sm:w-2.5 max-sm:h-2.5 rounded-full bg-blue-500 shrink-0"></span>
                   <div className="min-w-0">
-                    <div className="text-xs max-sm:text-[11px] font-bold text-slate-800 truncate">
+                    <div className="text-xs max-sm:text-[11px] font-bold text-slate-800 sm:truncate max-sm:whitespace-normal max-sm:leading-tight">
                       {t('kpiCard', 'Karta')} <span className="font-semibold text-slate-600 dark:text-slate-300 tabular-nums">{currentStats.cardSales.toLocaleString()} {t('sum', 'so‘m')}</span>
                     </div>
                     <div className="text-[11px] max-sm:text-[10px] font-bold text-slate-600 dark:text-slate-300">
@@ -833,7 +872,7 @@ export const Sales = () => {
                 <div className="flex items-center space-x-2.5 max-sm:space-x-2" data-testid="sales-payment-transfer-legend">
                   <span className="w-3 h-3 max-sm:w-2.5 max-sm:h-2.5 rounded-full bg-violet-500 shrink-0"></span>
                   <div className="min-w-0">
-                    <div className="text-xs max-sm:text-[11px] font-bold text-slate-800 truncate">
+                    <div className="text-xs max-sm:text-[11px] font-bold text-slate-800 sm:truncate max-sm:whitespace-normal max-sm:leading-tight">
                       Pul o'tkazmasi <span className="font-semibold text-slate-600 dark:text-slate-300 tabular-nums">{currentStats.transferSales.toLocaleString()} {t('sum', 'so‘m')}</span>
                     </div>
                     <div className="text-[11px] max-sm:text-[10px] font-bold text-slate-600 dark:text-slate-300">
@@ -882,18 +921,14 @@ export const Sales = () => {
                         {item.name}
                       </span>
                       <span className="hidden max-sm:block text-[10px] font-bold text-blue-600">
-                        {item.isGramUnitSale || isGramUnit(item.unit)
-                          ? formatGramUnitDualQty(item.qty, item.soldGrams)
-                          : `${item.qty} ${item.unit}`}
+                        {formatTopProductQuantity(item)}
                       </span>
                     </div>
                   </div>
 
                   <div className="flex items-center space-x-6 max-sm:space-x-0 text-right shrink-0">
                     <span className="max-sm:hidden text-xs font-bold text-blue-600 min-w-[60px]">
-                      {item.isGramUnitSale || isGramUnit(item.unit)
-                        ? formatGramUnitDualQty(item.qty, item.soldGrams)
-                        : `${item.qty} ${item.unit}`}
+                      {formatTopProductQuantity(item)}
                     </span>
                     <span className="text-xs sm:text-sm max-sm:text-xs font-black text-slate-900 min-w-[90px] max-sm:min-w-0 tabular-nums">
                       {item.total.toLocaleString()} {t('sum', 'so‘m')}
@@ -939,7 +974,7 @@ export const Sales = () => {
                     </div>
                     <div className="flex items-center justify-between text-[10px] text-slate-500 pt-1 border-t border-slate-200/60">
                       <span>{t('colSalesCount', 'Savdolar')}: <strong className="text-slate-700">{seller.salesCount}</strong></span>
-                      <span>{t('colItemsSold', 'Sotilgan tovarlar')}: <strong className="text-slate-700">{seller.itemsSold} {t('itemsUnit', 'ta')}</strong></span>
+                      <span>{t('colItemsSold', 'Sotilgan tovarlar')}: <strong className="text-slate-700 dark:text-slate-200">{seller.uniqueProductCount > 0 ? `${seller.uniqueProductCount} ta tur` : '—'}</strong></span>
                     </div>
                   </div>
                 ))}
@@ -974,8 +1009,8 @@ export const Sales = () => {
                       <td className="py-3.5 text-right font-black text-slate-900">
                         {seller.total.toLocaleString()} {t('sum', 'so‘m')}
                       </td>
-                      <td className="py-3.5 text-right font-bold text-slate-600">
-                        {seller.itemsSold} {t('itemsUnit', 'ta')}
+                      <td className="py-3.5 text-right font-bold text-slate-600 dark:text-slate-300 max-w-xs">
+                        {seller.uniqueProductCount > 0 ? `${seller.uniqueProductCount} ta tur` : '—'}
                       </td>
                     </tr>
                   ))}

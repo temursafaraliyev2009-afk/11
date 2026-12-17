@@ -5,8 +5,21 @@ import path from 'path';
 import fs from 'fs';
 import { createClient } from '@supabase/supabase-js';
 
-const SUPABASE_URL = 'https://rzrrvodiegjfwtebxxvo.supabase.co';
-const SUPABASE_ANON = 'sb_publishable_hoMnur6vUqLq46wKh5mGpA_dVQ3DnZA';
+const {
+  assertSafeTestEnvironment,
+  parseEnvFile,
+} = await import('./scripts/testSafetyGuard.js');
+const _envTestLocal = parseEnvFile('.env.test.local');
+const SUPABASE_URL = process.env.SAVATCHI_TEST_SUPABASE_URL || _envTestLocal.VITE_SUPABASE_URL || '';
+const SUPABASE_ANON = process.env.SAVATCHI_TEST_SUPABASE_ANON_KEY || _envTestLocal.VITE_SUPABASE_ANON_KEY || '';
+assertSafeTestEnvironment({
+  env: process.env,
+  targetUrl: SUPABASE_URL || 'MISSING_LOCAL_TEST_URL',
+  contextName: 'test_e2e_employee_browser.js',
+});
+if (!SUPABASE_ANON) {
+  throw new Error('[SAFETY BLOCK] test_e2e_employee_browser.js: lokal VITE_SUPABASE_ANON_KEY (.env.test.local) topilmadi.');
+}
 
 async function testWorkflow() {
   console.log('====================================================');

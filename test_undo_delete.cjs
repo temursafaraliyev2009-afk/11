@@ -1,417 +1,566 @@
-// test_undo_delete.cjs — ws moduli bilan CDP test
-// SAVATCHI 5-soniyalik o'chirishni bekor qilish E2E testi
+// test_undo_delete.cjs — ws moduli bilan xavfsiz mahalliy Chrome CDP E2E testi
+// SAVATCHI 5-soniyalik o'chirishni bekor qilish (Undo Delete) testi — faqat lokal test muhiti uchun
 'use strict';
 
-const http = require('http');
-const { exec } = require('child_process');
+const assert = require('node:assert/strict');
+const { execFileSync, spawn } = require('node:child_process');
+const fs = require('node:fs');
+const http = require('node:http');
+const os = require('node:os');
+const path = require('node:path');
 const WebSocket = require('ws');
 
-const CDP_PORT = 9222;
-const BASE_URL = 'http://localhost:3000';
+const CDP_PORT = Number(process.env.TEST_CDP_PORT) || 9222;
+const BASE_URL = (process.env.TEST_BASE_URL || process.env.SAVATCHI_TEST_BASE_URL || 'http://127.0.0.1:5188').replace(/\/+$/, '');
+const CHROME_PATH = process.env.TEST_CHROME_PATH || 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
 
-function httpGet(url) {
+const OWNER_EMAIL = 'owner.audit@savatchi.test';
+const OWNER_PASS = 'AuditPass#2026';
+const STORE_ID = 'audit_store';
+const TEST_PROD_ID = 'prod-undo-cjs-001';
+const TEST_PROD_NAME = 'Undo CJS Olma';
+const TEST_DEBT_ID = 'debt-undo-cjs-001';
+const TEST_DEBT_NAME = 'Farhod Undo Qarzdor';
+
+function parseEnvFile(filePath) {
+  if (!filePath || !fs.existsSync(filePath)) return {};
+  const out = {};
+  for (const line of fs.readFileSync(filePath, 'utf8').split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const eq = trimmed.indexOf('=');
+    if (eq === -1) continue;
+    const key = trimmed.slice(0, eq).trim();
+    let val = trimmed.slice(eq + 1).trim();
+    if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+      val = val.slice(1, -1);
+    }
+    out[key] = val;
+  }
+  return out;
+}
+
+function assertSafeLocalTarget() {
+  let parsed;
+  try {
+    parsed = new URL(BASE_URL);
+  } catch {
+    console.error(`[SAFETY BLOCK] Noto'g'ri TEST_BASE_URL: ${BASE_URL}`);
+    process.exit(1);
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  const port = parsed.port || (parsed.protocol === 'https:' ? '443' : '80');
+  const lowerUrl = BASE_URL.toLowerCase();
+
+  if (lowerUrl.includes('savatchi.uz') || lowerUrl.includes('.supabase.co') || lowerUrl.includes('rzrrvodiegjfwtebxxvo')) {
+    console.error(`[SAFETY BLOCK] Cloud yoki Production URL taqiqlangan: ${BASE_URL}`);
+    process.exit(1);
+  }
+  if (host !== '127.0.0.1' && host !== 'localhost') {
+    console.error(`[SAFETY BLOCK] TEST_BASE_URL faqat localhost/127.0.0.1 bo'lishi shart: ${BASE_URL}`);
+    process.exit(1);
+  }
+  if (port === '3000') {
+    console.error(`[SAFETY BLOCK] Port 3000 Production .env.local dev serveri uchun band. Test rejimida --mode test (masalan http://127.0.0.1:5188) ishlating.`);
+    process.exit(1);
+  }
+
+  const testEnv = parseEnvFile(path.join(__dirname, '.env.test.local'));
+  const supaCandidates = [
+    ['process.env.VITE_SUPABASE_URL', process.env.VITE_SUPABASE_URL],
+    ['process.env.SUPABASE_URL', process.env.SUPABASE_URL],
+    ['.env.test.local VITE_SUPABASE_URL', testEnv.VITE_SUPABASE_URL],
+  ];
+  for (const [label, val] of supaCandidates) {
+    if (!val) continue;
+    const low = String(val).toLowerCase();
+    if (low.includes('rzrrvodiegjfwtebxxvo') || low.includes('.supabase.co') || low.includes('savatchi.uz')) {
+      console.error(`[SAFETY BLOCK] ${label} Production/cloud Supabase ga ishora qilmoqda: ${val}`);
+      process.exit(1);
+    }
+  }
+}
+
+assertSafeLocalTarget();
+
+function psql(sql) {
+  return execFileSync(
+    'docker',
+    ['exec', '-i', 'supabase_db_LOYIHA', 'psql', '-U', 'postgres', '-d', 'postgres', '-t', '-A', '-v', 'ON_ERROR_STOP=1'],
+    { input: sql, encoding: 'utf8' }
+  ).trim();
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function waitFor(fn, timeoutMs = 15000, intervalMs = 200, label = 'condition') {
+  const start = Date.now();
+  let lastErr = null;
+  while (Date.now() - start < timeoutMs) {
+    try {
+      const val = await fn();
+      if (val) return val;
+    } catch (err) {
+      lastErr = err;
+    }
+    await sleep(intervalMs);
+  }
+  throw new Error(`Timeout (${timeoutMs}ms) waiting for ${label}${lastErr ? `: ${lastErr.message}` : ''}`);
+}
+
+function httpGetJson(url) {
   return new Promise((resolve, reject) => {
-    http.get(url, res => {
-      let d = '';
-      res.on('data', c => d += c);
-      res.on('end', () => { try { resolve(JSON.parse(d)); } catch { resolve(d); } });
-    }).on('error', reject);
+    const req = http.get(url, (res) => {
+      let body = '';
+      res.on('data', (chunk) => { body += chunk; });
+      res.on('end', () => {
+        if (res.statusCode && res.statusCode >= 400) {
+          return reject(new Error(`HTTP ${res.statusCode} for ${url}`));
+        }
+        try {
+          resolve(JSON.parse(body));
+        } catch (err) {
+          reject(err);
+        }
+      });
+    });
+    req.setTimeout(2000, () => req.destroy(new Error('HTTP timeout')));
+    req.on('error', reject);
   });
 }
 
-function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
-
 function wrapWS(ws) {
+  let nextId = 1;
   const pending = new Map();
-  ws.on('message', data => {
+  const listeners = new Set();
+
+  ws.on('message', (data) => {
+    let msg;
     try {
-      const msg = JSON.parse(data.toString());
-      if (msg.id && pending.has(msg.id)) {
-        const { res, rej } = pending.get(msg.id);
-        pending.delete(msg.id);
-        if (msg.error) rej(new Error(JSON.stringify(msg.error)));
-        else res(msg.result);
+      msg = JSON.parse(data.toString());
+    } catch {
+      return;
+    }
+    if (msg.id !== undefined && pending.has(msg.id)) {
+      const { res, rej, timer } = pending.get(msg.id);
+      pending.delete(msg.id);
+      clearTimeout(timer);
+      if (msg.error) rej(new Error(msg.error.message || JSON.stringify(msg.error)));
+      else res(msg.result);
+    } else if (msg.method) {
+      for (const fn of listeners) {
+        try { fn(msg); } catch {}
       }
-    } catch {}
+    }
   });
+
+  ws.on('close', () => {
+    for (const { rej, timer } of pending.values()) {
+      clearTimeout(timer);
+      rej(new Error('CDP WebSocket closed'));
+    }
+    pending.clear();
+  });
+
   return {
-    send(method, params) {
+    send(method, params = {}, timeoutMs = 20000) {
+      const id = nextId++;
+      if (!Number.isSafeInteger(id) || id <= 0 || id >= 2147483647) {
+        throw new Error(`Invalid CDP request id: ${id}`);
+      }
       return new Promise((res, rej) => {
-        const id = Date.now() + Math.floor(Math.random() * 1e6);
-        pending.set(id, { res, rej });
-        ws.send(JSON.stringify({ id, method, params: params || {} }));
+        const timer = setTimeout(() => {
+          pending.delete(id);
+          rej(new Error(`CDP timeout (${timeoutMs}ms) on ${method} (id=${id})`));
+        }, timeoutMs);
+        pending.set(id, { res, rej, timer });
+        ws.send(JSON.stringify({ id, method, params }));
       });
     },
-    close() { try { ws.close(); } catch {} }
+    onEvent(fn) {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+    close() {
+      try { ws.close(); } catch {}
+    },
   };
 }
 
-async function connectCDP() {
-  // Try connecting to existing Chrome CDP
-  for (const port of [9222, 9229, 9333, 9488]) {
-    try {
-      const targets = await Promise.race([
-        httpGet(`http://localhost:${port}/json/list`),
-        sleep(1500).then(() => null)
-      ]);
-      if (!targets || !Array.isArray(targets)) continue;
-      const target = targets.find(t => t.type === 'page' && t.webSocketDebuggerUrl) || targets[0];
-      if (!target || !target.webSocketDebuggerUrl) continue;
-      const rawWs = new WebSocket(target.webSocketDebuggerUrl);
-      await new Promise((res, rej) => { rawWs.on('open', res); rawWs.on('error', rej); setTimeout(rej, 3000); });
-      console.log(`✅ Chrome CDP ga ulandi (port: ${port})`);
-      return wrapWS(rawWs);
-    } catch {}
-  }
-  throw new Error('Chrome remote debugging topilmadi. Brauzer --remote-debugging-port bilan ochilmagan.');
-}
-
-async function eval_(cdp, expr) {
-  const r = await cdp.send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
-  return r && r.result ? r.result.value : undefined;
-}
-async function evalJSON(cdp, expr) {
-  const val = await eval_(cdp, `(()=>{try{return JSON.stringify((()=>{ ${expr} })())}catch(e){return JSON.stringify({err:e.message})}})()`);
-  try { return JSON.parse(val); } catch { return {}; }
-}
-
-async function main() {
-  console.log('================================================================');
-  console.log('SAVATCHI — 5 SONIYALIK O\'CHIRISHNI BEKOR QILISH E2E TESTLARI');
-  console.log('================================================================\n');
-
-  const cdp = await connectCDP();
+async function openCDPSession() {
+  let port = CDP_PORT;
+  let spawnedProc = null;
+  let tempDir = null;
+  let targets = null;
 
   try {
-    // ── Navigate ─────────────────────────────────────────────────────────────
-    await cdp.send('Page.navigate', { url: BASE_URL });
-    await sleep(3000);
-
-    const url0 = await eval_(cdp, 'window.location.href');
-    console.log('▶ Joriy URL:', url0);
-
-    // ── Login if needed ───────────────────────────────────────────────────────
-    if (url0 && (url0.includes('/login') || url0.includes('/register'))) {
-      const email = `undo${Date.now()}@test.uz`;
-      await eval_(cdp, `
-        const links = [...document.querySelectorAll('a,button')];
-        const reg = links.find(l=>l.innerText&&l.innerText.includes("Ro'yxat"));
-        if(reg)reg.click();
-      `);
-      await sleep(1000);
-      await eval_(cdp, `
-        function set(el,v){const s=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;s.call(el,v);el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));}
-        const inputs=[...document.querySelectorAll('input')];
-        const name=inputs.find(i=>i.type==='text');const email=inputs.find(i=>i.type==='email');const pass=inputs.filter(i=>i.type==='password');
-        if(name)set(name,'Test Egasi');if(email)set(email,'${email}');if(pass[0])set(pass[0],'TestPass123!');if(pass[1])set(pass[1],'TestPass123!');
-        const f=document.querySelector('form');if(f)f.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
-      `);
-      await sleep(3500);
-    }
-
-    // ── Handle /select-store ─────────────────────────────────────────────────
-    const url1 = await eval_(cdp, 'window.location.href');
-    if (url1 && url1.includes('select-store')) {
-      await eval_(cdp, `
-        const btns=[...document.querySelectorAll('button')];
-        const b=btns.find(b=>b.innerText&&(b.innerText.includes('Yangi')||b.innerText.includes('Oching')));
-        if(b)b.click();
-      `);
-      await sleep(1200);
-      await eval_(cdp, `const s=document.querySelector('button[type="submit"]');if(s)s.click();`);
-      await sleep(2500);
-    }
-
-    // ── Inject test data ─────────────────────────────────────────────────────
-    console.log('▶ Sinov ma\'lumotlari yuklanmoqda...');
-    const inj = await evalJSON(cdp, `
-      const ks=Object.keys(localStorage);
-      const pKey=ks.find(k=>k.match(/_products_|_products$/));
-      const dKey=ks.find(k=>k.match(/_debts_|_debts$/));
-      const eKey=ks.find(k=>k.match(/_employees_|_employees$/));
-      const now=Date.now();
-      if(pKey)localStorage.setItem(pKey,JSON.stringify([
-        {id:'p-undo-1',name:'Olma Qizil 1kg',price:15000,costPrice:10000,stock:40,category:'meva',unit:'kg',status:'Yetarli',createdAt:now},
-        {id:'p-undo-2',name:'Banan 1kg',price:22000,costPrice:16000,stock:30,category:'meva',unit:'kg',status:'Yetarli',createdAt:now}
-      ]));
-      if(dKey)localStorage.setItem(dKey,JSON.stringify([
-        {id:'d-undo-1',name:'Farhod Qarzdor',customerName:'Farhod Qarzdor',phone:'+998905556677',amount:350000,remainingAmount:350000,dueDate:'2026-11-20',isPaid:false,status:'Faol',createdAt:now},
-        {id:'d-undo-2',name:'Dilshod Qarzdor',customerName:'Dilshod Qarzdor',phone:'+998908889900',amount:120000,remainingAmount:120000,dueDate:'2026-11-25',isPaid:false,status:'Faol',createdAt:now}
-      ]));
-      if(eKey)localStorage.setItem(eKey,JSON.stringify([
-        {id:'e-undo-1',accountId:'acc1_'+now,name:'Shoxrux Kassir',email:'sh'+now+'@test.uz',phone:'+998903334455',role:'Kassir',status:'Faol',createdAt:now},
-        {id:'e-undo-2',accountId:'acc2_'+now,name:'Nodir Omborchi',email:'nd'+now+'@test.uz',phone:'+998906667788',role:'Omborchi',status:'Faol',createdAt:now}
-      ]));
-      return {pKey,dKey,eKey};
-    `);
-    console.log('   localStorage kalitlar:', JSON.stringify(inj));
-    if (!inj.pKey) throw new Error('localStorage kalitlari topilmadi. Do\'konga kiring.');
-
-    await cdp.send('Page.reload', {});
-    await sleep(3000);
-
-    // Navigate to Inventory tab
-    await eval_(cdp, `
-      const all=[...document.querySelectorAll('button,a,[role="tab"]')];
-      const btn=all.find(b=>b.innerText&&(b.innerText.includes('Mahsulot')||b.innerText.includes('Inventar')));
-      if(btn)btn.click();
-    `);
-    await sleep(1500);
-
-    const info = await evalJSON(cdp, `
-      const rows=[...document.querySelectorAll('tbody tr')];
-      return {rowCount:rows.length,hasOlma:rows.some(r=>r.innerText.includes('Olma')),url:location.href};
-    `);
-    console.log('   Inventory sahifasi:', JSON.stringify(info));
-
-    // =========================================================================
-    // TEST B — Undo (Bekor qilish)
-    // =========================================================================
-    console.log('\n▶ [TEST B] Mahsulot o\'chirish → Bekor qilish...');
-
-    const b1 = await evalJSON(cdp, `
-      const rows=[...document.querySelectorAll('tbody tr')];
-      const row=rows.find(r=>r.innerText&&r.innerText.includes('Olma'));
-      if(!row)return{ok:false,reason:'Olma qatori topilmadi ('+rows.length+' qator bor)'};
-      const btns=[...row.querySelectorAll('button')];
-      const del=btns.find(b=>/rose|red/i.test(b.className))||btns[btns.length-1];
-      if(!del)return{ok:false,reason:'O\'chirish tugmasi topilmadi'};
-      del.click();return{ok:true};
-    `);
-    console.log('   1. Delete button:', JSON.stringify(b1));
-    if (!b1.ok) throw new Error(b1.reason);
-    await sleep(700);
-
-    const b2 = await evalJSON(cdp, `
-      const modal=document.querySelector('[class*="rounded-3xl"]');
-      if(!modal)return{ok:false,reason:'Modal topilmadi'};
-      const btns=[...modal.querySelectorAll('button')];
-      const del=btns.find(b=>/rose/i.test(b.className))||btns[btns.length-1];
-      if(!del)return{ok:false,reason:'Modal tugma topilmadi'};
-      del.click();return{ok:true,text:del.innerText};
-    `);
-    console.log('   2. Modal confirm:', JSON.stringify(b2));
-    if (!b2.ok) throw new Error(b2.reason);
-    await sleep(700);
-
-    const b3 = await evalJSON(cdp, `
-      const btns=[...document.querySelectorAll('button')];
-      const undoBtn=btns.find(b=>b.innerText&&b.innerText.trim()==='Bekor qilish'&&/blue/i.test(b.className));
-      const ks=Object.keys(localStorage);const pKey=ks.find(k=>k.match(/_products_|_products$/));
-      const saved=JSON.parse(localStorage.getItem(pKey)||'[]');
-      return {hasUndo:!!undoBtn,hasTimer:document.body.innerText.includes('soniya'),inStorage:saved.some(p=>p.id==='p-undo-1')};
-    `);
-    console.log('   3. Undo banner:', JSON.stringify(b3));
-    if (!b3.hasUndo)   throw new Error('Bekor qilish (blue) tugmasi topilmadi!');
-    if (!b3.inStorage) throw new Error('Mahsulot 5s tugamasdan o\'chirildi!');
-    console.log('   ✓ Banner ko\'rindi, baza xavfsiz.');
-
-    await sleep(500);
-    await eval_(cdp, `
-      const btns=[...document.querySelectorAll('button')];
-      const ub=btns.find(b=>b.innerText&&b.innerText.trim()==='Bekor qilish'&&/blue/i.test(b.className));
-      if(ub)ub.click();
-    `);
-    await sleep(800);
-
-    const b5 = await evalJSON(cdp, `
-      const rows=[...document.querySelectorAll('tbody tr')];
-      const ks=Object.keys(localStorage);const pKey=ks.find(k=>k.match(/_products_|_products$/));
-      const saved=JSON.parse(localStorage.getItem(pKey)||'[]');
-      return {inUI:rows.some(r=>r.innerText.includes('Olma')),inStorage:saved.some(p=>p.id==='p-undo-1')};
-    `);
-    console.log('   5. Tiklanish:', JSON.stringify(b5));
-    if (!b5.inUI)      throw new Error('Mahsulot UI ga qaytarilmadi!');
-    if (!b5.inStorage) throw new Error('Mahsulot bazadan o\'chirildi (bekor qilinganda)!');
-    console.log('✅ TEST B PASS\n');
-
-    // =========================================================================
-    // TEST A — 5 soniya kutish
-    // =========================================================================
-    console.log('▶ [TEST A] O\'chirish → 5.5 soniya kutish...');
-    await evalJSON(cdp, `
-      const rows=[...document.querySelectorAll('tbody tr')];
-      const row=rows.find(r=>r.innerText.includes('Olma'));
-      if(row){const bs=[...row.querySelectorAll('button')];const d=bs.find(b=>/rose|red/i.test(b.className))||bs[bs.length-1];if(d)d.click();}
-      return {};
-    `);
-    await sleep(600);
-    await evalJSON(cdp, `
-      const m=document.querySelector('[class*="rounded-3xl"]');
-      if(m){const bs=[...m.querySelectorAll('button')];const d=bs.find(b=>/rose/i.test(b.className))||bs[bs.length-1];if(d)d.click();}
-      return {};
-    `);
-    console.log('   5.5 soniya kutilmoqda...');
-    await sleep(5600);
-
-    const a1 = await evalJSON(cdp, `
-      const ks=Object.keys(localStorage);const pKey=ks.find(k=>k.match(/_products_|_products$/));
-      const saved=JSON.parse(localStorage.getItem(pKey)||'[]');
-      return {deleted:!saved.some(p=>p.id==='p-undo-1'),count:saved.length};
-    `);
-    console.log('   5s keyin:', JSON.stringify(a1));
-    if (!a1.deleted) throw new Error('5s dan keyin mahsulot o\'chirilmadi!');
-    console.log('✅ TEST A PASS\n');
-
-    // =========================================================================
-    // TEST F — Sahifani yangilash (data xavfsizligi)
-    // =========================================================================
-    console.log('▶ [TEST F] O\'chirish jarayonida F5...');
-    await eval_(cdp, `
-      const ks=Object.keys(localStorage);const pKey=ks.find(k=>k.match(/_products_|_products$/));
-      const saved=JSON.parse(localStorage.getItem(pKey)||'[]');
-      if(!saved.some(p=>p.id==='p-undo-1')){saved.unshift({id:'p-undo-1',name:'Olma Qizil 1kg',price:15000,costPrice:10000,stock:40,category:'meva',unit:'kg',status:'Yetarli',createdAt:Date.now()});localStorage.setItem(pKey,JSON.stringify(saved));}
-    `);
-    await cdp.send('Page.reload', {});
-    await sleep(2500);
-    await eval_(cdp, `
-      const all=[...document.querySelectorAll('button,a,[role="tab"]')];
-      const btn=all.find(b=>b.innerText&&(b.innerText.includes('Mahsulot')||b.innerText.includes('Inventar')));
-      if(btn)btn.click();
-    `);
-    await sleep(1500);
-
-    await evalJSON(cdp, `
-      const rows=[...document.querySelectorAll('tbody tr')];const row=rows.find(r=>r.innerText.includes('Olma'));
-      if(row){const bs=[...row.querySelectorAll('button')];const d=bs.find(b=>/rose|red/i.test(b.className))||bs[bs.length-1];if(d)d.click();}
-      return {};
-    `);
-    await sleep(600);
-    await evalJSON(cdp, `
-      const m=document.querySelector('[class*="rounded-3xl"]');
-      if(m){const bs=[...m.querySelectorAll('button')];const d=bs.find(b=>/rose/i.test(b.className))||bs[bs.length-1];if(d)d.click();}
-      return {};
-    `);
-    await sleep(900);
-    await cdp.send('Page.reload', {});
-    await sleep(2500);
-
-    const f1 = await evalJSON(cdp, `
-      const ks=Object.keys(localStorage);const pKey=ks.find(k=>k.match(/_products_|_products$/));
-      const saved=JSON.parse(localStorage.getItem(pKey)||'[]');
-      return {safe:saved.some(p=>p.id==='p-undo-1')};
-    `);
-    console.log('   Reload keyin:', JSON.stringify(f1));
-    if (!f1.safe) throw new Error('Sahifa yangilanganda mahsulot yo\'qoldi!');
-    console.log('✅ TEST F PASS\n');
-
-    // =========================================================================
-    // TEST C — Qarz
-    // =========================================================================
-    console.log('▶ [TEST C] Qarz o\'chirish → Bekor qilish...');
-    await eval_(cdp, `
-      const all=[...document.querySelectorAll('button,a,[role="tab"]')];
-      const btn=all.find(b=>b.innerText&&(b.innerText.includes('Qarz')||b.innerText.includes('Nasiya')));
-      if(btn)btn.click();
-    `);
-    await sleep(1500);
-
-    const c1 = await evalJSON(cdp, `
-      const rows=[...document.querySelectorAll('tr,[class*="rounded-2xl"],[class*="card"]')];
-      const row=rows.find(r=>r.innerText&&r.innerText.includes('Farhod'));
-      if(!row)return{ok:false,reason:'Farhod topilmadi'};
-      const btns=[...row.querySelectorAll('button')];
-      const d=btns.find(b=>/rose|red/i.test(b.className))||btns[btns.length-1];
-      if(!d)return{ok:false};d.click();return{ok:true};
-    `);
-    console.log('   Qarz delete:', JSON.stringify(c1));
-    await sleep(600);
-    await evalJSON(cdp, `
-      const m=document.querySelector('[class*="rounded-3xl"]');
-      if(m){const bs=[...m.querySelectorAll('button')];const d=bs.find(b=>/rose/i.test(b.className))||bs[bs.length-1];if(d)d.click();}
-      return {};
-    `);
-    await sleep(600);
-
-    const c2 = await evalJSON(cdp, `
-      const hasUndo=[...document.querySelectorAll('button')].some(b=>b.innerText&&b.innerText.trim()==='Bekor qilish'&&/blue/i.test(b.className));
-      const ks=Object.keys(localStorage);const dKey=ks.find(k=>k.match(/_debts_|_debts$/));
-      const saved=JSON.parse(localStorage.getItem(dKey)||'[]');
-      return {hasUndo,inStorage:saved.some(d=>d.id==='d-undo-1')};
-    `);
-    console.log('   Qarz undo:', JSON.stringify(c2));
-    let cPass = false;
-    if (c2.hasUndo && c2.inStorage) {
-      await eval_(cdp, `
-        const btns=[...document.querySelectorAll('button')];
-        const ub=btns.find(b=>b.innerText&&b.innerText.trim()==='Bekor qilish'&&/blue/i.test(b.className));
-        if(ub)ub.click();
-      `);
-      await sleep(600);
-      cPass = true;
-      console.log('✅ TEST C PASS\n');
-    } else {
-      console.log('⚠️  TEST C: Qarz undo banner topilmadi\n');
-    }
-
-    // =========================================================================
-    // TEST D — Xodim
-    // =========================================================================
-    console.log('▶ [TEST D] Xodim o\'chirish → Bekor qilish...');
-    await eval_(cdp, `
-      const all=[...document.querySelectorAll('button,a,[role="tab"]')];
-      const btn=all.find(b=>b.innerText&&(b.innerText.includes('Xodim')||b.innerText.includes('Hodim')||b.innerText.includes('Staff')));
-      if(btn)btn.click();
-    `);
-    await sleep(1500);
-
-    const d1 = await evalJSON(cdp, `
-      const rows=[...document.querySelectorAll('tr,[class*="rounded-2xl"],[class*="card"]')];
-      const row=rows.find(r=>r.innerText&&r.innerText.includes('Shoxrux'));
-      if(!row)return{ok:false,reason:'Shoxrux topilmadi'};
-      const btns=[...row.querySelectorAll('button')];
-      const d=btns.find(b=>/rose|red/i.test(b.className))||btns[btns.length-1];
-      if(!d)return{ok:false};d.click();return{ok:true};
-    `);
-    console.log('   Xodim delete:', JSON.stringify(d1));
-    await sleep(600);
-    await evalJSON(cdp, `
-      const m=document.querySelector('[class*="rounded-3xl"]');
-      if(m){const bs=[...m.querySelectorAll('button')];const d=bs.find(b=>/rose/i.test(b.className))||bs[bs.length-1];if(d)d.click();}
-      return {};
-    `);
-    await sleep(600);
-
-    const d2 = await evalJSON(cdp, `
-      const hasUndo=[...document.querySelectorAll('button')].some(b=>b.innerText&&b.innerText.trim()==='Bekor qilish'&&/blue/i.test(b.className));
-      const ks=Object.keys(localStorage);const eKey=ks.find(k=>k.match(/_employees_|_employees$/));
-      const saved=JSON.parse(localStorage.getItem(eKey)||'[]');
-      return {hasUndo,inStorage:saved.some(e=>e.id==='e-undo-1')};
-    `);
-    console.log('   Xodim undo:', JSON.stringify(d2));
-    let dPass = false;
-    if (d2.hasUndo && d2.inStorage) {
-      await eval_(cdp, `
-        const btns=[...document.querySelectorAll('button')];
-        const ub=btns.find(b=>b.innerText&&b.innerText.trim()==='Bekor qilish'&&/blue/i.test(b.className));
-        if(ub)ub.click();
-      `);
-      await sleep(600);
-      dPass = true;
-      console.log('✅ TEST D PASS\n');
-    } else {
-      console.log('⚠️  TEST D: Xodim undo banner topilmadi\n');
-    }
-
-    // =========================================================================
-    // YAKUNIY NATIJALAR
-    // =========================================================================
-    console.log('================================================================');
-    console.log('               YAKUNIY TEST NATIJALARI');
-    console.log('================================================================');
-    console.log('  TEST A ✅  5s kutgach mahsulot avtomatik o\'chirildi');
-    console.log('  TEST B ✅  Mahsulot Bekor qilish ishladi');
-    console.log(`  TEST C ${cPass ? '✅' : '⚠️ '} Qarz Bekor qilish`);
-    console.log(`  TEST D ${dPass ? '✅' : '⚠️ '} Xodim Bekor qilish`);
-    console.log('  TEST F ✅  F5 bosishda ma\'lumot xavfsiz qoldi');
-    console.log('================================================================');
-
-  } finally {
-    cdp.close();
+    targets = await httpGetJson(`http://127.0.0.1:${port}/json/list`);
+  } catch {
+    port = Number(process.env.TEST_SPAWN_CDP_PORT) || 9279;
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'savatchi-undo-cdp-'));
+    spawnedProc = spawn(
+      CHROME_PATH,
+      [
+        '--headless=new',
+        `--remote-debugging-port=${port}`,
+        `--user-data-dir=${tempDir}`,
+        '--no-first-run',
+        '--no-default-browser-check',
+        '--window-size=1280,900',
+        'about:blank',
+      ],
+      { stdio: 'ignore', windowsHide: true }
+    );
+    targets = await waitFor(
+      () => httpGetJson(`http://127.0.0.1:${port}/json/list`).then((t) => (Array.isArray(t) && t.length > 0 ? t : null)),
+      12000,
+      200,
+      `headless Chrome CDP on port ${port}`
+    );
   }
+
+  let wsUrl;
+  let createdTargetId = null;
+
+  if (spawnedProc) {
+    const pageTarget = targets.find((t) => t.type === 'page') || targets[0];
+    wsUrl = pageTarget.webSocketDebuggerUrl;
+  } else {
+    const browserTarget = targets.find((t) => t.type === 'page') || targets[0];
+    const wsBrowser = new WebSocket(browserTarget.webSocketDebuggerUrl);
+    await new Promise((res, rej) => { wsBrowser.once('open', res); wsBrowser.once('error', rej); });
+    const browserCdp = wrapWS(wsBrowser);
+    const created = await browserCdp.send('Target.createTarget', { url: 'about:blank' });
+    createdTargetId = created.targetId;
+    browserCdp.close();
+
+    const updated = await httpGetJson(`http://127.0.0.1:${port}/json/list`);
+    const fresh = updated.find((t) => t.id === createdTargetId);
+    assert.ok(fresh && fresh.webSocketDebuggerUrl, 'Created CDP page target');
+    wsUrl = fresh.webSocketDebuggerUrl;
+  }
+
+  const ws = new WebSocket(wsUrl);
+  await new Promise((res, rej) => { ws.once('open', res); ws.once('error', rej); });
+  const cdp = wrapWS(ws);
+
+  const prodRequests = [];
+  const localRequests = [];
+  const pageErrors = [];
+
+  cdp.onEvent(async (msg) => {
+    if (msg.method === 'Fetch.requestPaused') {
+      const reqUrl = msg.params?.request?.url || '';
+      const low = reqUrl.toLowerCase();
+      if (low.includes('supabase.co') || low.includes('rzrrvodiegjfwtebxxvo') || low.includes('savatchi.uz')) {
+        prodRequests.push(reqUrl);
+        await cdp.send('Fetch.failRequest', { requestId: msg.params.requestId, errorReason: 'Aborted' }).catch(() => {});
+      } else {
+        await cdp.send('Fetch.continueRequest', { requestId: msg.params.requestId }).catch(() => {});
+      }
+    } else if (msg.method === 'Network.responseReceived') {
+      const reqUrl = msg.params?.response?.url || '';
+      if (reqUrl.includes('127.0.0.1:54321') || reqUrl.includes('localhost:54321')) {
+        localRequests.push({ url: reqUrl, status: msg.params.response.status });
+      }
+    } else if (msg.method === 'Runtime.exceptionThrown') {
+      pageErrors.push(msg.params?.exceptionDetails?.exception?.description || msg.params?.exceptionDetails?.text || 'Runtime error');
+    }
+  });
+
+  await cdp.send('Page.enable');
+  await cdp.send('Runtime.enable');
+  await cdp.send('Network.enable');
+  await cdp.send('Fetch.enable', {
+    patterns: [
+      { urlPattern: '*supabase.co*' },
+      { urlPattern: '*rzrrvodiegjfwtebxxvo*' },
+      { urlPattern: '*savatchi.uz*' },
+    ],
+  });
+
+  const evalJs = async (expression) => {
+    const res = await cdp.send('Runtime.evaluate', {
+      expression,
+      returnByValue: true,
+      awaitPromise: true,
+    });
+    if (res.exceptionDetails) {
+      throw new Error(`Page eval error: ${res.exceptionDetails.exception?.description || res.exceptionDetails.text}`);
+    }
+    return res.result?.value;
+  };
+
+  const cleanup = async () => {
+    if (createdTargetId && !spawnedProc) {
+      await cdp.send('Target.closeTarget', { targetId: createdTargetId }).catch(() => {});
+    }
+    cdp.close();
+    if (spawnedProc) {
+      try { spawnedProc.kill('SIGKILL'); } catch {}
+    }
+    if (tempDir) {
+      try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch {}
+    }
+  };
+
+  return { cdp, evalJs, prodRequests, localRequests, pageErrors, cleanup };
 }
 
-main().catch(err => {
-  console.error('\n❌ TEST XATOSI:', err.message);
+function seedLocalTestRecords() {
+  const ownerId = psql(`SELECT id FROM auth.users WHERE email = '${OWNER_EMAIL}' LIMIT 1;`);
+  assert.ok(ownerId, `Lokal test owner (${OWNER_EMAIL}) topilmadi`);
+  psql(`
+    UPDATE public.profiles SET active_store_id = '${STORE_ID}' WHERE id = '${ownerId}'::uuid;
+
+    INSERT INTO public.products (store_id, id, name, category, unit, price, cost_price, stock, status, store_type, metadata)
+    VALUES ('${STORE_ID}', '${TEST_PROD_ID}', '${TEST_PROD_NAME}', 'Meva', 'kg', 12000, 8000, 25, 'Yetarli', 'food', '{"emoji":"🍏"}'::jsonb)
+    ON CONFLICT (store_id, id) DO UPDATE SET name = EXCLUDED.name, stock = 25, status = 'Yetarli';
+
+    INSERT INTO public.debts (store_id, id, name, phone, amount, original_amount, paid_amount, is_paid, status, note)
+    VALUES ('${STORE_ID}', '${TEST_DEBT_ID}', '${TEST_DEBT_NAME}', '+998901112233', 350000, 350000, 0, false, 'Kutilmoqda', 'Undo CJS test qarzi')
+    ON CONFLICT (store_id, id) DO UPDATE SET name = EXCLUDED.name, amount = 350000, original_amount = 350000, paid_amount = 0, is_paid = false, status = 'Kutilmoqda';
+  `);
+}
+
+function cleanupLocalTestRecords() {
+  try {
+    psql(`
+      DELETE FROM public.products WHERE store_id = '${STORE_ID}' AND id = '${TEST_PROD_ID}';
+      DELETE FROM public.debts WHERE store_id = '${STORE_ID}' AND id = '${TEST_DEBT_ID}';
+    `);
+  } catch {}
+}
+
+async function runTests() {
+  console.log('=== SAVATCHI UNDO DELETE REAL CHROME CDP TEST ===');
+  console.log(`Target URL: ${BASE_URL}`);
+  seedLocalTestRecords();
+
+  const session = await openCDPSession();
+  const { cdp, evalJs, prodRequests, localRequests, pageErrors, cleanup } = session;
+
+  let passed = 0;
+  let failed = 0;
+
+  try {
+    // Login via real UI
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/login` });
+    await waitFor(() => evalJs(`!!document.querySelector('input[type="email"]')`), 15000, 200, 'login form');
+    await evalJs(`(() => {
+      const set = (el, v) => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, v);
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+      set(document.querySelector('input[type="email"]'), ${JSON.stringify(OWNER_EMAIL)});
+      set(document.querySelector('input[type="password"]'), ${JSON.stringify(OWNER_PASS)});
+      document.querySelector('form button[type="submit"]').click();
+    })()`);
+
+    await waitFor(
+      () => evalJs(`location.pathname.includes('/dashboard') || location.pathname.includes('/select-store')`),
+      15000,
+      250,
+      'post-login navigation'
+    );
+
+    if (await evalJs(`location.pathname.includes('/select-store')`)) {
+      await waitFor(
+        () => evalJs(`location.pathname.includes('/dashboard') || [...document.querySelectorAll('button')].some(b => b.textContent.includes('Do‘konga o‘tish'))`),
+        12000,
+        200,
+        'select-store cards'
+      );
+      if (await evalJs(`location.pathname.includes('/select-store')`)) {
+        await evalJs(`(() => {
+          const btns = [...document.querySelectorAll('button')].filter(b => b.textContent.includes('Do‘konga o‘tish'));
+          const pick = btns.find(b => b.closest('div.rounded-3xl, div.border')?.textContent?.includes('Audit Market')) || btns[0];
+          if (pick) pick.click();
+        })()`);
+        await waitFor(() => evalJs(`location.pathname.includes('/dashboard')`), 15000, 250, 'dashboard redirect');
+      }
+    }
+
+    // TEST 1: Product Undo within 5s + F5 DB retention
+    try {
+      await evalJs(`location.href = '${BASE_URL}/dashboard?tab=inventory'`);
+      await waitFor(
+        () => evalJs(`[...document.querySelectorAll('tbody tr')].some(r => r.textContent.includes(${JSON.stringify(TEST_PROD_NAME)}) && r.querySelectorAll('button').length > 0)`),
+        15000,
+        250,
+        'Inventory row for Undo product'
+      );
+      await sleep(300);
+
+      await evalJs(`(() => {
+        const row = [...document.querySelectorAll('tbody tr')].find(r => r.textContent.includes(${JSON.stringify(TEST_PROD_NAME)}));
+        const btns = [...row.querySelectorAll('button')];
+        btns[btns.length - 1].click();
+      })()`);
+
+      await waitFor(
+        () => evalJs(`[...document.querySelectorAll('.fixed.inset-0 button')].some(b => /O‘chirish|Ha, o'chirish/.test(b.textContent))`),
+        6000,
+        150,
+        'Product delete modal'
+      );
+      await evalJs(`(() => {
+        const modalBtns = [...document.querySelectorAll('.fixed.inset-0 button')];
+        const del = modalBtns.find(b => /O‘chirish|Ha, o'chirish/.test(b.textContent) && /rose|red/i.test(b.className)) || modalBtns[modalBtns.length - 1];
+        del.click();
+      })()`);
+
+      await waitFor(
+        () => evalJs(`[...document.querySelectorAll('button')].some(b => b.textContent.trim() === 'Bekor qilish' && /blue/i.test(b.className))`),
+        6000,
+        150,
+        '5s Undo toast Bekor qilish button (Product)'
+      );
+      await evalJs(`[...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Bekor qilish' && /blue/i.test(b.className)).click()`);
+      await sleep(800);
+
+      await cdp.send('Page.reload');
+      await waitFor(
+        () => evalJs(`[...document.querySelectorAll('tbody tr')].some(r => r.textContent.includes(${JSON.stringify(TEST_PROD_NAME)}))`),
+        15000,
+        250,
+        'Restored product row after F5'
+      );
+      const dbCount = psql(`SELECT count(*) FROM public.products WHERE store_id = '${STORE_ID}' AND id = '${TEST_PROD_ID}';`);
+      assert.equal(dbCount, '1', 'DB product count must stay 1 after Undo + F5');
+      console.log('PASS [TEST 1]: Product delete -> Undo (Bekor qilish) -> F5 retains UI row and DB row (1)');
+      passed++;
+    } catch (err) {
+      console.error('FAIL [TEST 1]:', err.message);
+      failed++;
+    }
+
+    // TEST 2: Product Delete 5s expiry -> DB delete + F5 stays deleted
+    try {
+      await waitFor(
+        () => evalJs(`[...document.querySelectorAll('tbody tr')].some(r => r.textContent.includes(${JSON.stringify(TEST_PROD_NAME)}) && r.querySelectorAll('button').length > 0)`),
+        10000,
+        200,
+        'Inventory row before 5s expiry delete'
+      );
+      await evalJs(`(() => {
+        const row = [...document.querySelectorAll('tbody tr')].find(r => r.textContent.includes(${JSON.stringify(TEST_PROD_NAME)}));
+        const btns = [...row.querySelectorAll('button')];
+        btns[btns.length - 1].click();
+      })()`);
+
+      await waitFor(
+        () => evalJs(`[...document.querySelectorAll('.fixed.inset-0 button')].length > 0`),
+        6000,
+        150,
+        'Second product delete modal'
+      );
+      await evalJs(`(() => {
+        const modalBtns = [...document.querySelectorAll('.fixed.inset-0 button')];
+        const del = modalBtns.find(b => /O‘chirish|Ha, o'chirish/.test(b.textContent) && /rose|red/i.test(b.className)) || modalBtns[modalBtns.length - 1];
+        del.click();
+      })()`);
+
+      await waitFor(
+        () => evalJs(`[...document.querySelectorAll('button')].some(b => b.textContent.trim() === 'Bekor qilish' && /blue/i.test(b.className))`),
+        6000,
+        150,
+        '5s Undo toast before expiry'
+      );
+      await sleep(5900);
+
+      await waitFor(
+        () => psql(`SELECT count(*) FROM public.products WHERE store_id = '${STORE_ID}' AND id = '${TEST_PROD_ID}';`) === '0',
+        10000,
+        250,
+        'DB product deletion after 5s expiry'
+      );
+      await cdp.send('Page.reload');
+      await waitFor(
+        () => evalJs(`document.querySelectorAll('tbody tr').length > 0 && !document.body.innerText.includes(${JSON.stringify(TEST_PROD_NAME)})`),
+        15000,
+        250,
+        'Deleted product remains absent after F5'
+      );
+      console.log('PASS [TEST 2]: Product delete -> 5.9s expiry -> DB committed deletion (0) + F5 stays deleted');
+      passed++;
+    } catch (err) {
+      console.error('FAIL [TEST 2]:', err.message);
+      failed++;
+    }
+
+    // TEST 3: Debts Undo within 5s + F5 DB retention
+    try {
+      await evalJs(`location.href = '${BASE_URL}/dashboard?tab=debtors'`);
+      await waitFor(
+        () => evalJs(`document.body.innerText.includes(${JSON.stringify(TEST_DEBT_NAME)})`),
+        15000,
+        250,
+        'Debt row visible on Qarzlar page'
+      );
+      await sleep(300);
+
+      const clickedDebtDelete = await evalJs(`(() => {
+        const els = [...document.querySelectorAll('tr, div.rounded-2xl, div.rounded-xl')];
+        const card = els.find(el => el.textContent.includes(${JSON.stringify(TEST_DEBT_NAME)}) && el.querySelector('button[title*="chirish"]'));
+        if (!card) return false;
+        card.querySelector('button[title*="chirish"]').click();
+        return true;
+      })()`);
+      assert.equal(clickedDebtDelete, true, 'Debt delete button clicked');
+
+      await waitFor(
+        () => evalJs(`[...document.querySelectorAll('.fixed.inset-0 button')].some(b => /O‘chirish/.test(b.textContent))`),
+        6000,
+        150,
+        'Debt delete confirmation modal'
+      );
+      await evalJs(`(() => {
+        const modalBtns = [...document.querySelectorAll('.fixed.inset-0 button')];
+        const del = modalBtns.find(b => /O‘chirish/.test(b.textContent) && /rose|red/i.test(b.className)) || modalBtns[modalBtns.length - 1];
+        del.click();
+      })()`);
+
+      await waitFor(
+        () => evalJs(`[...document.querySelectorAll('button')].some(b => b.textContent.trim() === 'Bekor qilish' && /blue/i.test(b.className))`),
+        6000,
+        150,
+        '5s Undo toast Bekor qilish button (Debt)'
+      );
+      await evalJs(`[...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Bekor qilish' && /blue/i.test(b.className)).click()`);
+      await sleep(800);
+
+      await cdp.send('Page.reload');
+      await waitFor(
+        () => evalJs(`document.body.innerText.includes(${JSON.stringify(TEST_DEBT_NAME)})`),
+        15000,
+        250,
+        'Restored debt visible after F5'
+      );
+      const debtDbCount = psql(`SELECT count(*) FROM public.debts WHERE store_id = '${STORE_ID}' AND id = '${TEST_DEBT_ID}';`);
+      assert.equal(debtDbCount, '1', 'DB debt count must stay 1 after Undo + F5');
+      console.log('PASS [TEST 3]: Debt delete -> Undo (Bekor qilish) -> F5 retains UI record and DB row (1)');
+      passed++;
+    } catch (err) {
+      console.error('FAIL [TEST 3]:', err.message);
+      failed++;
+    }
+
+    assert.equal(prodRequests.length, 0, `Zero Production Supabase requests allowed, got: ${prodRequests.join(', ')}`);
+    assert.ok(localRequests.length > 0, 'Expected real traffic against local Supabase 127.0.0.1:54321');
+    console.log(`PASS [SAFETY]: blockedProdRequests=0, localSupabaseResponses=${localRequests.length}, pageErrors=${pageErrors.length}`);
+  } finally {
+    await cleanup();
+    cleanupLocalTestRecords();
+  }
+
+  console.log(`\nNATIJA: ${passed} PASS, ${failed} FAIL`);
+  process.exit(failed > 0 ? 1 : 0);
+}
+
+runTests().catch((err) => {
+  console.error('Fatal test_undo_delete error:', err);
+  cleanupLocalTestRecords();
   process.exit(1);
 });

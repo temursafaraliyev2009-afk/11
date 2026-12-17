@@ -691,4 +691,11 @@ html[data-theme='twilight'] .btn-segment-active {
     margin-top: auto;
     margin-bottom: auto;
   }
+
+  .sv-quick-actions-grid > button:last-child .truncate {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    line-height: 1.2;
+  }
 }

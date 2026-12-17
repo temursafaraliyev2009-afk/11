@@ -19,7 +19,8 @@ import {
   resolveProductUnitWeightGrams,
   parseGramUnitWeightInput,
   formatDecimalCommaUZ,
-  formatGramUnitStockLines
+  formatGramUnitStockLines,
+  splitGramUnitStockParts
 } from '../utils/weightUtils';
 
 export const InventoryPage = () => {

@@ -197,7 +197,12 @@ export function getProductTotalGrams(stockOrProduct, unitWeightOverride) {
     }
   }
   if (!Number.isFinite(stockNum) || stockNum <= 0) return 0;
-  return Math.max(0, Math.round(stockNum * unitW * 1000) / 1000);
+  const rawDerived = Math.max(0, Math.round(stockNum * unitW * 1000) / 1000);
+  const nearestInt = Math.round(rawDerived);
+  if (Math.abs(rawDerived - nearestInt) <= 0.015) {
+    return nearestInt;
+  }
+  return rawDerived;
 }
 
 export function applyGramUnitStockDelta(product, deltaGrams) {
@@ -352,6 +357,29 @@ export function formatGramUnitStockLines(stockOrProduct, unitWeightOverride) {
   return {
     ...parts,
     lines
+  };
+}
+
+/**
+ * Butun dona va qo'shimcha ortib qolgan gramm qismlaridan gramm mahsuloti qoldig'ini
+ * (stockGrams va stock dona ekvivalentini) aniqlikni yo'qotmasdan yig'adi.
+ */
+export function composeGramUnitStockFromParts(wholeUnitsInput, remainderGramsInput, unitWeightInput) {
+  const unitW = resolveProductUnitWeightGrams(unitWeightInput);
+  const wholeUnits = Math.max(0, Math.trunc(Number(wholeUnitsInput) || 0));
+  const rawRemainder = Number(remainderGramsInput);
+  const remainderGrams = Number.isFinite(rawRemainder) && rawRemainder > 0
+    ? Math.round(rawRemainder * 1000) / 1000
+    : 0;
+  const totalGrams = Math.max(0, Math.round((wholeUnits * unitW + remainderGrams) * 1000) / 1000);
+  const stock = unitW > 0 ? gramsToGramUnitDona(totalGrams, unitW) : 0;
+  return {
+    wholeUnits,
+    remainderGrams,
+    totalGrams,
+    stockGrams: totalGrams,
+    stock,
+    unitWeightGrams: unitW
   };
 }
 

@@ -71,6 +71,8 @@ import {
   removeOutboxOp,
   markOutboxOpAttempt,
   isRetryableCloudError,
+  isInsufficientStockCloudError,
+  rollbackRejectedSaleState,
   readOutboxQueue,
   getPendingOutboxCount,
   reconcileEntityWithCloud,
@@ -1186,7 +1188,7 @@ export const StoreProvider = ({ children }) => {
       }
       localStorage.setItem(meta.legacy + sId, payload);
       if (entity === 'employees') {
-        saveStoreEmployeesToStorage(sId, list);
+        saveStoreEmployeesToStorage(sId, list, { silent: true });
       }
       if (!skipBroadcast && meta.broadcast) {
         broadcastStoreEntityUpdate(entity, sId);
@@ -1476,7 +1478,7 @@ export const StoreProvider = ({ children }) => {
       return { flushed: 0, remaining: 0, targetResult: targetOpId ? { synced: true, queued: false } : null };
     }
 
-    if (flushLockRef.current) {
+    while (flushLockRef.current) {
       try { await flushLockRef.current; } catch (e) {}
     }
 
@@ -1498,7 +1500,33 @@ export const StoreProvider = ({ children }) => {
           const retryable = isRetryableCloudError(err);
           markOutboxOpAttempt(uid, op.opId, err?.message || String(err), !retryable);
           if (!retryable) {
-            if (!silent) {
+            const isOversell = op.entity === 'sales' && op.action === 'upsert' && isInsufficientStockCloudError(err);
+            if (isOversell && op.payload?.record) {
+              const { nextSales, nextProducts } = rollbackRejectedSaleState(
+                op.payload.record,
+                salesRef.current || [],
+                productsRef.current || []
+              );
+              setAndPersistEntity('sales', nextSales);
+              setAndPersistEntity('products', nextProducts);
+              notifySyncEvent('error', {
+                entity: op.entity,
+                action: op.action,
+                id: op.recordId,
+                message: err?.message || 'Omborda yetarli qoldiq qolmagani uchun oflayn savdo server tomonidan rad etildi va bekor qilindi.'
+              });
+              // Serverdagi haqiqiy qoldiq bilan qayta moslashtirish
+              loadStoreData(op.storeId).then((cloudData) => {
+                if (cloudData && Array.isArray(cloudData.products) && activeUserIdRef.current === uid) {
+                  setAndPersistEntity('products', prev => reconcileEntityWithCloud(
+                    'products',
+                    prev,
+                    cloudData.products,
+                    { userId: uid, storeId: op.storeId }
+                  ));
+                }
+              }).catch(() => {});
+            } else if (!silent) {
               notifySyncEvent('error', { entity: op.entity, action: op.action, id: op.recordId, message: err?.message });
             }
             if (op.opId === targetOpId) {
@@ -1774,7 +1802,7 @@ export const StoreProvider = ({ children }) => {
 
               employeesRef.current = sanitizedCloud;
               setEmployees(sanitizedCloud);
-              saveStoreEmployeesToStorage(sId, sanitizedCloud);
+              saveStoreEmployeesToStorage(sId, sanitizedCloud, { silent: true });
               try {
                 localStorage.setItem(getEmployeesKey(ownerForEmployees, sId), JSON.stringify(sanitizedCloud));
               } catch (e) {}
@@ -1857,7 +1885,7 @@ export const StoreProvider = ({ children }) => {
       loadedStoreIdRef.current = sId;
       pendingHydrationRef.current = null;
     }
-  }, [currentStore?.id, currentUserId]);
+  }, [currentStore?.id, currentStore?.ownerId, currentStore?.type, currentUserId, authUser?.isOfflineFallback, flushOutboxQueue, hasValidCloudJwtSession, verifyStoreMembershipInCloud, writeEntityToStorage]);
 
   // ── SUPABASE REALTIME: Store ma'lumotlariga obuna bo'lish ───────────────────
   useEffect(() => {
@@ -1962,7 +1990,11 @@ export const StoreProvider = ({ children }) => {
         try {
           const ownerIdHint = currentStore?.ownerId || null;
           const syncd = syncStoreEmployeesWithAcceptedInvitations(currentStore.id, ownerIdHint);
-          setEmployees(sanitizeStoreEmployees(syncd, currentStore.ownerId, currentStore.ownerEmail));
+          const nextSanitized = sanitizeStoreEmployees(syncd, currentStore.ownerId, currentStore.ownerEmail);
+          if (JSON.stringify(employeesRef.current || []) !== JSON.stringify(nextSanitized)) {
+            employeesRef.current = nextSanitized;
+            setEmployees(nextSanitized);
+          }
         } catch (err) {}
       }
     };
@@ -2185,12 +2217,18 @@ export const StoreProvider = ({ children }) => {
         localStorage.setItem(getUserStoresKey(currentUserId), JSON.stringify(updated));
       }
     }
-    loadedStoreIdRef.current = null;
-    hydratedScopeRef.current = null;
-    pendingHydrationRef.current = null;
-    salesHydratedScopeRef.current = null;
-    salesPendingLoadRef.current = null;
-    entityPendingLoadRef.current = { scope: null, loaded: {} };
+    const isSameActiveStore =
+      activeStoreIdRef.current === target.id &&
+      selectedStoreIdRef.current === target.id &&
+      loadedStoreIdRef.current === target.id;
+    if (!isSameActiveStore) {
+      loadedStoreIdRef.current = null;
+      hydratedScopeRef.current = null;
+      pendingHydrationRef.current = null;
+      salesHydratedScopeRef.current = null;
+      salesPendingLoadRef.current = null;
+      entityPendingLoadRef.current = { scope: null, loaded: {} };
+    }
     selectedStoreIdRef.current = target.id;
     activeStoreIdRef.current = target.id;
     setSelectedStoreId(target.id);
@@ -2584,12 +2622,27 @@ export const StoreProvider = ({ children }) => {
     const diffInfo = buildProductDiffDetails(target, updatedTarget, reason);
 
     const oldStock = roundStockQty(Number(target.stock) || 0);
+    const prevTotalGrams = isGramUnit(updatedTarget.unit)
+      ? getProductTotalGrams(target, updatedTarget.unitWeightGrams)
+      : 0;
+    const hasExplicitStockGrams =
+      isGramUnit(updatedTarget.unit) &&
+      'stockGrams' in updates &&
+      updates.stockGrams !== undefined &&
+      updates.stockGrams !== null &&
+      Number.isFinite(Number(updates.stockGrams));
+    const explicitNextGrams = hasExplicitStockGrams
+      ? Math.max(0, Math.round(Number(updates.stockGrams) * 1000) / 1000)
+      : null;
+
     const hasEditedStock =
       'stock' in updates &&
       updates.stock !== undefined &&
       updates.stock !== '' &&
       Number.isFinite(Number(updates.stock)) &&
-      roundStockQty(Number(updates.stock)) !== oldStock;
+      (isGramUnit(updatedTarget.unit) && explicitNextGrams !== null
+        ? Math.abs(explicitNextGrams - prevTotalGrams) > 0.0005
+        : roundStockQty(Number(updates.stock)) !== oldStock);
     const stockDelta = hasEditedStock ? Number((roundStockQty(Number(updates.stock)) - oldStock).toFixed(6)) : 0;
 
     if (isGramUnit(updatedTarget.unit)) {
@@ -2597,10 +2650,12 @@ export const StoreProvider = ({ children }) => {
       const unitWeightChanged =
         'unitWeightGrams' in updates &&
         resolveProductUnitWeightGrams(target.unitWeightGrams) !== updatedTarget.unitWeightGrams;
-      if (hasEditedStock || unitWeightChanged || target.stockGrams === undefined || target.stockGrams === null) {
+      if (explicitNextGrams !== null) {
+        updatedTarget.stockGrams = explicitNextGrams;
+      } else if (hasEditedStock || unitWeightChanged || target.stockGrams === undefined || target.stockGrams === null) {
         updatedTarget.stockGrams = Math.max(0, Math.round(nextStockNum * updatedTarget.unitWeightGrams * 1000) / 1000);
       } else {
-        updatedTarget.stockGrams = getProductTotalGrams(target, updatedTarget.unitWeightGrams);
+        updatedTarget.stockGrams = prevTotalGrams;
       }
     } else {
       delete updatedTarget.stockGrams;
@@ -2609,7 +2664,7 @@ export const StoreProvider = ({ children }) => {
     setAndPersistEntity('products', curList.map(p => (p.id === id ? updatedTarget : p)));
 
     const stockDeltaGrams = isGramUnit(updatedTarget.unit) && hasEditedStock
-      ? Number((updatedTarget.stockGrams - getProductTotalGrams(target, updatedTarget.unitWeightGrams)).toFixed(3))
+      ? Number((updatedTarget.stockGrams - prevTotalGrams).toFixed(3))
       : 0;
     const upsertPayload = {
       record: updatedTarget,
@@ -2881,7 +2936,7 @@ export const StoreProvider = ({ children }) => {
         }
       }
     } else if (saleData.productId && !saleData.isDebtCollection) {
-      const qty = Number(saleData.qty) !== undefined ? Number(saleData.qty) : 1;
+      const qty = (saleData.qty !== undefined && saleData.qty !== null && Number.isFinite(Number(saleData.qty))) ? Number(saleData.qty) : 1;
       stockDeltaMap.set(saleData.productId, qty);
       if (saleData.isGramUnitSale && Number(saleData.soldGrams) > 0) {
         gramDeltaMap.set(saleData.productId, Math.round(Number(saleData.soldGrams) * 1000) / 1000);
@@ -2924,7 +2979,7 @@ export const StoreProvider = ({ children }) => {
     const agreedTotalValue = hasAgreedTotal ? Math.floor(Number(saleData.agreedTotal)) : null;
 
     let summaryProduct = saleData.productName || saleData.product;
-    let summaryQty = Number(saleData.qty) !== undefined ? Number(saleData.qty) : 1;
+    let summaryQty = (saleData.qty !== undefined && saleData.qty !== null && Number.isFinite(Number(saleData.qty))) ? Number(saleData.qty) : 1;
     let summaryUnit = saleData.unit || 'dona';
     let summaryPrice = Number(saleData.price) || 0;
     let autoTotal = saleData.autoTotal !== undefined ? Number(saleData.autoTotal) : (saleData.total !== undefined ? Number(saleData.total) : (summaryQty * summaryPrice));
@@ -4456,10 +4511,23 @@ export const StoreProvider = ({ children }) => {
 
     // Ombordan band qilish (ijaraga ketgan miqdor zaxiradan atomik kamaytiriladi)
     const oldStock = Number(targetProduct.stock) || 0;
-    const newStock = Math.max(0, oldStock - requestedQty);
+    const isTargetGram = isGramUnit(targetProduct.unit);
+    const gramApplied = isTargetGram
+      ? applyGramUnitStockDelta(targetProduct, -(requestedQty * resolveProductUnitWeightGrams(targetProduct)))
+      : null;
+    const newStock = isTargetGram ? gramApplied.newStock : Math.max(0, oldStock - requestedQty);
+    const nextStockGrams = isTargetGram ? gramApplied.newGrams : undefined;
     const prodStatus = resolveProductStatus({ ...targetProduct, stock: newStock }, targetProduct.storeType || targetStore?.type || storeType);
     const nextProducts = latestProducts.map(p =>
-      p.id === targetProduct.id ? { ...p, stock: newStock, status: prodStatus, updatedAt: nowIso } : p
+      p.id === targetProduct.id
+        ? {
+            ...p,
+            stock: newStock,
+            ...(isTargetGram ? { stockGrams: nextStockGrams } : {}),
+            status: prodStatus,
+            updatedAt: nowIso
+          }
+        : p
     );
     setAndPersistEntity('products', nextProducts);
     setAndPersistEntity('rentals', prev => [newRental, ...prev]);
@@ -4474,6 +4542,10 @@ export const StoreProvider = ({ children }) => {
         stockUpdates: [{
           id: targetProduct.id,
           delta: -requestedQty,
+          ...(isTargetGram ? {
+            deltaGrams: -(Math.round(requestedQty * resolveProductUnitWeightGrams(targetProduct) * 1000) / 1000),
+            newStockGrams: nextStockGrams
+          } : {}),
           newStock,
           status: prodStatus,
           storeType: targetProduct.storeType || targetStore?.type || storeType,
@@ -4533,14 +4605,31 @@ export const StoreProvider = ({ children }) => {
     if (newStatus === 'Qaytarilgan' && oldStatus !== 'Qaytarilgan') {
       if (targetProduct) {
         const oldStock = Number(targetProduct.stock) || 0;
-        const newStock = Math.max(0, oldStock + (Number(rental.qty) || 0));
+        const addRentalQty = Number(rental.qty) || 0;
+        const isTargetGram = isGramUnit(targetProduct.unit);
+        const gramApplied = isTargetGram
+          ? applyGramUnitStockDelta(targetProduct, addRentalQty * resolveProductUnitWeightGrams(targetProduct))
+          : null;
+        const newStock = isTargetGram ? gramApplied.newStock : Math.max(0, oldStock + addRentalQty);
         const prodStatus = resolveProductStatus({ ...targetProduct, stock: newStock }, targetProduct.storeType || currentStoreRef.current?.type || storeType);
         setAndPersistEntity('products', latestProducts.map(p =>
-          p.id === targetProduct.id ? { ...p, stock: newStock, status: prodStatus, updatedAt: nowIso } : p
+          p.id === targetProduct.id
+            ? {
+                ...p,
+                stock: newStock,
+                ...(isTargetGram ? { stockGrams: gramApplied.newGrams } : {}),
+                status: prodStatus,
+                updatedAt: nowIso
+              }
+            : p
         ));
         stockUpdates.push({
           id: targetProduct.id,
           delta: Number(rental.qty) || 0,
+          ...(isTargetGram ? {
+            deltaGrams: Math.round(addRentalQty * resolveProductUnitWeightGrams(targetProduct) * 1000) / 1000,
+            newStockGrams: gramApplied.newGrams
+          } : {}),
           newStock,
           status: prodStatus,
           storeType: targetProduct.storeType || currentStoreRef.current?.type || storeType,
@@ -4560,15 +4649,32 @@ export const StoreProvider = ({ children }) => {
         throw new Error(`Omborda yetarli mahsulot mavjud emas! (Mavjud: ${targetProduct?.stock || 0})`);
       }
       const oldStock = Number(targetProduct.stock) || 0;
-      const newStock = Math.max(0, oldStock - (Number(rental.qty) || 0));
+      const reopenQty = Number(rental.qty) || 0;
+      const isTargetGram = isGramUnit(targetProduct.unit);
+      const gramApplied = isTargetGram
+        ? applyGramUnitStockDelta(targetProduct, -(reopenQty * resolveProductUnitWeightGrams(targetProduct)))
+        : null;
+      const newStock = isTargetGram ? gramApplied.newStock : Math.max(0, oldStock - reopenQty);
       const resolvedTargetType = targetProduct.storeType || currentStoreRef.current?.type || storeType;
       const prodStatus = resolveProductStatus({ ...targetProduct, stock: newStock }, resolvedTargetType);
       setAndPersistEntity('products', latestProducts.map(p =>
-        p.id === targetProduct.id ? { ...p, stock: newStock, status: prodStatus, updatedAt: nowIso } : p
+        p.id === targetProduct.id
+          ? {
+              ...p,
+              stock: newStock,
+              ...(isTargetGram ? { stockGrams: gramApplied.newGrams } : {}),
+              status: prodStatus,
+              updatedAt: nowIso
+            }
+          : p
       ));
       stockUpdates.push({
         id: targetProduct.id,
-        delta: -(Number(rental.qty) || 0),
+        delta: -reopenQty,
+        ...(isTargetGram ? {
+          deltaGrams: -(Math.round(reopenQty * resolveProductUnitWeightGrams(targetProduct) * 1000) / 1000),
+          newStockGrams: gramApplied.newGrams
+        } : {}),
         newStock,
         status: prodStatus,
         storeType: resolvedTargetType,
@@ -4715,14 +4821,31 @@ export const StoreProvider = ({ children }) => {
       const prod = latestProducts.find(p => p.id === rental.productId);
       if (prod) {
         const oldStock = Number(prod.stock) || 0;
-        const newStock = Math.max(0, oldStock + (Number(rental.qty) || 0));
+        const addRentalQty = Number(rental.qty) || 0;
+        const isGramP = isGramUnit(prod.unit);
+        const gramApplied = isGramP
+          ? applyGramUnitStockDelta(prod, addRentalQty * resolveProductUnitWeightGrams(prod))
+          : null;
+        const newStock = isGramP ? gramApplied.newStock : Math.max(0, oldStock + addRentalQty);
         const prodStatus = resolveProductStatus({ ...prod, stock: newStock }, prod.storeType || currentStoreRef.current?.type || storeType);
         setAndPersistEntity('products', latestProducts.map(p =>
-          p.id === prod.id ? { ...p, stock: newStock, status: prodStatus, updatedAt: nowIso } : p
+          p.id === prod.id
+            ? {
+                ...p,
+                stock: newStock,
+                ...(isGramP ? { stockGrams: gramApplied.newGrams } : {}),
+                status: prodStatus,
+                updatedAt: nowIso
+              }
+            : p
         ));
         stockUpdates.push({
           id: prod.id,
-          delta: Number(rental.qty) || 0,
+          delta: addRentalQty,
+          ...(isGramP ? {
+            deltaGrams: Math.round(addRentalQty * resolveProductUnitWeightGrams(prod) * 1000) / 1000,
+            newStockGrams: gramApplied.newGrams
+          } : {}),
           newStock,
           status: prodStatus,
           storeType: prod.storeType || currentStoreRef.current?.type || storeType,
@@ -4890,12 +5013,15 @@ export const StoreProvider = ({ children }) => {
       const deductQty = itemDeductMap.get(p.id);
       if (!deductQty) return p;
       const oldStock = Number(p.stock) || 0;
-      const newStock = Math.max(0, oldStock - deductQty);
+      const isGramP = isGramUnit(p.unit);
+      const gramApplied = isGramP ? applyGramUnitStockDelta(p, -(deductQty * resolveProductUnitWeightGrams(p))) : null;
+      const newStock = isGramP ? gramApplied.newStock : Math.max(0, oldStock - deductQty);
       const resolvedTargetType = p.storeType || targetStore?.type || storeType;
       const prodStatus = resolveProductStatus({ ...p, stock: newStock }, resolvedTargetType);
       stockUpdates.push({
         id: p.id,
         delta: -deductQty,
+        ...(isGramP ? { deltaGrams: -(Math.round(deductQty * resolveProductUnitWeightGrams(p) * 1000) / 1000), newStockGrams: gramApplied.newGrams } : {}),
         newStock,
         status: prodStatus,
         storeType: resolvedTargetType,
@@ -4909,7 +5035,13 @@ export const StoreProvider = ({ children }) => {
         after: `${formatNumberUZS(newStock)} ${p.unit || 'dona'}`,
         diff: `−${formatNumberUZS(deductQty)} ${p.unit || 'dona'}`
       });
-      return { ...p, stock: newStock, status: prodStatus, updatedAt: nowIso };
+      return {
+        ...p,
+        stock: newStock,
+        ...(isGramP ? { stockGrams: gramApplied.newGrams } : {}),
+        status: prodStatus,
+        updatedAt: nowIso
+      };
     });
     setAndPersistEntity('products', updatedProductsList);
 
@@ -5108,12 +5240,15 @@ export const StoreProvider = ({ children }) => {
           const addQty = returnMap.get(p.id);
           if (!addQty) return p;
           const oldStock = Number(p.stock) || 0;
-          const newStock = oldStock + addQty;
+          const isGramP = isGramUnit(p.unit);
+          const gramApplied = isGramP ? applyGramUnitStockDelta(p, addQty * resolveProductUnitWeightGrams(p)) : null;
+          const newStock = isGramP ? gramApplied.newStock : (oldStock + addQty);
           const resolvedTargetType = p.storeType || currentStoreRef.current?.type || storeType;
           const prodStatus = resolveProductStatus({ ...p, stock: newStock }, resolvedTargetType);
           stockUpdates.push({
             id: p.id,
             delta: addQty,
+            ...(isGramP ? { deltaGrams: Math.round(addQty * resolveProductUnitWeightGrams(p) * 1000) / 1000, newStockGrams: gramApplied.newGrams } : {}),
             newStock,
             status: prodStatus,
             storeType: resolvedTargetType,
@@ -5127,7 +5262,13 @@ export const StoreProvider = ({ children }) => {
             after: `${formatNumberUZS(newStock)} ${p.unit || 'dona'}`,
             diff: `+${formatNumberUZS(addQty)} ${p.unit || 'dona'}`
           });
-          return { ...p, stock: newStock, status: prodStatus, updatedAt: nowIso };
+          return {
+            ...p,
+            stock: newStock,
+            ...(isGramP ? { stockGrams: gramApplied.newGrams } : {}),
+            status: prodStatus,
+            updatedAt: nowIso
+          };
         });
         setAndPersistEntity('products', nextProducts);
       }
@@ -5235,12 +5376,20 @@ export const StoreProvider = ({ children }) => {
         const deductQty = deductMap.get(p.id);
         if (!deductQty) return p;
         const oldStock = Number(p.stock) || 0;
-        const newStock = roundStockQty(Math.max(0, oldStock - deductQty));
+        const isGramP = isGramUnit(p.unit);
+        const gramApplied = isGramP
+          ? applyGramUnitStockDelta(p, -(deductQty * resolveProductUnitWeightGrams(p)))
+          : null;
+        const newStock = isGramP ? gramApplied.newStock : roundStockQty(Math.max(0, oldStock - deductQty));
         const resolvedTargetType = p.storeType || currentStoreRef.current?.type || storeType;
         const prodStatus = resolveProductStatus({ ...p, stock: newStock }, resolvedTargetType);
         stockUpdates.push({
           id: p.id,
           delta: -deductQty,
+          ...(isGramP ? {
+            deltaGrams: -(Math.round(deductQty * resolveProductUnitWeightGrams(p) * 1000) / 1000),
+            newStockGrams: gramApplied.newGrams
+          } : {}),
           newStock,
           status: prodStatus,
           storeType: resolvedTargetType,
@@ -5254,7 +5403,13 @@ export const StoreProvider = ({ children }) => {
           after: `${formatNumberUZS(newStock)} ${p.unit || 'dona'}`,
           diff: `−${formatNumberUZS(deductQty)} ${p.unit || 'dona'}`
         });
-        return { ...p, stock: newStock, status: prodStatus, updatedAt: nowIso };
+        return {
+          ...p,
+          stock: newStock,
+          ...(isGramP ? { stockGrams: gramApplied.newGrams } : {}),
+          status: prodStatus,
+          updatedAt: nowIso
+        };
       });
       setAndPersistEntity('products', nextProducts);
     }
@@ -5919,7 +6074,7 @@ export const StoreProvider = ({ children }) => {
         const cleanCloud = (cloudEmps || []).filter(ce => !isEmployeeInDeletedList(ce, deletedList));
         const sanitized = sanitizeStoreEmployees(cleanCloud, currentStore?.ownerId, currentStore?.ownerEmail);
         setEmployees(sanitized);
-        saveStoreEmployeesToStorage(currentStore.id, sanitized);
+        saveStoreEmployeesToStorage(currentStore.id, sanitized, { silent: true });
       }).catch(() => {});
     };
 

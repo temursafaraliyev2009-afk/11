@@ -739,6 +739,72 @@ export function removePendingUndoDelete(userId, undoId) {
   }
 }
 
+export function isInsufficientStockCloudError(err) {
+  const code = String(err?.code || '');
+  const msg = String(err?.message || err || '').toLowerCase();
+  return (
+    code === '23514' ||
+    msg.includes('omborda yetarli') ||
+    msg.includes('yetarli qoldiq') ||
+    msg.includes('yetarli emas') ||
+    msg.includes('insufficient stock') ||
+    msg.includes('stock_nonnegative') ||
+    msg.includes('check constraint')
+  );
+}
+
+export function rollbackRejectedSaleState(saleRecord, currentSales, currentProducts) {
+  const nextSales = Array.isArray(currentSales)
+    ? currentSales.filter(s => String(s.id) !== String(saleRecord?.id))
+    : [];
+  const nextProducts = Array.isArray(currentProducts) ? [...currentProducts] : [];
+  if (!saleRecord || saleRecord.skipStockDeduction) {
+    return { nextSales, nextProducts };
+  }
+
+  const itemsList = Array.isArray(saleRecord.items) && saleRecord.items.length > 0
+    ? saleRecord.items
+    : (saleRecord.productId ? [{
+        productId: saleRecord.productId,
+        qty: Number(saleRecord.exactQty ?? saleRecord.qty) || 0,
+        isGramUnitSale: saleRecord.isGramUnitSale === true,
+        soldGrams: saleRecord.soldGrams
+      }] : []);
+
+  const restoreMap = new Map();
+  for (const it of itemsList) {
+    const pid = it?.productId;
+    if (!pid) continue;
+    const prev = restoreMap.get(pid) || { qty: 0, grams: 0, isGram: false };
+    const q = Number(it.exactQty ?? it.qty) || 0;
+    const g = Number(it.soldGrams) || 0;
+    restoreMap.set(pid, {
+      qty: prev.qty + q,
+      grams: prev.grams + g,
+      isGram: prev.isGram || it.isGramUnitSale === true || g > 0
+    });
+  }
+
+  const updatedProducts = nextProducts.map(p => {
+    const restore = restoreMap.get(p.id);
+    if (!restore) return p;
+    const oldStock = Number(p.stock) || 0;
+    if (restore.isGram && restore.grams > 0) {
+      const unitW = Number(p.unitWeightGrams) > 0 ? Number(p.unitWeightGrams) : 1000;
+      const baseGrams = (p.stockGrams !== undefined && p.stockGrams !== null && Number.isFinite(Number(p.stockGrams)))
+        ? Number(p.stockGrams)
+        : Math.round(oldStock * unitW * 1000) / 1000;
+      const nextGrams = Math.max(0, Math.round((baseGrams + restore.grams) * 1000) / 1000);
+      const nextStock = Math.round((nextGrams / unitW) * 1000000) / 1000000;
+      return { ...p, stock: nextStock, stockGrams: nextGrams };
+    }
+    const nextStock = Math.max(0, Math.round((oldStock + restore.qty) * 1000) / 1000);
+    return { ...p, stock: nextStock };
+  });
+
+  return { nextSales, nextProducts: updatedProducts };
+}
+
 export default {
   getOutboxStorageKey,
   getTombstonesStorageKey,
@@ -755,6 +821,8 @@ export default {
   removeOutboxOp,
   markOutboxOpAttempt,
   isRetryableCloudError,
+  isInsufficientStockCloudError,
+  rollbackRejectedSaleState,
   getPendingOutboxCount,
   reconcileEntityWithCloud,
   readPendingUndoDeletes,

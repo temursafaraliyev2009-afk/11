@@ -431,7 +431,7 @@ export const Reports = () => {
             {/* Card 1: Jami tushum */}
             <div className="bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-blue-200 transition-all flex items-center justify-between gap-2 group">
               <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
-                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
+                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
                   {t('revenueTitle', 'Jami tushum')}
                 </span>
                 <div className="text-2xl sm:text-[26px] max-sm:text-sm font-black text-slate-900 tracking-tight tabular-nums">
@@ -448,7 +448,7 @@ export const Reports = () => {
                   <span className="text-[10px] text-slate-600 dark:text-slate-300 font-medium max-sm:hidden">{activePeriodData.comparisonText}</span>
                 </div>
                 {activePeriodData.cashReceipts !== activePeriodData.currentRevenue && (
-                  <div className="text-[10px] font-semibold text-slate-600 dark:text-slate-300 mt-0.5 truncate">
+                  <div className="text-[10px] font-semibold text-slate-600 dark:text-slate-300 mt-0.5 sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
                     Kassa: {activePeriodData.cashReceipts.toLocaleString()} so‘m
                   </div>
                 )}
@@ -460,21 +460,21 @@ export const Reports = () => {
 
             {/* Card 2: Yalpi foyda / Yalpi zarar */}
             <div className={`bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md transition-all flex items-center justify-between gap-2 group ${
-              activePeriodData.isLoss ? 'hover:border-rose-200' : (activePeriodData.isProfit ?? (activePeriodData.profit > 0)) ? 'hover:border-emerald-200' : 'hover:border-slate-300'
+              isAdjustedLoss ? 'hover:border-rose-200' : isAdjustedProfit ? 'hover:border-emerald-200' : 'hover:border-slate-300'
             }`}>
               <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
-                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
-                  {activePeriodData.isLoss ? t('grossLossTitle', 'Yalpi zarar') : (activePeriodData.isProfit ?? (activePeriodData.profit > 0)) ? t('grossProfitTitle', 'Yalpi foyda') : 'Yalpi natija'}
+                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block sm:truncate max-sm:whitespace-normal max-sm:leading-tight">
+                  {isAdjustedLoss ? t('grossLossTitle', 'Yalpi zarar') : isAdjustedProfit ? t('grossProfitTitle', 'Yalpi foyda') : 'Yalpi natija'}
                 </span>
                 <div className={`text-2xl sm:text-[26px] max-sm:text-sm font-black tracking-tight tabular-nums ${
-                  activePeriodData.isLoss ? 'text-rose-600' : (activePeriodData.isProfit ?? (activePeriodData.profit > 0)) ? 'text-emerald-600' : 'text-slate-700'
+                  isAdjustedLoss ? 'text-rose-600' : isAdjustedProfit ? 'text-emerald-600' : 'text-slate-700'
                 }`}>
-                  {activePeriodData.isLoss
-                    ? `-${Math.abs(activePeriodData.profit).toLocaleString()}`
-                    : (activePeriodData.isProfit ?? (activePeriodData.profit > 0))
-                    ? `+${activePeriodData.profit.toLocaleString()}`
+                  {isAdjustedLoss
+                    ? `-${Math.abs(adjustedProfit).toLocaleString()}`
+                    : isAdjustedProfit
+                    ? `+${adjustedProfit.toLocaleString()}`
                     : '0'}{' '}
-                  <span className={`text-sm max-sm:text-[10px] font-bold ${activePeriodData.isLoss ? 'text-rose-700 dark:text-rose-300' : (activePeriodData.isProfit ?? (activePeriodData.profit > 0)) ? 'text-emerald-700 dark:text-emerald-300' : 'text-slate-600 dark:text-slate-300'}`}>{t('sum', 'so‘m')}</span>
+                  <span className={`text-sm max-sm:text-[10px] font-bold ${isAdjustedLoss ? 'text-rose-700 dark:text-rose-300' : isAdjustedProfit ? 'text-emerald-700 dark:text-emerald-300' : 'text-slate-600 dark:text-slate-300'}`}>{t('sum', 'so‘m')}</span>
                 </div>
                 <div className={`text-[11px] max-sm:text-[10px] font-bold flex items-center gap-1 mt-1 max-sm:mt-0.5 ${
                   activePeriodData.profitGrowthMetrics?.isNegative || activePeriodData.profitGrowthPct?.startsWith('↓')
@@ -487,15 +487,15 @@ export const Reports = () => {
                   <span className="text-[10px] text-slate-600 dark:text-slate-300 font-medium max-sm:hidden">{activePeriodData.comparisonText}</span>
                 </div>
                 {activePeriodData.hasUnverifiedCosts && (
-                  <div className="text-[10px] font-bold text-amber-600 bg-amber-50 px-2 max-sm:px-1.5 py-0.5 rounded-lg border border-amber-200/60 inline-block mt-1 max-sm:mt-0.5 truncate max-w-full">
+                  <div className="text-[10px] font-bold text-amber-600 bg-amber-50 px-2 max-sm:px-1.5 py-0.5 rounded-lg border border-amber-200/60 inline-block mt-1 max-sm:mt-0.5 sm:truncate max-sm:whitespace-normal max-w-full">
                     * {activePeriodData.unverifiedCount} ta tannarxisiz
                   </div>
                 )}
               </div>
               <div className={`w-12 h-12 max-sm:w-7 max-sm:h-7 rounded-2xl max-sm:rounded-lg bg-gradient-to-br ${
-                activePeriodData.isLoss
+                isAdjustedLoss
                   ? 'from-rose-500 to-red-600 shadow-rose-500/25'
-                  : (activePeriodData.isProfit ?? (activePeriodData.profit > 0))
+                  : isAdjustedProfit
                   ? 'from-emerald-500 to-teal-600 shadow-emerald-500/25'
                   : 'from-slate-500 to-slate-600 shadow-slate-500/25'
               } text-white flex items-center justify-center shadow-lg shrink-0 group-hover:scale-105 transition-transform`}>
@@ -506,13 +506,13 @@ export const Reports = () => {
             {/* Card 3: Rentabellik */}
             <div className="bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-purple-200 transition-all flex items-center justify-between gap-2 group">
               <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
-                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
+                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block sm:truncate max-sm:whitespace-normal max-sm:leading-tight">
                   {t('profitMarginTitle', 'Rentabellik')}
                 </span>
                 <div className="text-2xl sm:text-[26px] max-sm:text-base font-black text-purple-700 dark:text-purple-300 tracking-tight tabular-nums">
-                  {activePeriodData.profitMargin}
+                  {adjustedMarginPct}
                 </div>
-                <div className="text-[11px] max-sm:text-[10px] font-bold text-slate-600 dark:text-slate-300 mt-1 max-sm:mt-0.5 truncate">
+                <div className="text-[11px] max-sm:text-[10px] font-bold text-slate-600 dark:text-slate-300 mt-1 max-sm:mt-0.5 sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-snug break-words">
                   {t('relativeToSalesTurnover', 'Savdo aylanmasiga nisbatan')}
                 </div>
               </div>
@@ -524,13 +524,13 @@ export const Reports = () => {
             {/* Card 4: Xarajatlar */}
             <div className="bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-amber-200 transition-all flex items-center justify-between gap-2 group">
               <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
-                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
+                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
                   {t('totalExpensesTitle', 'Xarajatlar')}
                 </span>
                 <div className="text-2xl sm:text-[26px] max-sm:text-sm font-black text-amber-600 tracking-tight tabular-nums">
                   {totalCost.toLocaleString()} <span className="text-sm max-sm:text-[10px] font-bold text-amber-700 dark:text-amber-300">{t('sum', 'so‘m')}</span>
                 </div>
-                <div className="text-[11px] max-sm:text-[10px] font-semibold text-slate-600 dark:text-slate-300 mt-1 max-sm:mt-0.5 truncate">
+                <div className="text-[11px] max-sm:text-[10px] font-semibold text-slate-600 dark:text-slate-300 mt-1 max-sm:mt-0.5 sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
                   {periodExpenses > 0
                     ? `Tannarx + ${periodExpenses.toLocaleString()} so'm`
                     : t('costAndOperatingExpenses', 'Tannarx va operatsion')}
@@ -651,17 +651,17 @@ export const Reports = () => {
           <div className="grid grid-cols-1 max-sm:grid-cols-2 sm:grid-cols-2 xl:grid-cols-4 gap-5 max-sm:gap-2">
             <div className="bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-emerald-200 transition-all flex items-center justify-between gap-2 group">
               <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
-                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
+                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
                   Jami Savdo Tushumi
                 </span>
                 <div className="text-2xl sm:text-[26px] max-sm:text-sm font-black text-slate-900 tracking-tight tabular-nums">
                   {baseRevenue.toLocaleString()} <span className="text-sm max-sm:text-[10px] font-bold text-slate-600 dark:text-slate-300">{t('sum', 'so‘m')}</span>
                 </div>
-                <div className="text-[11px] max-sm:text-[10px] font-bold text-emerald-600 flex items-center gap-1 mt-1 max-sm:mt-0.5 truncate">
+                <div className="text-[11px] max-sm:text-[10px] font-bold text-emerald-600 flex items-center gap-1 mt-1 max-sm:mt-0.5 sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
                   <span>{activePeriodData.salesCount} ta savdo</span>
                 </div>
                 {activePeriodData.cashReceipts !== baseRevenue && (
-                  <div className="text-[10px] font-semibold text-slate-600 dark:text-slate-300 mt-0.5 truncate">
+                  <div className="text-[10px] font-semibold text-slate-600 dark:text-slate-300 mt-0.5 sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
                     Kassa: {activePeriodData.cashReceipts.toLocaleString()} so‘m
                   </div>
                 )}
@@ -673,13 +673,13 @@ export const Reports = () => {
 
             <div className="bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-amber-200 transition-all flex items-center justify-between gap-2 group">
               <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
-                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
+                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
                   Jami Xarajatlar
                 </span>
                 <div className="text-2xl sm:text-[26px] max-sm:text-sm font-black text-amber-600 tracking-tight tabular-nums">
                   {totalCost.toLocaleString()} <span className="text-sm max-sm:text-[10px] font-bold text-amber-700 dark:text-amber-300">{t('sum', 'so‘m')}</span>
                 </div>
-                <div className="text-[11px] max-sm:text-[10px] font-semibold text-slate-600 dark:text-slate-300 mt-1 max-sm:mt-0.5 truncate">
+                <div className="text-[11px] max-sm:text-[10px] font-semibold text-slate-600 dark:text-slate-300 mt-1 max-sm:mt-0.5 sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
 {periodExpenses > 0
                     ? `Tannarx: ${realCost.toLocaleString()} + ${periodExpenses.toLocaleString()}`
                     : activePeriodData.hasUnverifiedCosts
@@ -696,7 +696,7 @@ export const Reports = () => {
               isAdjustedLoss ? 'hover:border-rose-200' : isAdjustedProfit ? 'hover:border-emerald-200' : 'hover:border-slate-300'
             }`}>
               <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
-                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-400 block truncate">
+                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-400 block sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
                   {isAdjustedLoss ? 'Yalpi zarar' : isAdjustedProfit ? 'Yalpi foyda' : 'Yalpi natija'}
                 </span>
                 <div className={`text-2xl sm:text-[26px] max-sm:text-sm font-black tracking-tight tabular-nums ${
@@ -734,7 +734,7 @@ export const Reports = () => {
 
             <div className="bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-purple-200 transition-all flex items-center justify-between gap-2 group">
               <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
-                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
+                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
                   {t('profitabilityRate', 'Rentabellik')}
                 </span>
                 <div className={`text-2xl sm:text-[26px] max-sm:text-base font-black tracking-tight tabular-nums ${
@@ -742,8 +742,8 @@ export const Reports = () => {
                 }`}>
                   {adjustedMarginPct}
                 </div>
-                <div className="text-[11px] max-sm:text-[10px] font-bold text-slate-600 dark:text-slate-300 mt-1 max-sm:mt-0.5 truncate">
-                  {"Sof rentabellik"}
+                <div className="text-[11px] max-sm:text-[10px] font-bold text-slate-600 dark:text-slate-300 mt-1 max-sm:mt-0.5 sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
+                  {t('relativeToSalesTurnover', 'Savdo aylanmasiga nisbatan')}
                 </div>
               </div>
               <div className="w-12 h-12 max-sm:w-7 max-sm:h-7 rounded-2xl max-sm:rounded-lg bg-gradient-to-br from-purple-600 to-indigo-600 text-white flex items-center justify-center shadow-lg shadow-purple-600/25 shrink-0 group-hover:scale-105 transition-transform">
@@ -756,10 +756,10 @@ export const Reports = () => {
           <div className="bg-white rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
             <div className="p-6 max-sm:p-3.5 border-b border-slate-100 flex items-center justify-between gap-2">
               <div className="min-w-0">
-                <h3 className="font-black text-slate-900 text-base max-sm:text-sm truncate">
+                <h3 className="font-black text-slate-900 text-base max-sm:text-sm sm:truncate max-sm:whitespace-normal max-sm:leading-snug">
                   {t('productProfitabilityTitle', 'Mahsulotlar Bo‘yicha Daromadlilik')}
                 </h3>
-                <p className="text-xs max-sm:text-[11px] text-slate-600 dark:text-slate-300 mt-0.5 truncate">
+                <p className="text-xs max-sm:text-[11px] text-slate-600 dark:text-slate-300 mt-0.5 sm:truncate max-sm:whitespace-normal max-sm:leading-snug">
                   Tanlangan davr ({timeFilter}) bo‘yicha foyda tahlili
                 </p>
               </div>
@@ -936,13 +936,13 @@ export const Reports = () => {
           >
             <div className="bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-purple-200 transition-all flex items-center justify-between gap-2 group">
               <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
-                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
+                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
                   {t('totalProductTypes', 'Jami Tovar Turlari')}
                 </span>
                 <div className="text-2xl sm:text-[26px] max-sm:text-base font-black text-slate-900 tracking-tight tabular-nums">
                   {products.length} <span className="text-sm max-sm:text-[10px] font-bold text-slate-600 dark:text-slate-300">{t('itemsUnit', 'ta')}</span>
                 </div>
-                <div className="text-[11px] max-sm:text-[10px] font-bold text-purple-700 dark:text-purple-300 mt-1 max-sm:mt-0.5 truncate">
+                <div className="text-[11px] max-sm:text-[10px] font-bold text-purple-700 dark:text-purple-300 mt-1 max-sm:mt-0.5 sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
                   {t('activePositions', 'Faol pozitsiyalar')}
                 </div>
               </div>
@@ -953,13 +953,13 @@ export const Reports = () => {
 
             <div className="bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-emerald-200 transition-all flex items-center justify-between gap-2 group">
               <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
-                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
+                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
                   {t('totalInventoryValue', 'Ombor Umumiy Qiymati')}
                 </span>
                 <div className="text-2xl sm:text-[26px] max-sm:text-sm font-black text-slate-900 tracking-tight tabular-nums">
                   {totalStockRetailValue.toLocaleString()} <span className="text-sm max-sm:text-[10px] font-bold text-slate-600 dark:text-slate-300">{t('sum', 'so‘m')}</span>
                 </div>
-                <div className="text-[11px] max-sm:text-[10px] font-bold text-emerald-600 mt-1 max-sm:mt-0.5 truncate">
+                <div className="text-[11px] max-sm:text-[10px] font-bold text-emerald-600 mt-1 max-sm:mt-0.5 sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
                   {t('byRetailPrice', 'Sotish narxi bo‘yicha')}
                 </div>
               </div>
@@ -970,13 +970,13 @@ export const Reports = () => {
 
             <div className="bg-white p-6 max-sm:p-3 max-sm:col-span-2 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-amber-200 transition-all flex items-center justify-between gap-2 group">
               <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
-                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
+                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
                   {t('expectedGrossProfit', 'Kutilayotgan Yalpi Foyda')}
                 </span>
                 <div className="text-2xl sm:text-[26px] max-sm:text-sm font-black text-amber-600 tracking-tight tabular-nums">
                   {potentialInventoryProfit.toLocaleString()} <span className="text-sm max-sm:text-[10px] font-bold text-amber-700 dark:text-amber-300">{t('sum', 'so‘m')}</span>
                 </div>
-                <div className="text-[11px] max-sm:text-[10px] font-semibold text-slate-600 dark:text-slate-300 mt-1 max-sm:mt-0.5 truncate">
+                <div className="text-[11px] max-sm:text-[10px] font-semibold text-slate-600 dark:text-slate-300 mt-1 max-sm:mt-0.5 sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
                   {t('ifFullyRealized', 'To‘liq realizatsiya qilinsa')}
                 </div>
               </div>
@@ -1084,13 +1084,13 @@ export const Reports = () => {
           <div className="grid grid-cols-1 max-sm:grid-cols-2 sm:grid-cols-2 xl:grid-cols-4 gap-5 max-sm:gap-2">
             <div className="bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-amber-200 transition-all flex items-center justify-between gap-2 group">
               <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
-                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
+                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
                   {t('totalActiveDebts', 'Jami Faol Qarzlar')}
                 </span>
                 <div className="text-2xl sm:text-[26px] max-sm:text-sm font-black text-amber-600 tracking-tight tabular-nums">
                   {totalActiveDebt.toLocaleString()} <span className="text-sm max-sm:text-[10px] font-bold text-amber-700 dark:text-amber-300">{t('sum', 'so‘m')}</span>
                 </div>
-                <div className="text-[11px] max-sm:text-[10px] font-bold text-slate-600 dark:text-slate-300 mt-1 max-sm:mt-0.5 truncate">
+                <div className="text-[11px] max-sm:text-[10px] font-bold text-slate-600 dark:text-slate-300 mt-1 max-sm:mt-0.5 sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
                   {t('customerOutstandingDebt', 'Mijozlar qarzi')}
                 </div>
               </div>
@@ -1101,13 +1101,13 @@ export const Reports = () => {
 
             <div className="bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-emerald-200 transition-all flex items-center justify-between gap-2 group">
               <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
-                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
+                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
                   {t('recoveredDebts', 'Qaytarilgan Qarzlar')}
                 </span>
                 <div className="text-2xl sm:text-[26px] max-sm:text-sm font-black text-emerald-600 tracking-tight tabular-nums">
                   {totalPaidDebt.toLocaleString()} <span className="text-sm max-sm:text-[10px] font-bold text-emerald-700 dark:text-emerald-300">{t('sum', 'so‘m')}</span>
                 </div>
-                <div className="text-[11px] max-sm:text-[10px] font-bold text-emerald-600 mt-1 max-sm:mt-0.5 truncate">
+                <div className="text-[11px] max-sm:text-[10px] font-bold text-emerald-600 mt-1 max-sm:mt-0.5 sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
                   {t('successfullyRecovered', 'Undirilgan')}
                 </div>
               </div>
@@ -1118,13 +1118,13 @@ export const Reports = () => {
 
             <div className="bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-blue-200 transition-all flex items-center justify-between gap-2 group">
               <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
-                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
+                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
                   {t('activeDebtorsCount', 'Faol Qarzdorlar')}
                 </span>
                 <div className="text-2xl sm:text-[26px] max-sm:text-base font-black text-slate-900 tracking-tight tabular-nums">
                   {activeDebtsList.length} <span className="text-sm max-sm:text-[10px] font-bold text-slate-600 dark:text-slate-300">{t('clientUnit', 'mijoz')}</span>
                 </div>
-                <div className="text-[11px] max-sm:text-[10px] font-bold text-blue-600 mt-1 max-sm:mt-0.5 truncate">
+                <div className="text-[11px] max-sm:text-[10px] font-bold text-blue-600 mt-1 max-sm:mt-0.5 sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
                   {t('activeAccounts', 'Faol hisoblar')}
                 </div>
               </div>
@@ -1135,13 +1135,13 @@ export const Reports = () => {
 
             <div className="bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-rose-200 transition-all flex items-center justify-between gap-2 group">
               <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
-                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
+                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
                   {t('overdueDebts', 'Muddati O‘tgan')}
                 </span>
                 <div className="text-2xl sm:text-[26px] max-sm:text-base font-black text-rose-600 tracking-tight tabular-nums">
                   {overdueDebtsCount} <span className="text-sm max-sm:text-[10px] font-bold text-rose-700 dark:text-rose-300">{t('itemsUnit', 'ta')}</span>
                 </div>
-                <div className="text-[11px] max-sm:text-[10px] font-bold text-rose-600 mt-1 max-sm:mt-0.5 truncate">
+                <div className="text-[11px] max-sm:text-[10px] font-bold text-rose-600 mt-1 max-sm:mt-0.5 sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
                   {t('requiresUrgentAttention', 'E\'tibor talab')}
                 </div>
               </div>
@@ -1264,13 +1264,13 @@ export const Reports = () => {
             {/* Card 1: Jami shartnomalar summasi */}
             <div className="bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-blue-200 transition-all flex items-center justify-between gap-2 group">
               <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
-                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
+                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
                   Jami muddatli savdo
                 </span>
                 <div className="text-2xl sm:text-[26px] max-sm:text-sm font-black text-slate-900 tracking-tight tabular-nums">
                   {installmentReportStats.totalPrincipal.toLocaleString()} <span className="text-sm max-sm:text-[10px] font-bold text-slate-600 dark:text-slate-300">{t('sum', 'so‘m')}</span>
                 </div>
-                <div className="text-[11px] max-sm:text-[10px] font-bold text-blue-600 mt-1 max-sm:mt-0.5 truncate">
+                <div className="text-[11px] max-sm:text-[10px] font-bold text-blue-600 mt-1 max-sm:mt-0.5 sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
                   {installmentReportStats.totalContracts} ta shartnoma
                 </div>
               </div>
@@ -1282,13 +1282,13 @@ export const Reports = () => {
             {/* Card 2: Undirilgan to'lovlar */}
             <div className="bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-emerald-200 transition-all flex items-center justify-between gap-2 group">
               <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
-                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
+                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
                   Undirilgan to‘lovlar
                 </span>
                 <div className="text-2xl sm:text-[26px] max-sm:text-sm font-black text-emerald-600 tracking-tight tabular-nums">
                   {installmentReportStats.totalCollected.toLocaleString()} <span className="text-sm max-sm:text-[10px] font-bold text-emerald-700 dark:text-emerald-300">{t('sum', 'so‘m')}</span>
                 </div>
-                <div className="text-[11px] max-sm:text-[10px] font-bold text-emerald-600 mt-1 max-sm:mt-0.5 truncate">
+                <div className="text-[11px] max-sm:text-[10px] font-bold text-emerald-600 mt-1 max-sm:mt-0.5 sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
                   Haqiqiy pul tushumi
                 </div>
               </div>
@@ -1300,13 +1300,13 @@ export const Reports = () => {
             {/* Card 3: Qolgan qarz summasi */}
             <div className="bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-amber-200 transition-all flex items-center justify-between gap-2 group">
               <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
-                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
+                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
                   Kutilayotgan qoldiq
                 </span>
                 <div className="text-2xl sm:text-[26px] max-sm:text-sm font-black text-amber-600 tracking-tight tabular-nums">
                   {installmentReportStats.totalRemaining.toLocaleString()} <span className="text-sm max-sm:text-[10px] font-bold text-amber-700 dark:text-amber-300">{t('sum', 'so‘m')}</span>
                 </div>
-                <div className="text-[11px] max-sm:text-[10px] font-bold text-amber-600 mt-1 max-sm:mt-0.5 truncate">
+                <div className="text-[11px] max-sm:text-[10px] font-bold text-amber-600 mt-1 max-sm:mt-0.5 sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
                   Kutilayotgan
                 </div>
               </div>
@@ -1318,13 +1318,13 @@ export const Reports = () => {
             {/* Card 4: Kechikkan shartnomalar */}
             <div className="bg-white p-6 max-sm:p-3 rounded-3xl max-sm:rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-rose-200 transition-all flex items-center justify-between gap-2 group">
               <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
-                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
+                <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
                   Kechikkan
                 </span>
                 <div className="text-2xl sm:text-[26px] max-sm:text-base font-black text-rose-600 tracking-tight tabular-nums">
                   {installmentReportStats.overdueContracts} <span className="text-sm max-sm:text-[10px] font-bold text-rose-700 dark:text-rose-300">ta</span>
                 </div>
-                <div className="text-[11px] max-sm:text-[10px] font-bold text-rose-600 mt-1 max-sm:mt-0.5 truncate">
+                <div className="text-[11px] max-sm:text-[10px] font-bold text-rose-600 mt-1 max-sm:mt-0.5 sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
                   Nazorat talab
                 </div>
               </div>

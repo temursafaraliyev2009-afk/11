@@ -723,7 +723,7 @@ export function validateAndBuildQuickSale({
       if (!gramsCheck.ok) {
         return { ok: false, error: gramsCheck.error };
       }
-      const maxGrams = getMaxGramsForGramUnitStock(prod.stock, unitW);
+      const maxGrams = getMaxGramsForGramUnitStock(prod, unitW);
       if (gramsCheck.grams > maxGrams) {
         return {
           ok: false,

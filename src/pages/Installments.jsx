@@ -627,7 +627,7 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
         </div>
         <h3 className="text-lg font-black text-slate-800">Muddatli to'lov xizmati mavjud emas</h3>
         <p className="text-xs text-slate-500 mt-2 font-medium leading-relaxed">
-          Muddatli to'lov (bo'lib to'lash) funksiyasi faqat <strong>Telefon do'koni</strong>, <strong>Qurilish mollari</strong>, <strong>Uy-ro'zg'or buyumlari</strong>, <strong>Sport jihozlari</strong> va <strong>Kiyim-kechak</strong> do'konlari uchun mo'ljallangan. Hozirgi do'koningiz turi ushbu xizmatni qo'llab-quvvatlamaydi.
+          Muddatli to'lov (bo'lib to'lash) funksiyasi faqat <strong>Telefon do'koni</strong>, <strong>Qurilish mollari</strong>, <strong>Uy-ro'zg'or buyumlari</strong> va <strong>Sport jihozlari</strong> do'konlari uchun mo'ljallangan. Hozirgi do'koningiz turi ushbu xizmatni qo'llab-quvvatlamaydi.
         </p>
         <button
           onClick={() => setParentActiveTab && setParentActiveTab('dashboard')}
@@ -672,7 +672,7 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
           <div className="absolute -right-6 -top-6 w-24 h-24 bg-blue-50 rounded-full blur-2xl group-hover:bg-blue-100/70 transition-colors pointer-events-none" />
           <div className="flex items-start justify-between relative z-10 gap-1.5">
             <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
-              <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
+              <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
                 Jami shartnomalar
               </span>
               <div className="text-2xl sm:text-[26px] max-sm:text-lg font-black text-slate-900 tracking-tight leading-tight tabular-nums">
@@ -691,7 +691,7 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
           <div className="absolute -right-6 -top-6 w-24 h-24 bg-emerald-50 rounded-full blur-2xl group-hover:bg-emerald-100/70 transition-colors pointer-events-none" />
           <div className="flex items-start justify-between relative z-10 gap-1.5">
             <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
-              <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
+              <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
                 Faol shartnomalar
               </span>
               <div className="text-2xl sm:text-[26px] max-sm:text-lg font-black text-emerald-600 tracking-tight leading-tight tabular-nums">
@@ -710,7 +710,7 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
           <div className="absolute -right-6 -top-6 w-24 h-24 bg-rose-50 rounded-full blur-2xl group-hover:bg-rose-100/70 transition-colors pointer-events-none" />
           <div className="flex items-start justify-between relative z-10 gap-1.5">
             <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
-              <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
+              <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
                 Muddati o'tgan to'lovlar
               </span>
               <div className="text-2xl sm:text-[26px] max-sm:text-lg font-black text-rose-600 tracking-tight leading-tight tabular-nums">
@@ -729,10 +729,10 @@ export const Installments = ({ setActiveTab: setParentActiveTab }) => {
           <div className="absolute -right-6 -top-6 w-24 h-24 bg-amber-50 rounded-full blur-2xl group-hover:bg-amber-100/70 transition-colors pointer-events-none" />
           <div className="flex items-start justify-between relative z-10 gap-1.5">
             <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
-              <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
+              <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
                 Jami qolgan summa
               </span>
-              <div className="text-2xl sm:text-[26px] max-sm:text-[15px] font-black text-amber-600 tracking-tight leading-tight tabular-nums truncate">
+              <div className="text-2xl sm:text-[26px] max-sm:text-[15px] font-black text-amber-600 tracking-tight leading-tight tabular-nums sm:truncate max-sm:whitespace-normal max-sm:break-words">
                 {stats.remainingTotalSum.toLocaleString()}
               </div>
               <span className="text-[10px] text-slate-600 dark:text-slate-300 font-bold block max-sm:hidden">so'm (Kutilayotgan tushum)</span>

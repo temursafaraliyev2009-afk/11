@@ -757,22 +757,22 @@ export const Dashboard = ({ setActiveTab }) => {
           <div className="grid grid-cols-1 max-sm:grid-cols-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4 max-sm:gap-2">
             {/* 1. Jami summa */}
             <div className="bg-emerald-50/80 dark:bg-emerald-950/35 p-4 max-sm:p-2.5 rounded-2xl max-sm:rounded-xl border border-emerald-200/80 dark:border-emerald-700/40">
-              <span className="text-[11px] max-sm:text-[10px] font-bold text-emerald-900 dark:text-emerald-200 uppercase tracking-wider block truncate">Bugungi Pul Tushumi</span>
+              <span className="text-[11px] max-sm:text-[10px] font-bold text-emerald-900 dark:text-emerald-200 uppercase tracking-wider block sm:truncate max-sm:whitespace-normal max-sm:leading-tight">Bugungi Pul Tushumi</span>
               <div className="text-xl sm:text-2xl max-sm:text-sm font-black text-emerald-700 dark:text-emerald-300 mt-1 max-sm:mt-0.5 tabular-nums">
                 {todaySalesAmount.toLocaleString()} <span className="text-xs max-sm:text-[10px] font-bold text-emerald-700 dark:text-emerald-300">so‘m</span>
               </div>
-              <div className="text-[11px] max-sm:text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 mt-0.5 truncate">
+              <div className="text-[11px] max-sm:text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 mt-0.5 sm:truncate max-sm:whitespace-normal max-sm:leading-tight">
                 {salesGrowthMetrics.formattedPercent} kechagiga nisbatan
               </div>
             </div>
 
             {/* 2. Savdolar soni */}
             <div className="bg-blue-50/80 dark:bg-blue-950/35 p-4 max-sm:p-2.5 rounded-2xl max-sm:rounded-xl border border-blue-200/80 dark:border-blue-700/40">
-              <span className="text-[11px] max-sm:text-[10px] font-bold text-blue-900 dark:text-blue-200 uppercase tracking-wider block truncate">Savdolar Soni</span>
+              <span className="text-[11px] max-sm:text-[10px] font-bold text-blue-900 dark:text-blue-200 uppercase tracking-wider block sm:truncate max-sm:whitespace-normal max-sm:leading-tight">Savdolar Soni</span>
               <div className="text-xl sm:text-2xl max-sm:text-sm font-black text-blue-700 dark:text-blue-300 mt-1 max-sm:mt-0.5 tabular-nums">
                 {todaySalesCount} <span className="text-xs max-sm:text-[10px] font-bold text-blue-700 dark:text-blue-300">ta chek</span>
               </div>
-              <div className="text-[11px] max-sm:text-[10px] font-semibold text-blue-700 dark:text-blue-300 mt-0.5 truncate">
+              <div className="text-[11px] max-sm:text-[10px] font-semibold text-blue-700 dark:text-blue-300 mt-0.5 sm:truncate max-sm:whitespace-normal max-sm:leading-tight">
                 O‘rtacha: {todaySalesCount > 0 ? Math.round(todaySalesAmount / todaySalesCount).toLocaleString() : 0} so‘m
               </div>
             </div>
@@ -782,7 +782,7 @@ export const Dashboard = ({ setActiveTab }) => {
               data-testid="today-modal-cash-card"
               className="bg-slate-50 dark:bg-slate-800/70 p-4 max-sm:p-2.5 rounded-2xl max-sm:rounded-xl border border-slate-200/80 dark:border-slate-700"
             >
-              <span className="text-[11px] max-sm:text-[10px] font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider block truncate">Naqd Savdo</span>
+              <span className="text-[11px] max-sm:text-[10px] font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider block sm:truncate max-sm:whitespace-normal max-sm:leading-tight">Naqd Savdo</span>
               <div className="text-xl sm:text-2xl max-sm:text-sm font-black text-slate-900 dark:text-white mt-1 max-sm:mt-0.5 tabular-nums">
                 {todayCashSales.toLocaleString()} <span className="text-xs max-sm:text-[10px] font-bold text-slate-600 dark:text-slate-300">so‘m</span>
               </div>
@@ -793,7 +793,7 @@ export const Dashboard = ({ setActiveTab }) => {
               data-testid="today-modal-card-card"
               className="bg-purple-50/80 dark:bg-purple-950/35 p-4 max-sm:p-2.5 rounded-2xl max-sm:rounded-xl border border-purple-200/80 dark:border-purple-700/40"
             >
-              <span className="text-[11px] max-sm:text-[10px] font-bold text-purple-900 dark:text-purple-200 uppercase tracking-wider block truncate">Karta Savdosi</span>
+              <span className="text-[11px] max-sm:text-[10px] font-bold text-purple-900 dark:text-purple-200 uppercase tracking-wider block sm:truncate max-sm:whitespace-normal max-sm:leading-tight">Karta Savdosi</span>
               <div className="text-xl sm:text-2xl max-sm:text-sm font-black text-purple-700 dark:text-purple-300 mt-1 max-sm:mt-0.5 tabular-nums">
                 {todayCardSales.toLocaleString()} <span className="text-xs max-sm:text-[10px] font-bold text-purple-700 dark:text-purple-300">so‘m</span>
               </div>
@@ -804,7 +804,7 @@ export const Dashboard = ({ setActiveTab }) => {
               data-testid="today-modal-transfer-card"
               className="bg-indigo-50/80 dark:bg-indigo-950/35 p-4 max-sm:p-2.5 rounded-2xl max-sm:rounded-xl border border-indigo-200/80 dark:border-indigo-700/40"
             >
-              <span className="text-[11px] max-sm:text-[10px] font-bold text-indigo-900 dark:text-indigo-200 uppercase tracking-wider block truncate">O‘tkazma Savdosi</span>
+              <span className="text-[11px] max-sm:text-[10px] font-bold text-indigo-900 dark:text-indigo-200 uppercase tracking-wider block sm:truncate max-sm:whitespace-normal max-sm:leading-tight">O‘tkazma Savdosi</span>
               <div className="text-xl sm:text-2xl max-sm:text-sm font-black text-indigo-700 dark:text-indigo-300 mt-1 max-sm:mt-0.5 tabular-nums">
                 {todayTransferSales.toLocaleString()} <span className="text-xs max-sm:text-[10px] font-bold text-indigo-700 dark:text-indigo-300">so‘m</span>
               </div>
@@ -815,7 +815,7 @@ export const Dashboard = ({ setActiveTab }) => {
               data-testid="today-modal-expenses-card"
               className="bg-rose-50/80 dark:bg-rose-950/35 p-4 max-sm:p-2.5 rounded-2xl max-sm:rounded-xl border border-rose-200/80 dark:border-rose-700/40"
             >
-              <span className="text-[11px] max-sm:text-[10px] font-bold text-rose-900 dark:text-rose-200 uppercase tracking-wider block truncate">Bugungi Xarajatlar</span>
+              <span className="text-[11px] max-sm:text-[10px] font-bold text-rose-900 dark:text-rose-200 uppercase tracking-wider block sm:truncate max-sm:whitespace-normal max-sm:leading-tight">Bugungi Xarajatlar</span>
               <div className="text-xl sm:text-2xl max-sm:text-sm font-black text-rose-700 dark:text-rose-300 mt-1 max-sm:mt-0.5 tabular-nums">
                 {todayExpensesTotal.toLocaleString()} <span className="text-xs max-sm:text-[10px] font-bold text-rose-700 dark:text-rose-300">so‘m</span>
               </div>
@@ -890,11 +890,8 @@ export const Dashboard = ({ setActiveTab }) => {
                         >
                           {formatHourOnlyLabel(sale)}
                         </span>
-                        <div className="truncate">
-                          <span className="font-bold text-slate-900 block truncate">{sale.product}</span>
-                          <span className="text-[10px] text-slate-600 dark:text-slate-300 block truncate">
-                            {formatSaleItemQtyDisplay(sale)} • {sale.seller || 'Sotuvchi'}
-                          </span>
+                        <div className="min-w-0 flex-1">
+                          <span className="font-bold text-slate-900 dark:text-slate-100 block sm:truncate max-sm:whitespace-normal max-sm:leading-snug">{sale.product}</span>
                         </div>
                       </div>
                       <div className="text-right shrink-0">
@@ -983,8 +980,8 @@ export const Dashboard = ({ setActiveTab }) => {
                   <ShoppingCart className="w-5 h-5 max-sm:w-4 max-sm:h-4 stroke-[2.2]" />
                 </div>
                 <div className="space-y-0.5 min-w-0">
-                  <div className="text-xs max-sm:text-[11px] font-black text-slate-900 dark:text-slate-100 tracking-tight truncate">{t('newSaleAction', 'Yangi savdo')}</div>
-                  <div className="text-[10px] font-bold text-emerald-700 dark:text-emerald-300 truncate">{t('newSaleSubtitle', 'Savdo qilish')}</div>
+                  <div className="text-xs max-sm:text-[11px] font-black text-slate-900 dark:text-slate-100 tracking-tight sm:truncate max-sm:whitespace-normal max-sm:leading-tight">{t('newSaleAction', 'Yangi savdo')}</div>
+                  <div className="text-[10px] font-bold text-emerald-700 dark:text-emerald-300 sm:truncate max-sm:whitespace-normal max-sm:leading-tight">{t('newSaleSubtitle', 'Savdo qilish')}</div>
                 </div>
               </button>
 
@@ -998,8 +995,8 @@ export const Dashboard = ({ setActiveTab }) => {
                     <UserPlus className="w-5 h-5 max-sm:w-4 max-sm:h-4 stroke-[2.2]" />
                   </div>
                   <div className="space-y-0.5 min-w-0">
-                    <div className="text-xs max-sm:text-[11px] font-black text-slate-900 dark:text-slate-100 tracking-tight truncate">{t('addDebtAction', 'Qarz qo‘shish')}</div>
-                    <div className="text-[10px] font-bold text-blue-700 dark:text-blue-300 truncate">{t('addDebtSubtitle', 'Qarz kiritish')}</div>
+                    <div className="text-xs max-sm:text-[11px] font-black text-slate-900 dark:text-slate-100 tracking-tight sm:truncate max-sm:whitespace-normal max-sm:leading-tight">{t('addDebtAction', 'Qarz qo‘shish')}</div>
+                    <div className="text-[10px] font-bold text-blue-700 dark:text-blue-300 sm:truncate max-sm:whitespace-normal max-sm:leading-tight">{t('addDebtSubtitle', 'Qarz kiritish')}</div>
                   </div>
                 </button>
               ) : isInstallmentAllowed ? (
@@ -1011,8 +1008,8 @@ export const Dashboard = ({ setActiveTab }) => {
                     <Wallet className="w-5 h-5 max-sm:w-4 max-sm:h-4 stroke-[2.2]" />
                   </div>
                   <div className="space-y-0.5 min-w-0">
-                    <div className="text-xs max-sm:text-[11px] font-black text-slate-900 dark:text-slate-100 tracking-tight truncate">{t('navInstallments', 'Muddatli to‘lov')}</div>
-                    <div className="text-[10px] font-bold text-blue-700 dark:text-blue-300 truncate">Bo‘lib to‘lash</div>
+                    <div className="text-xs max-sm:text-[11px] font-black text-slate-900 dark:text-slate-100 tracking-tight sm:truncate max-sm:whitespace-normal max-sm:leading-tight">{t('navInstallments', 'Muddatli to‘lov')}</div>
+                    <div className="text-[10px] font-bold text-blue-700 dark:text-blue-300 sm:truncate max-sm:whitespace-normal max-sm:leading-tight">Bo‘lib to‘lash</div>
                   </div>
                 </button>
               ) : null}
@@ -1026,8 +1023,8 @@ export const Dashboard = ({ setActiveTab }) => {
                   <Package className="w-5 h-5 max-sm:w-4 max-sm:h-4 stroke-[2.2]" />
                 </div>
                 <div className="space-y-0.5 min-w-0">
-                  <div className="text-xs max-sm:text-[11px] font-black text-slate-900 dark:text-slate-100 tracking-tight truncate">{t('addProductAction', 'Mahsulot qo‘shish')}</div>
-                  <div className="text-[10px] font-bold text-amber-700 dark:text-amber-300 truncate">{t('addProductSubtitle', 'Yangi mahsulot')}</div>
+                  <div className="text-xs max-sm:text-[11px] font-black text-slate-900 dark:text-slate-100 tracking-tight sm:truncate max-sm:whitespace-normal max-sm:leading-tight">{t('addProductAction', 'Mahsulot qo‘shish')}</div>
+                  <div className="text-[10px] font-bold text-amber-700 dark:text-amber-300 sm:truncate max-sm:whitespace-normal max-sm:leading-tight">{t('addProductSubtitle', 'Yangi mahsulot')}</div>
                 </div>
               </button>
 

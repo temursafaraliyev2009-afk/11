@@ -482,7 +482,7 @@ export const Rentals = ({ setActiveTab }) => {
           <div className="absolute -right-6 -top-6 w-24 h-24 bg-blue-50 rounded-full blur-2xl group-hover:bg-blue-100/70 transition-colors pointer-events-none" />
           <div className="flex items-start justify-between relative z-10 gap-1.5">
             <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
-              <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
+              <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
                 Jami ijara
               </span>
               <div className="text-2xl sm:text-[26px] max-sm:text-lg font-black text-slate-900 tracking-tight leading-tight tabular-nums">
@@ -500,7 +500,7 @@ export const Rentals = ({ setActiveTab }) => {
           <div className="absolute -right-6 -top-6 w-24 h-24 bg-emerald-50 rounded-full blur-2xl group-hover:bg-emerald-100/70 transition-colors pointer-events-none" />
           <div className="flex items-start justify-between relative z-10 gap-1.5">
             <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
-              <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
+              <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
                 Faol ijara
               </span>
               <div className="text-2xl sm:text-[26px] max-sm:text-lg font-black text-emerald-600 tracking-tight leading-tight tabular-nums">
@@ -518,7 +518,7 @@ export const Rentals = ({ setActiveTab }) => {
           <div className="absolute -right-6 -top-6 w-24 h-24 bg-indigo-50 rounded-full blur-2xl group-hover:bg-indigo-100/70 transition-colors pointer-events-none" />
           <div className="flex items-start justify-between relative z-10 gap-1.5">
             <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
-              <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
+              <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
                 Tugatilgan ijara
               </span>
               <div className="text-2xl sm:text-[26px] max-sm:text-lg font-black text-indigo-700 dark:text-indigo-300 tracking-tight leading-tight tabular-nums">
@@ -536,7 +536,7 @@ export const Rentals = ({ setActiveTab }) => {
           <div className="absolute -right-6 -top-6 w-24 h-24 bg-rose-50 rounded-full blur-2xl group-hover:bg-rose-100/70 transition-colors pointer-events-none" />
           <div className="flex items-start justify-between relative z-10 gap-1.5">
             <div className="space-y-1 max-sm:space-y-0.5 min-w-0">
-              <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block truncate">
+              <span className="text-[11px] max-sm:text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300 block sm:truncate max-sm:whitespace-normal max-sm:overflow-visible max-sm:leading-tight break-words">
                 Muddati o‘tgan
               </span>
               <div className="text-2xl sm:text-[26px] max-sm:text-lg font-black text-rose-600 tracking-tight leading-tight tabular-nums">

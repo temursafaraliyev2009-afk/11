@@ -365,7 +365,8 @@ export function toDBSale(s, storeId) {
   const singleGramUnitItem = paidOnlyItems.length === 1 && paidOnlyItems[0]?.isGramUnitSale === true ? paidOnlyItems[0] : null;
   const resolvedIsWeighted = s.isWeighted === true || Boolean(singleWeightedItem);
   const resolvedIsGramUnitSale = !resolvedIsWeighted && (s.isGramUnitSale === true || Boolean(singleGramUnitItem));
-  const needsExactQty = resolvedIsWeighted || resolvedIsGramUnitSale || (Number(s.qty) > 0 && Number(s.qty) % 1 !== 0);
+  const parsedQty = Number(s.qty);
+  const needsExactQty = resolvedIsWeighted || resolvedIsGramUnitSale || (Number.isFinite(parsedQty) && (parsedQty <= 0 || parsedQty % 1 !== 0));
   const resolvedUnitWeight = resolveProductUnitWeightGrams(s.unitWeightGrams ?? singleGramUnitItem?.unitWeightGrams);
   const extraMeta = {
     agreedTotal: hasAgreedTotal ? Number(s.agreedTotal) : undefined,

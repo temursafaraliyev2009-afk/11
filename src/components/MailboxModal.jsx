@@ -201,48 +201,51 @@ export const MailboxModal = ({ isOpen, onClose }) => {
         onClick={onClose}
       >
         <div
-          className="bg-white rounded-3xl max-sm:rounded-2xl w-full max-w-2xl max-h-[90vh] max-sm:max-h-[92dvh] shadow-2xl border border-slate-100 flex flex-col overflow-hidden"
+          className="bg-white dark:bg-slate-900 rounded-3xl max-sm:rounded-2xl w-full max-w-2xl max-h-[90vh] max-sm:max-h-[92dvh] shadow-2xl border border-slate-200/90 dark:border-slate-700/80 flex flex-col overflow-hidden"
           onClick={(e) => e.stopPropagation()}
         >
           {/* Top Header */}
-          <div className="flex items-center justify-between px-6 max-sm:px-3.5 py-4.5 max-sm:py-2.5 border-b border-slate-100 bg-gradient-to-r from-slate-50 via-white to-blue-50/30 shrink-0">
-            <div className="flex items-center space-x-3.5 max-sm:space-x-2">
-              <div className="w-11 h-11 max-sm:w-8 max-sm:h-8 rounded-2xl max-sm:rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white flex items-center justify-center shadow-lg shadow-blue-500/25 shrink-0">
+          <div className="flex items-center justify-between px-6 max-sm:px-3.5 py-4 max-sm:py-3 border-b border-slate-200/80 dark:border-slate-800 bg-gradient-to-r from-slate-50 via-white to-blue-50/40 dark:from-slate-900 dark:via-slate-900 dark:to-slate-800/80 shrink-0">
+            <div className="flex items-center space-x-3.5 max-sm:space-x-2.5 min-w-0">
+              <div className="w-11 h-11 max-sm:w-9 max-sm:h-9 rounded-2xl max-sm:rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white flex items-center justify-center shadow-lg shadow-blue-500/25 shrink-0">
                 <Mail className="w-5 h-5 max-sm:w-4 max-sm:h-4" />
               </div>
-              <div>
-                <div className="flex items-center gap-2">
-                  <h3 className="font-black text-slate-900 text-base sm:text-lg max-sm:text-sm leading-tight">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h3 className="font-black text-slate-900 dark:text-white text-base sm:text-lg max-sm:text-sm leading-tight">
                     {t('mailboxTitle', 'Pochta va Xabarlar')}
                   </h3>
                   {pendingCount > 0 && (
-                    <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-rose-500 text-white animate-pulse">
+                    <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-rose-500 text-white">
                       {pendingCount} {t('newNotificationsCount', 'yangi')}
                     </span>
                   )}
                 </div>
-                <p className="text-xs text-slate-400 font-medium mt-0.5 max-sm:hidden">
+                <p className="text-xs text-slate-600 dark:text-slate-300 font-medium mt-0.5 max-sm:text-[11px] max-sm:leading-snug">
                   {t('mailboxSubtitle', 'Xodimlik takliflari va do‘kon xabarlari markazi')}
                 </p>
               </div>
             </div>
 
             <button
+              type="button"
               onClick={onClose}
-              className="p-2 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer"
+              aria-label={t('close', 'Yopish')}
+              className="p-2 rounded-xl text-slate-500 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
             >
               <X className="w-5 h-5" />
             </button>
           </div>
 
           {/* Navigation Tabs */}
-          <div className="flex items-center px-6 max-sm:px-3.5 pt-3 max-sm:pt-2 border-b border-slate-100 gap-2 overflow-x-auto scrollbar-none shrink-0">
+          <div className="flex items-center px-6 max-sm:px-3.5 pt-3 max-sm:pt-2 border-b border-slate-200/80 dark:border-slate-800 gap-2 overflow-x-auto scrollbar-none shrink-0 bg-slate-50/40 dark:bg-slate-900/60">
             <button
+              type="button"
               onClick={() => setActiveTab('inbox')}
-              className={`flex items-center space-x-2 pb-3 max-sm:pb-2 px-3 max-sm:px-2 text-xs font-extrabold border-b-2 transition-all cursor-pointer shrink-0 ${
+              className={`flex items-center space-x-2 pb-3 max-sm:pb-2 px-3 max-sm:px-2.5 text-xs font-extrabold border-b-2 transition-all cursor-pointer shrink-0 ${
                 activeTab === 'inbox'
-                  ? 'border-blue-600 text-blue-600'
-                  : 'border-transparent text-slate-400 hover:text-slate-700'
+                  ? 'border-blue-600 text-blue-700 dark:text-blue-400'
+                  : 'border-transparent text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
               <Inbox className="w-4 h-4" />
@@ -463,36 +466,45 @@ export const MailboxModal = ({ isOpen, onClose }) => {
             {activeTab === 'all' && (
               <>
                 {visibleMessages.length === 0 ? (
-                  <div className="py-12 text-center space-y-3">
-                    <div className="w-16 h-16 rounded-3xl bg-slate-100 text-slate-400 flex items-center justify-center mx-auto">
-                      <Bell className="w-8 h-8 stroke-[1.5]" />
+                  <div className="py-12 max-sm:py-8 text-center space-y-3">
+                    <div className="w-16 h-16 max-sm:w-12 max-sm:h-12 rounded-3xl max-sm:rounded-2xl bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-300 flex items-center justify-center mx-auto border border-slate-200/70 dark:border-slate-700">
+                      <Bell className="w-8 h-8 max-sm:w-6 max-sm:h-6 stroke-[1.5]" />
                     </div>
-                    <div>
-                      <h4 className="font-extrabold text-slate-700 text-sm">{t('noAllMessages', 'Xabarlar yo‘q')}</h4>
-                      <p className="text-xs text-slate-400 mt-1">
+                    <div className="px-4">
+                      <h4 className="font-extrabold text-slate-800 dark:text-slate-100 text-sm">{t('noAllMessages', 'Xabarlar yo‘q')}</h4>
+                      <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 leading-relaxed">
                         {t('mailboxSubtitle', 'Sizga yuborilgan barcha bildirishnomalar va takliflar bu yerda aks etadi.')}
                       </p>
                     </div>
                   </div>
                 ) : (
-                  visibleMessages.map((m) => (
+                  visibleMessages.map((m) => {
+                    const isUnread = m.read === false || m.isRead === false || (m.type === 'staff_invitation' && m.status === 'Kutilmoqda');
+                    return (
                     <div
                       key={m.id}
-                      className="p-4 rounded-3xl bg-slate-50 border border-slate-200/80 space-y-2 text-xs"
+                      className={`p-4 max-sm:p-3 rounded-2xl border space-y-2.5 text-xs transition-colors ${
+                        isUnread
+                          ? 'bg-blue-50/75 dark:bg-blue-950/35 border-blue-200 dark:border-blue-500/40 shadow-xs'
+                          : 'bg-slate-50/90 dark:bg-slate-800/60 border-slate-200/90 dark:border-slate-700/80'
+                      }`}
                     >
-                      <div className="flex items-center justify-between border-b border-slate-200/60 pb-2">
-                        <div className="flex items-center gap-2">
-                          <span className="font-extrabold text-slate-900">
+                      <div className="flex items-start justify-between gap-2 border-b border-slate-200/70 dark:border-slate-700/70 pb-2">
+                        <div className="flex items-center gap-2 flex-wrap min-w-0">
+                          {isUnread && (
+                            <span className="w-2 h-2 rounded-full bg-blue-600 dark:bg-blue-400 shrink-0" title="O‘qilmagan" />
+                          )}
+                          <span className="font-extrabold text-slate-900 dark:text-white leading-snug">
                             {m.title || (m.type === 'staff_invitation' ? t('staffInvitationType', 'Xodimlik taklifi') : t('notifications', 'Xabar'))}
                           </span>
                           {m.storeName && (
-                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-blue-50 text-blue-700">
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-blue-100/80 dark:bg-blue-900/50 text-blue-800 dark:text-blue-200">
                               {m.storeName}
                             </span>
                           )}
                         </div>
-                        <div className="flex items-center gap-2">
-                          <span className="text-[10px] text-slate-400 font-medium">
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="text-[10px] text-slate-600 dark:text-slate-300 font-semibold whitespace-nowrap">
                             {formatDate(m.createdAt)}
                           </span>
                           {m.type === 'staff_invitation' && m.status === 'Kutilmoqda' && (
@@ -500,7 +512,7 @@ export const MailboxModal = ({ isOpen, onClose }) => {
                               type="button"
                               onClick={() => handleDelete(m)}
                               disabled={actionLoading === m.id}
-                              className="p-1.5 rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer disabled:opacity-50"
+                              className="p-1.5 rounded-xl text-slate-500 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition-colors cursor-pointer disabled:opacity-50"
                               title={t('delete', 'O‘chirish')}
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -508,16 +520,24 @@ export const MailboxModal = ({ isOpen, onClose }) => {
                           )}
                         </div>
                       </div>
-                      <p className="text-slate-700 font-medium leading-relaxed">
+                      <p className="text-slate-800 dark:text-slate-100 font-medium leading-relaxed">
                         {m.message ||
                           `"${m.storeName}" do‘koniga xodimlik taklifi yuborildi. Holati: ${m.status}`}
                       </p>
-                      <div className="flex items-center justify-between text-[11px] text-slate-500 pt-1">
-                        <span>{t('staffNameLabel', 'Yuboruvchi')}: {m.fromUser?.name || m.fromUser?.email}</span>
-                        <span className="font-bold text-slate-700">{t('status', 'Holat')}: {m.status}</span>
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-300 pt-1">
+                        <span className="truncate max-w-full">{t('staffNameLabel', 'Yuboruvchi')}: <strong className="text-slate-800 dark:text-slate-100">{m.fromUser?.name || m.fromUser?.email}</strong></span>
+                        <span className={`font-bold px-2 py-0.5 rounded-lg border text-[10px] ${
+                          m.status === 'Qabul qilindi'
+                            ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-700/60'
+                            : m.status === 'Rad etildi'
+                            ? 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-700/60'
+                            : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
+                        }`}>
+                          {t('status', 'Holat')}: {m.status}
+                        </span>
                       </div>
                     </div>
-                  ))
+                  );})
                 )}
               </>
             )}
