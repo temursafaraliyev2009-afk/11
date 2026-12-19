@@ -81,6 +81,10 @@ import {
   subscribeOutbox,
   getPendingTombstoneIds
 } from '../services/syncOutbox';
+import {
+  inspectCloudJwtSessionState,
+  createSingleFlightReconnectRunner
+} from '../utils/cloudErrorUtils';
 import { isMigrationDone, markMigrationDone, migrateStoreDataToCloud } from '../utils/localToCloudMigration';
 import { validatePromotionDraft } from '../utils/promotionUtils';
 import { calculateProductDiscountPricing, normalizeDiscountPercent } from '../utils/discountUtils';
@@ -705,6 +709,7 @@ export const StoreProvider = ({ children }) => {
   const ensureStorePromisesRef = useRef(new Map());
   const ensureStoreFnRef = useRef(null);
   const flushLockRef = useRef(null);
+  const reconnectInFlightRef = useRef(null);
 
   const [storesHydrated, setStoresHydrated] = useState(() => !isSupabaseConfigured || !currentUserId || !isValidUUID(currentUserId));
   const [cloudHydrationStatus, setCloudHydrationStatus] = useState('idle');
@@ -1053,7 +1058,7 @@ export const StoreProvider = ({ children }) => {
     const isOnlineNow = typeof navigator === 'undefined' || navigator.onLine !== false;
     if (isSupabaseConfigured && isValidUUID(activeUid) && sId && isOnlineNow) {
       try {
-        const cloudProds = await svcDB.products.read(sId);
+        const cloudProds = await svcDB.products.read(sId, { suppressRetryableErrorEvent: true });
         if (Array.isArray(cloudProds)) {
           for (const cp of cloudProds) {
             if (cp && !isItemPendingDelete(cp.id) && normalizeCategoryKey(cp.category) === key) {
@@ -1274,7 +1279,10 @@ export const StoreProvider = ({ children }) => {
     }
 
     const p = (async () => {
-      const ok = await svcDB.stores.ensureStore(storeObj, uid);
+      const ok = await svcDB.stores.ensureStore(storeObj, uid, {
+        suppressRetryableErrorEvent: true,
+        rethrowError: true
+      });
       if (ok) {
         ensuredStoreIdsRef.current.add(storeId);
         return true;
@@ -1327,14 +1335,37 @@ export const StoreProvider = ({ children }) => {
     if (!isSupabaseConfigured || !op.storeId || !uid || !isValidUUID(uid)) {
       throw Object.assign(new Error('Supabase faol sessiyasi mavjud emas'), { code: '401' });
     }
-    const hasJwt = await hasValidCloudJwtSession();
-    if (!hasJwt) {
-      throw Object.assign(new Error('Avtorizatsiya sessiyasi (JWT) topilmadi'), { code: '401' });
+    if (activeUserIdRef.current && String(activeUserIdRef.current) !== String(uid)) {
+      throw Object.assign(new Error('Avtorizatsiya sessiyasi boshqa foydalanuvchiga tegishli'), { code: '401' });
     }
+    const jwtState = await inspectCloudJwtSessionState({
+      supabaseClient: supabase,
+      expectedUserId: uid,
+      isConfigured: isSupabaseConfigured,
+      isOfflineFallback: Boolean(authUser?.isOfflineFallback || authUserRef.current?.isOfflineFallback),
+      isOnline: typeof navigator === 'undefined' ? true : navigator.onLine !== false,
+      hasActiveAuthUser: Boolean(
+        authUserRef.current &&
+        String(authUserRef.current.id || authUserRef.current.uid || '') === String(uid)
+      )
+    });
+    if (!jwtState.valid) {
+      throw Object.assign(
+        new Error(jwtState.message || 'Avtorizatsiya sessiyasi (JWT) topilmadi'),
+        {
+          code: jwtState.code || '401',
+          reason: jwtState.reason,
+          ...(jwtState.code === 'OFFLINE' ? { isOffline: true } : {}),
+          ...(jwtState.cause ? { cause: jwtState.cause } : {})
+        }
+      );
+    }
+
+    const outboxOpts = { suppressRetryableErrorEvent: true };
 
     if (op.entity === 'stores' && op.action === 'upsert') {
       const rec = op.payload?.record || op.payload;
-      await svcDB.stores.upsert(rec, uid);
+      await svcDB.stores.upsert(rec, uid, outboxOpts);
       ensuredStoreIdsRef.current.add(op.storeId);
       return true;
     }
@@ -1346,7 +1377,8 @@ export const StoreProvider = ({ children }) => {
         if (op.action === 'upsert') {
           const rec = op.payload?.record || op.payload;
           const upsertRes = await svcDB.products.upsert(op.storeId, rec, {
-            preserveServerStock: op.payload?.preserveServerStock === true
+            preserveServerStock: op.payload?.preserveServerStock === true,
+            suppressRetryableErrorEvent: true
           });
           const rawDelta = op.payload?.stockDelta;
           const hasDelta =
@@ -1377,47 +1409,47 @@ export const StoreProvider = ({ children }) => {
             opId: op.opId
           });
         }
-        if (op.action === 'delete') return await svcDB.products.delete(op.storeId, op.recordId);
+        if (op.action === 'delete') return await svcDB.products.delete(op.storeId, op.recordId, outboxOpts);
         break;
       case 'sales':
         if (op.action === 'upsert') {
           if (Array.isArray(op.payload?.stockUpdates) && op.payload.stockUpdates.length > 0) {
-            return await upsertSaleWithStock(op.storeId, op.payload.record, op.payload.stockUpdates);
+            return await upsertSaleWithStock(op.storeId, op.payload.record, op.payload.stockUpdates, outboxOpts);
           }
-          return await svcDB.sales.upsert(op.storeId, op.payload?.record || op.payload);
+          return await svcDB.sales.upsert(op.storeId, op.payload?.record || op.payload, outboxOpts);
         }
         if (op.action === 'delete') {
-          return await cancelSaleWithStock(op.storeId, op.recordId, op.payload?.stockUpdates || [], op.opId);
+          return await cancelSaleWithStock(op.storeId, op.recordId, op.payload?.stockUpdates || [], op.opId, null, outboxOpts);
         }
         break;
       case 'debts':
-        if (op.action === 'upsert') return await svcDB.debts.upsert(op.storeId, op.payload?.record || op.payload);
-        if (op.action === 'addPayment') return await svcDB.debts.addPayment(op.storeId, op.payload?.debtId || op.recordId, op.payload);
-        if (op.action === 'delete') return await svcDB.debts.delete(op.storeId, op.recordId);
+        if (op.action === 'upsert') return await svcDB.debts.upsert(op.storeId, op.payload?.record || op.payload, outboxOpts);
+        if (op.action === 'addPayment') return await svcDB.debts.addPayment(op.storeId, op.payload?.debtId || op.recordId, op.payload, outboxOpts);
+        if (op.action === 'delete') return await svcDB.debts.delete(op.storeId, op.recordId, outboxOpts);
         break;
       case 'orders':
-        if (op.action === 'upsert') return await svcDB.orders.upsert(op.storeId, op.payload?.record || op.payload);
+        if (op.action === 'upsert') return await svcDB.orders.upsert(op.storeId, op.payload?.record || op.payload, outboxOpts);
         if (op.action === 'updateStatus') return await svcDB.orders.updateStatus(op.storeId, op.recordId, op.payload?.status);
-        if (op.action === 'delete') return await svcDB.orders.delete(op.storeId, op.recordId);
+        if (op.action === 'delete') return await svcDB.orders.delete(op.storeId, op.recordId, outboxOpts);
         break;
       case 'rentals':
         if (op.action === 'upsert') {
           if (Array.isArray(op.payload?.stockUpdates) && op.payload.stockUpdates.length > 0) {
-            return await upsertRentalWithStock(op.storeId, op.payload.record, op.payload.stockUpdates);
+            return await upsertRentalWithStock(op.storeId, op.payload.record, op.payload.stockUpdates, outboxOpts);
           }
-          return await svcDB.rentals.upsert(op.storeId, op.payload?.record || op.payload);
+          return await svcDB.rentals.upsert(op.storeId, op.payload?.record || op.payload, outboxOpts);
         }
         if (op.action === 'updateStatus') {
           if (Array.isArray(op.payload?.stockUpdates) && op.payload.stockUpdates.length > 0 && op.payload?.record) {
-            return await upsertRentalWithStock(op.storeId, op.payload.record, op.payload.stockUpdates);
+            return await upsertRentalWithStock(op.storeId, op.payload.record, op.payload.stockUpdates, outboxOpts);
           }
           return await svcDB.rentals.updateStatus(op.storeId, op.recordId, op.payload?.status, op.payload?.returnedDate);
         }
         if (op.action === 'delete') {
           if (Array.isArray(op.payload?.stockUpdates) && op.payload.stockUpdates.length > 0) {
-            return await deleteRentalWithStock(op.storeId, op.recordId, op.payload.stockUpdates);
+            return await deleteRentalWithStock(op.storeId, op.recordId, op.payload.stockUpdates, outboxOpts);
           }
-          return await svcDB.rentals.delete(op.storeId, op.recordId);
+          return await svcDB.rentals.delete(op.storeId, op.recordId, outboxOpts);
         }
         break;
       case 'installments':
@@ -1427,14 +1459,14 @@ export const StoreProvider = ({ children }) => {
               initialSale: op.payload.initialSale || null,
               relatedSales: op.payload.relatedSales || [],
               stockUpdates: op.payload.stockUpdates || []
-            });
+            }, outboxOpts);
           }
-          return await svcDB.installmentContracts.upsert(op.storeId, op.payload?.record || op.payload);
+          return await svcDB.installmentContracts.upsert(op.storeId, op.payload?.record || op.payload, outboxOpts);
         }
         if (op.action === 'addPayment') {
-          await svcDB.installmentContracts.addPayment(op.storeId, op.payload?.contractId || op.recordId, op.payload);
+          await svcDB.installmentContracts.addPayment(op.storeId, op.payload?.contractId || op.recordId, op.payload, outboxOpts);
           if (op.payload?.paymentSale) {
-            await svcDB.sales.upsert(op.storeId, op.payload.paymentSale);
+            await svcDB.sales.upsert(op.storeId, op.payload.paymentSale, outboxOpts);
           }
           return true;
         }
@@ -1442,23 +1474,23 @@ export const StoreProvider = ({ children }) => {
           return await upsertInstallmentWithRelated(op.storeId, op.payload.updatedContract, {
             relatedSales: op.payload.updatedSales || [],
             stockUpdates: op.payload.stockUpdates || []
-          });
+          }, outboxOpts);
         }
         if (op.action === 'restore') {
           return await upsertInstallmentWithRelated(op.storeId, op.payload.restoredContract, {
             relatedSales: op.payload.updatedSales || [],
             stockUpdates: op.payload.stockUpdates || []
-          });
+          }, outboxOpts);
         }
-        if (op.action === 'delete') return await svcDB.installmentContracts.delete(op.storeId, op.recordId);
+        if (op.action === 'delete') return await svcDB.installmentContracts.delete(op.storeId, op.recordId, outboxOpts);
         break;
       case 'expenses':
-        if (op.action === 'upsert') return await svcDB.expenses.upsert(op.storeId, op.payload?.record || op.payload);
-        if (op.action === 'delete') return await svcDB.expenses.delete(op.storeId, op.recordId);
+        if (op.action === 'upsert') return await svcDB.expenses.upsert(op.storeId, op.payload?.record || op.payload, outboxOpts);
+        if (op.action === 'delete') return await svcDB.expenses.delete(op.storeId, op.recordId, outboxOpts);
         break;
       case 'promotions':
-        if (op.action === 'upsert') return await svcDB.productPromotions.upsert(op.storeId, op.payload?.record || op.payload);
-        if (op.action === 'delete') return await svcDB.productPromotions.delete(op.storeId, op.recordId);
+        if (op.action === 'upsert') return await svcDB.productPromotions.upsert(op.storeId, op.payload?.record || op.payload, outboxOpts);
+        if (op.action === 'delete') return await svcDB.productPromotions.delete(op.storeId, op.recordId, outboxOpts);
         break;
       case 'employees':
         if (op.action === 'updateRole') return await svcDB.storeEmployees.updateRole(op.storeId, op.payload?.employee, op.payload?.newRole);
@@ -1470,7 +1502,7 @@ export const StoreProvider = ({ children }) => {
         break;
     }
     return true;
-  }, [ensureStoreExistsBeforeWrite, hasValidCloudJwtSession]);
+  }, [ensureStoreExistsBeforeWrite, authUser?.isOfflineFallback]);
 
   const flushOutboxQueue = useCallback(async ({ targetOpId = null, silent = false } = {}) => {
     const uid = activeUserIdRef.current;
@@ -1516,13 +1548,19 @@ export const StoreProvider = ({ children }) => {
                 message: err?.message || 'Omborda yetarli qoldiq qolmagani uchun oflayn savdo server tomonidan rad etildi va bekor qilindi.'
               });
               // Serverdagi haqiqiy qoldiq bilan qayta moslashtirish
-              loadStoreData(op.storeId).then((cloudData) => {
-                if (cloudData && Array.isArray(cloudData.products) && activeUserIdRef.current === uid) {
+              loadStoreData(op.storeId, { suppressRetryableErrorEvent: true }).then((cloudData) => {
+                if (
+                  cloudData &&
+                  Array.isArray(cloudData.products) &&
+                  activeUserIdRef.current === uid &&
+                  activeStoreIdRef.current === op.storeId
+                ) {
                   setAndPersistEntity('products', prev => reconcileEntityWithCloud(
+                    uid,
+                    op.storeId,
                     'products',
-                    prev,
                     cloudData.products,
-                    { userId: uid, storeId: op.storeId }
+                    prev
                   ));
                 }
               }).catch(() => {});
@@ -1536,7 +1574,16 @@ export const StoreProvider = ({ children }) => {
             continue;
           } else {
             if (!silent && op.opId === targetOpId) {
-              notifySyncEvent('queued', { entity: op.entity, action: op.action, id: op.recordId, message: err?.message });
+              const persistedInOutbox = readOutboxQueue(uid).some(
+                item => item.opId === op.opId && !item.terminalError
+              );
+              notifySyncEvent('queued', {
+                entity: op.entity,
+                action: op.action,
+                id: op.recordId,
+                savedLocally: persistedInOutbox,
+                message: err?.message
+              });
             }
             if (op.opId === targetOpId) {
               targetResult = { synced: false, queued: true, error: err };
@@ -1571,11 +1618,17 @@ export const StoreProvider = ({ children }) => {
     if (!isSupabaseConfigured || !effectiveStoreId) {
       return { synced: true, queued: false, offlineMode: true };
     }
-    if (!uid || !isValidUUID(uid) || authUser?.isOfflineFallback) {
+    if (!uid || !isValidUUID(uid)) {
       if (!silent) {
-        notifySyncEvent('queued', { entity, action, id: recordId, message: 'Oflayn sessiya: lokal xotiraga saqlandi' });
+        notifySyncEvent('offline-queued', {
+          entity,
+          action,
+          id: recordId,
+          savedLocally: false,
+          message: 'Lokal rejim: o‘zgarish faqat qurilmada ko‘rsatilmoqda.'
+        });
       }
-      return { synced: false, queued: true, offlineSession: true };
+      return { synced: false, queued: false, offlineSession: true };
     }
 
     const op = enqueueOutboxOp({
@@ -1588,7 +1641,31 @@ export const StoreProvider = ({ children }) => {
       coalesce
     });
     setPendingSyncCount(getPendingOutboxCount(uid, activeStoreIdRef.current));
-    if (!op) return { synced: false, queued: false };
+    if (!op) {
+      if (!silent) {
+        notifySyncEvent('error', {
+          entity,
+          action,
+          id: recordId,
+          savedLocally: false,
+          message: 'Lokal xotiraga (Outbox) saqlab bo‘lmadi.'
+        });
+      }
+      return { synced: false, queued: false };
+    }
+
+    if (authUser?.isOfflineFallback || authUserRef.current?.isOfflineFallback) {
+      if (!silent) {
+        notifySyncEvent('queued', {
+          entity,
+          action,
+          id: recordId,
+          savedLocally: true,
+          message: 'Oflayn sessiya: o‘zgarish qurilmada saqlandi va aloqa tiklanganda yuboriladi.'
+        });
+      }
+      return { synced: false, queued: true, offlineSession: true };
+    }
 
     const res = await flushOutboxQueue({ targetOpId: op.opId, silent });
     const tr = res.targetResult;
@@ -1618,24 +1695,41 @@ export const StoreProvider = ({ children }) => {
     ) {
       return;
     }
-    const handleReconnect = async () => {
-      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
-      const pending = getPendingOutboxCount(currentUserId);
-      if (pending > 0) {
+    const runSingleFlightReconnect = createSingleFlightReconnectRunner({
+      cooldownMs: 1500,
+      onRun: async () => {
+        const pending = getPendingOutboxCount(currentUserId);
+        if (pending <= 0) return;
         const hasJwt = await hasValidCloudJwtSession();
         if (!hasJwt) return;
-        flushOutboxQueue({ silent: true }).catch(() => {});
+        await flushOutboxQueue({ silent: true }).catch(() => {});
+      }
+    });
+    const handleReconnect = async ({ source = 'focus' } = {}) => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (reconnectInFlightRef.current && source !== 'online') return;
+      const promise = runSingleFlightReconnect({ source });
+      reconnectInFlightRef.current = promise;
+      try {
+        await promise;
+      } finally {
+        if (reconnectInFlightRef.current === promise) {
+          reconnectInFlightRef.current = null;
+        }
       }
     };
+    const handleOnline = () => handleReconnect({ source: 'online' });
+    const handleFocus = () => handleReconnect({ source: 'focus' });
     const handleVisibility = () => {
-      if (document.visibilityState === 'visible') handleReconnect();
+      if (document.visibilityState === 'visible') handleReconnect({ source: 'visibility' });
     };
-    window.addEventListener('online', handleReconnect);
-    window.addEventListener('focus', handleReconnect);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('focus', handleFocus);
     document.addEventListener('visibilitychange', handleVisibility);
     return () => {
-      window.removeEventListener('online', handleReconnect);
-      window.removeEventListener('focus', handleReconnect);
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('focus', handleFocus);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, [currentUserId, authUser?.isOfflineFallback, hasValidCloudJwtSession, flushOutboxQueue]);
@@ -1852,7 +1946,9 @@ export const StoreProvider = ({ children }) => {
           const hasCloudErrors = cloud.errors && Object.values(cloud.errors).some(Boolean);
           setCloudErrors(cloud?.errors || {});
           setCloudHydrationStatus(hasCloudErrors ? 'error' : 'ready');
-          setLastSyncTime(formatSyncTimeLabel());
+          if (!hasCloudErrors) {
+            setLastSyncTime(formatSyncTimeLabel());
+          }
         } catch (err) {
           if (!cancelled) {
             setCloudErrors({ general: err?.message || 'Bulutdan ma’lumotlarni yuklashda xatolik yuz berdi' });
@@ -2333,12 +2429,12 @@ export const StoreProvider = ({ children }) => {
       const hasJwt = await hasValidCloudJwtSession();
       if (hasJwt) {
         try {
-          await svcDB.stores.upsert(newStore, currentUserId);
+          await svcDB.stores.upsert(newStore, currentUserId, { suppressRetryableErrorEvent: true });
           ensuredStoreIdsRef.current.add(newStore.id);
         } catch (err) {
           console.error('[createNewStore] Supabase stores.upsert xatosi:', err);
           if (isRetryableCloudError(err)) {
-            enqueueOutboxOp({
+            const queuedStoreOp = enqueueOutboxOp({
               userId: currentUserId,
               storeId: newStore.id,
               entity: 'stores',
@@ -2346,12 +2442,30 @@ export const StoreProvider = ({ children }) => {
               recordId: newStore.id,
               payload: { record: newStore }
             });
+            setPendingSyncCount(getPendingOutboxCount(currentUserId, activeStoreIdRef.current));
+            if (queuedStoreOp) {
+              notifySyncEvent('queued', {
+                entity: 'stores',
+                action: 'upsert',
+                id: newStore.id,
+                savedLocally: true,
+                message: err?.message
+              });
+            } else {
+              notifySyncEvent('error', {
+                table: 'stores',
+                action: 'upsert',
+                id: newStore.id,
+                savedLocally: false,
+                message: err?.message || 'Do‘konni lokal Outbox navbatiga saqlab bo‘lmadi.'
+              });
+            }
           } else {
             throw new Error(`Do‘konni serverda yaratib bo‘lmadi: ${err.message || 'Baza xatosi'}`);
           }
         }
       } else {
-        enqueueOutboxOp({
+        const queuedStoreOp = enqueueOutboxOp({
           userId: currentUserId,
           storeId: newStore.id,
           entity: 'stores',
@@ -2359,6 +2473,24 @@ export const StoreProvider = ({ children }) => {
           recordId: newStore.id,
           payload: { record: newStore }
         });
+        setPendingSyncCount(getPendingOutboxCount(currentUserId, activeStoreIdRef.current));
+        if (queuedStoreOp) {
+          notifySyncEvent('queued', {
+            entity: 'stores',
+            action: 'upsert',
+            id: newStore.id,
+            savedLocally: true,
+            message: 'Internet bilan aloqa uzildi. Yangi do‘kon qurilmada saqlandi va aloqa tiklanganda yuboriladi.'
+          });
+        } else {
+          notifySyncEvent('error', {
+            table: 'stores',
+            action: 'upsert',
+            id: newStore.id,
+            savedLocally: false,
+            message: 'Yangi do‘konni lokal Outbox navbatiga saqlab bo‘lmadi.'
+          });
+        }
       }
     }
 
@@ -5569,24 +5701,40 @@ export const StoreProvider = ({ children }) => {
     try {
       const hasJwt = await hasValidCloudJwtSession();
       if (!hasJwt) {
+        const pendingCount = getPendingOutboxCount(uid, sId);
         notifySyncEvent('offline-queued', {
           entity: 'sync',
           action: 'syncNow',
-          message: 'Internet yoki faol bulut sessiyasi mavjud emas — lokal ma\'lumotlar saqlandi'
+          savedLocally: pendingCount > 0,
+          pendingCount,
+          message: pendingCount > 0
+            ? 'Internet bilan aloqa uzildi. O‘zgarish qurilmada saqlandi va aloqa tiklanganda yuboriladi.'
+            : 'Internet yoki faol bulut sessiyasi mavjud emas — qurilmadagi ma’lumotlar ko‘rsatilmoqda.'
         });
-        setLastSyncTime(formatSyncTimeLabel());
         return;
       }
 
       await flushOutboxQueue({ silent: false });
+      let hasCloudReadErrors = false;
       if (sId) {
         const storeVerified = await verifyStoreMembershipInCloud(sId);
         if (!storeVerified) {
-          setLastSyncTime(formatSyncTimeLabel());
+          const pendingCount = getPendingOutboxCount(uid, sId);
+          notifySyncEvent('offline-queued', {
+            entity: 'sync',
+            action: 'syncNow',
+            savedLocally: pendingCount > 0,
+            pendingCount,
+            message: 'Bulut bilan aloqa vaqtincha uzildi — qurilmadagi ma’lumotlar saqlanib turibdi.'
+          });
           return;
         }
-        const cloud = await loadStoreData(sId);
+        const cloud = await loadStoreData(sId, { suppressRetryableErrorEvent: true });
         setCloudErrors(cloud?.errors || {});
+        const readErrorObjects = Object.entries(cloud?.errors || {})
+          .filter(([, msg]) => Boolean(msg))
+          .map(([key, msg]) => cloud?.errorDetails?.[key] || { message: msg });
+        hasCloudReadErrors = readErrorObjects.length > 0;
         if (activeStoreIdRef.current === sId && activeUserIdRef.current === uid) {
           const apply = (entity, list, sortFn = null) => {
             if (!Array.isArray(list)) return;
@@ -5606,11 +5754,46 @@ export const StoreProvider = ({ children }) => {
           apply('promotions', cloud.promotions);
           apply('activities', cloud.activities, (a, b) => (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0));
         }
+        if (hasCloudReadErrors) {
+          const allRetryable = readErrorObjects.every((errObj) => isRetryableCloudError(errObj));
+          if (allRetryable) {
+            const pendingCount = getPendingOutboxCount(uid, sId);
+            notifySyncEvent('offline-queued', {
+              entity: 'sync',
+              action: 'syncNow',
+              savedLocally: pendingCount > 0,
+              pendingCount,
+              message: 'Internet bilan aloqa uzildi — qurilmadagi mavjud ma’lumotlar saqlanib turibdi.'
+            });
+          } else {
+            const firstTerminal = readErrorObjects.find((errObj) => !isRetryableCloudError(errObj)) || readErrorObjects[0];
+            notifySyncEvent('error', {
+              entity: 'sync',
+              action: 'syncNow',
+              message: firstTerminal?.message || 'Bulutdan ma’lumotlarni o‘qishda xatolik yuz berdi.'
+            });
+          }
+        }
       }
-      setLastSyncTime(formatSyncTimeLabel());
-      logActivity(currentUserName, `Ma'lumotlar sinxronlandi`, `Bulut serveri bilan muvaffaqiyatli bog‘landi`, 'Sinxron');
+      if (!hasCloudReadErrors) {
+        setLastSyncTime(formatSyncTimeLabel());
+        logActivity(currentUserName, `Ma'lumotlar sinxronlandi`, `Bulut serveri bilan muvaffaqiyatli bog‘landi`, 'Sinxron');
+      }
     } catch (err) {
-      notifySyncEvent('error', { entity: 'sync', action: 'syncNow', message: err?.message });
+      if (isRetryableCloudError(err)) {
+        const pendingCount = getPendingOutboxCount(uid, sId);
+        notifySyncEvent('offline-queued', {
+          entity: 'sync',
+          action: 'syncNow',
+          savedLocally: pendingCount > 0,
+          pendingCount,
+          message: pendingCount > 0
+            ? 'Internet bilan aloqa uzildi. O‘zgarish qurilmada saqlandi va aloqa tiklanganda yuboriladi.'
+            : 'Internet bilan aloqa uzildi — qurilmadagi mavjud ma’lumotlar ko‘rsatilmoqda.'
+        });
+      } else {
+        notifySyncEvent('error', { entity: 'sync', action: 'syncNow', message: err?.message });
+      }
     } finally {
       setIsSyncing(false);
     }

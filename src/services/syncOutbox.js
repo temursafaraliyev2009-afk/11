@@ -12,6 +12,9 @@ const PENDING_UNDO_PREFIX = 'savatchi_pending_undo_deletes_';
 
 import { resolveProductStatus } from '../utils/stockThresholdUtils.js';
 import { isGramUnit, applyGramUnitStockDelta } from '../utils/weightUtils.js';
+import { isRetryableCloudError, isTransientNetworkError } from '../utils/cloudErrorUtils.js';
+
+export { isRetryableCloudError, isTransientNetworkError };
 
 const _listeners = new Set();
 
@@ -85,7 +88,7 @@ export function readOutboxQueue(userId) {
 
 export function writeOutboxQueue(userId, ops) {
   const ls = getStorage();
-  if (!ls || !userId) return;
+  if (!ls || !userId) return false;
   try {
     const clean = Array.isArray(ops) ? ops : [];
     if (clean.length === 0) {
@@ -94,8 +97,10 @@ export function writeOutboxQueue(userId, ops) {
       ls.setItem(getOutboxStorageKey(userId), JSON.stringify(clean));
     }
     emitOutboxChanged(userId);
+    return true;
   } catch (e) {
     console.warn('[syncOutbox] Queue saqlashda xato:', e?.message);
+    return false;
   }
 }
 
@@ -332,8 +337,8 @@ export function enqueueOutboxOp({
       }
       target.updatedAt = nowIso;
       queue[existingUpsertIdx] = target;
-      writeOutboxQueue(userId, queue);
-      return target;
+      const savedFolded = writeOutboxQueue(userId, queue);
+      return savedFolded ? target : null;
     }
 
     // Aks holda eski bir xil partial op ni almashtirish (updateStock delta larini bir-biriga qo'shib saqlash)
@@ -380,8 +385,8 @@ export function enqueueOutboxOp({
   }
 
   queue.push(nextOp);
-  writeOutboxQueue(userId, queue);
-  return nextOp;
+  const saved = writeOutboxQueue(userId, queue);
+  return saved ? nextOp : null;
 }
 
 export function removeOutboxOp(userId, opId) {
@@ -412,70 +417,7 @@ export function markOutboxOpAttempt(userId, opId, errorMessage, terminalError = 
   if (changed) writeOutboxQueue(userId, next);
 }
 
-export function isRetryableCloudError(err) {
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
-  if (!err) return true;
-  const msg = String(err.message || err.error_description || err || '').toLowerCase();
-  const code = String(err.code || err.status || '').toLowerCase();
-
-  // Tarmoq / vaqtinchalik server xatolari -> Qayta urinish shart
-  if (
-    msg.includes('failed to fetch') ||
-    msg.includes('networkerror') ||
-    msg.includes('network request failed') ||
-    msg.includes('load failed') ||
-    msg.includes('fetcherror') ||
-    msg.includes('timeout') ||
-    msg.includes('timed out') ||
-    msg.includes('econnrefused') ||
-    msg.includes('enotfound') ||
-    msg.includes('offline') ||
-    msg.includes('abort') ||
-    code === '0' ||
-    code === '502' ||
-    code === '503' ||
-    code === '504' ||
-    code === '429'
-  ) {
-    return true;
-  }
-
-  // Sessiya / JWT yo'qligi -> qayta kirish yoki token yangilanishi bilan yuborilishi uchun saqlab qolamiz
-  if (
-    msg.includes('jwt') ||
-    msg.includes('auth session') ||
-    msg.includes('not authenticated') ||
-    code === 'pgrst301' ||
-    code === '401'
-  ) {
-    return true;
-  }
-
-  // SQL cheklov / RLS rad etish / schema mismatch / migration_required -> terminal (cheksiz qayta urinmasin, foydalanuvchiga bildirilsin)
-  if (
-    err?.migrationRequired === true ||
-    code === 'migration_required' ||
-    code === 'pgrst205' ||
-    code === 'pgrst204' ||
-    code === '42501' ||
-    code === '42p01' ||
-    code === '23505' ||
-    code === '23503' ||
-    code === '23514' ||
-    code === '22p02' ||
-    code === '42703' ||
-    msg.includes('row-level security') ||
-    msg.includes('permission denied') ||
-    msg.includes('boshqa egaga tegishli') ||
-    msg.includes('schema cache') ||
-    msg.includes('does not exist') ||
-    msg.includes('migratsiya')
-  ) {
-    return false;
-  }
-
-  return true;
-}
+// isRetryableCloudError va isTransientNetworkError yagona src/utils/cloudErrorUtils.js modulidan eksport qilinadi.
 
 export function getPendingOutboxCount(userId, storeId = null) {
   const queue = readOutboxQueue(userId);

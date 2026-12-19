@@ -424,14 +424,21 @@ export const ToastProvider = ({ children }) => {
       const detail = e.detail || {};
       if (detail.type === 'error') {
         notifyError('Bulut bilan sinxronlash xatosi', detail.message || 'Serverga yozib bo‘lmadi.');
-      } else if (detail.type === 'queued') {
+      } else if (detail.type === 'queued' || detail.type === 'offline-queued') {
         const now = Date.now();
         if (now - lastQueuedToastAtRef.current > 8000) {
           lastQueuedToastAtRef.current = now;
-          notifyWarning(
-            'Navbatga saqlandi (Oflayn)',
-            'O‘zgarish lokal xotiraga saqlandi va tarmoq tiklanganda serverga yuboriladi.'
-          );
+          if (detail.savedLocally === true) {
+            notifyWarning(
+              'Navbatga saqlandi (Oflayn)',
+              'Internet bilan aloqa uzildi. O‘zgarish qurilmada saqlandi va aloqa tiklanganda yuboriladi.'
+            );
+          } else {
+            notifyInfo(
+              'Oflayn rejim',
+              detail.message || 'Internet bilan aloqa yo‘q. Qurilmadagi mavjud ma’lumotlar ko‘rsatilmoqda.'
+            );
+          }
         }
       }
     };
@@ -446,7 +453,7 @@ export const ToastProvider = ({ children }) => {
       window.removeEventListener('savatchi_pending_undo_ready', handlePendingUndoReady);
       window.removeEventListener('savatchi_cloud_event', handleCloudEvent);
     };
-  }, [notifyError, notifyWarning, startUndoSessionTimers]);
+  }, [notifyError, notifyWarning, notifyInfo, startUndoSessionTimers]);
 
   // Unmount bo'lganda taymerlarni xavfsiz tozalash
   useEffect(() => {

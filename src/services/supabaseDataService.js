@@ -16,6 +16,10 @@ import {
   isGramUnit,
   resolveProductUnitWeightGrams
 } from '../utils/weightUtils.js';
+import {
+  isTransientNetworkError,
+  normalizePostgrestError
+} from '../utils/cloudErrorUtils.js';
 
 // ═══════════════════════════════════════════════════════════════════
 // UUID VA XAVFSIZLIK YORDAMCHILARI
@@ -63,10 +67,11 @@ export function isMissingRpcError(err) {
 export async function callRpcWithFallback(rpcName, rpcArgs, fallbackFn) {
   checkReady();
   if (!_missingRpcSet.has(rpcName)) {
-    const { data, error } = await supabase.rpc(rpcName, rpcArgs);
+    const { data, error, status, statusText } = await supabase.rpc(rpcName, rpcArgs);
     if (!error) return { mode: 'rpc', data };
-    if (!isMissingRpcError(error)) {
-      throw error;
+    const normalizedError = normalizePostgrestError(error, status, statusText);
+    if (!isMissingRpcError(normalizedError)) {
+      throw normalizedError;
     }
     _missingRpcSet.add(rpcName);
   }
@@ -802,42 +807,55 @@ export function fromDBInstallment(row) {
 // ASOSIY BAZA BILAN ALOQA (GENERIC DB OPERATIONS)
 // ═══════════════════════════════════════════════════════════════════
 
-async function upsertRow(table, row) {
+function shouldSuppressRetryableErrorEvent(error, options) {
+  return Boolean(options?.suppressRetryableErrorEvent) && isTransientNetworkError(error);
+}
+
+async function upsertRow(table, row, options = null) {
   checkReady();
-  const { data, error } = await supabase
+  const { data, error, status, statusText } = await supabase
     .from(table)
     .upsert(row, { onConflict: 'store_id,id' })
     .select();
   if (error) {
-    notifySyncEvent('error', { table, action: 'upsert', id: row.id, message: error.message });
-    throw error;
+    const normalizedError = normalizePostgrestError(error, status, statusText);
+    if (!shouldSuppressRetryableErrorEvent(normalizedError, options)) {
+      notifySyncEvent('error', { table, action: 'upsert', id: row.id, message: normalizedError.message });
+    }
+    throw normalizedError;
   }
   return data;
 }
 
-async function deleteRow(table, storeId, id) {
+async function deleteRow(table, storeId, id, options = null) {
   checkReady();
-  const { error } = await supabase
+  const { error, status, statusText } = await supabase
     .from(table)
     .delete()
     .eq('store_id', storeId)
     .eq('id', id);
   if (error) {
-    notifySyncEvent('error', { table, action: 'delete', id, message: error.message });
-    throw error;
+    const normalizedError = normalizePostgrestError(error, status, statusText);
+    if (!shouldSuppressRetryableErrorEvent(normalizedError, options)) {
+      notifySyncEvent('error', { table, action: 'delete', id, message: normalizedError.message });
+    }
+    throw normalizedError;
   }
 }
 
-async function readRows(table, storeId) {
+async function readRows(table, storeId, options = null) {
   checkReady();
-  const { data, error } = await supabase
+  const { data, error, status, statusText } = await supabase
     .from(table)
     .select('*')
     .eq('store_id', storeId)
     .order('updated_at', { ascending: false });
   if (error) {
-    notifySyncEvent('error', { table, action: 'read', message: error.message });
-    throw error;
+    const normalizedError = normalizePostgrestError(error, status, statusText);
+    if (!shouldSuppressRetryableErrorEvent(normalizedError, options)) {
+      notifySyncEvent('error', { table, action: 'read', message: normalizedError.message });
+    }
+    throw normalizedError;
   }
   return data || [];
 }
@@ -880,7 +898,7 @@ function subscribeToTable(table, storeId, callback) {
 // ═══════════════════════════════════════════════════════════════════
 
 export const stores = {
-  async upsert(store, ownerAuthId) {
+  async upsert(store, ownerAuthId, options = null) {
     checkReady();
     if (!isUUID(ownerAuthId)) {
       console.warn('[stores.upsert] ownerAuthId UUID emas, o\'tkazildi:', ownerAuthId);
@@ -898,40 +916,56 @@ export const stores = {
       description: store.description || null,
       updated_at: new Date().toISOString()
     };
-    const { error } = await supabase.from('stores').upsert(row, { onConflict: 'id' });
+    const { error, status, statusText } = await supabase.from('stores').upsert(row, { onConflict: 'id' });
     if (error) {
-      notifySyncEvent('error', { table: 'stores', action: 'upsert', id: store.id, message: error.message });
-      throw error;
+      const normalizedError = normalizePostgrestError(error, status, statusText);
+      if (!shouldSuppressRetryableErrorEvent(normalizedError, options)) {
+        notifySyncEvent('error', { table: 'stores', action: 'upsert', id: store.id, message: normalizedError.message });
+      }
+      throw normalizedError;
     }
   },
 
-  async ensureStore(store, ownerAuthId) {
+  async ensureStore(store, ownerAuthId, options = null) {
     checkReady();
     if (!isUUID(ownerAuthId) || !store || !store.id) {
       return false;
     }
     try {
-      const { data: existing, error: checkError } = await supabase
+      const { data: existing, error: checkError, status, statusText } = await supabase
         .from('stores')
         .select('id, owner_id')
         .eq('id', store.id)
         .maybeSingle();
 
+      // Tarmoq, RLS, ruxsat yoki noaniq query xatosida (jumladan PGRST116)
+      // HECH QACHON mavjud do'kon ustidan stores.upsert chaqirilmaydi.
       if (checkError) {
-        console.warn('[stores.ensureStore] Tekshirish xatosi:', checkError.message);
+        const normalizedCheckError = normalizePostgrestError(checkError, status, statusText);
+        console.warn('[stores.ensureStore] Tekshirish xatosi:', normalizedCheckError.message);
+        if (options?.rethrowError) {
+          throw normalizedCheckError;
+        }
+        return false;
       }
 
       if (!existing) {
-        await stores.upsert(store, ownerAuthId);
+        await stores.upsert(store, ownerAuthId, options);
         return true;
       }
       if (existing.owner_id === ownerAuthId) {
         return true;
       }
       console.warn(`[stores.ensureStore] Do'kon ${store.id} boshqa egaga tegishli (${existing.owner_id})`);
+      if (options?.rethrowError) {
+        throw Object.assign(new Error(`Do‘kon (${store.id}) boshqa egaga tegishli`), { code: '42501' });
+      }
       return false;
     } catch (err) {
       console.error('[stores.ensureStore] Xatolik:', err?.message || err);
+      if (options?.rethrowError) {
+        throw err;
+      }
       return false;
     }
   },
@@ -939,12 +973,12 @@ export const stores = {
   async readOwnerStores(ownerAuthId) {
     checkReady();
     if (!isUUID(ownerAuthId)) return [];
-    const { data, error } = await supabase
+    const { data, error, status, statusText } = await supabase
       .from('stores')
       .select('*')
       .eq('owner_id', ownerAuthId)
       .order('created_at', { ascending: true });
-    if (error) throw error;
+    if (error) throw normalizePostgrestError(error, status, statusText);
     return (data || []).map(row => ({
       id: row.id,
       name: row.name,
@@ -1000,13 +1034,13 @@ export const products = {
         { p_store_id: storeId, p_product: rpcRowPayload },
         async () => {
           // Fallback (agar yangi RPC hali o'rnatilmagan bo'lsa): avval serverdagi metadata.stockGrams ni saqlab olamiz
-          const { data: curRow, error: readErr } = await supabase
+          const { data: curRow, error: readErr, status: readStatus, statusText: readStatusText } = await supabase
             .from('products')
             .select('id, metadata')
             .eq('store_id', storeId)
             .eq('id', dbRow.id)
             .maybeSingle();
-          if (readErr) throw readErr;
+          if (readErr) throw normalizePostgrestError(readErr, readStatus, readStatusText);
           if (!curRow) return { not_found: true };
           const serverMeta = (curRow.metadata && typeof curRow.metadata === 'object' && !Array.isArray(curRow.metadata))
             ? curRow.metadata
@@ -1015,13 +1049,13 @@ export const products = {
           if (serverMeta.stockGrams !== undefined && serverMeta.stockGrams !== null) {
             mergedMeta.stockGrams = serverMeta.stockGrams;
           }
-          const { data: updatedRows, error: updErr } = await supabase
+          const { data: updatedRows, error: updErr, status: updStatus, statusText: updStatusText } = await supabase
             .from('products')
             .update({ ...metadataPatch, metadata: mergedMeta })
             .eq('store_id', storeId)
             .eq('id', dbRow.id)
             .select('id');
-          if (updErr) throw updErr;
+          if (updErr) throw normalizePostgrestError(updErr, updStatus, updStatusText);
           return (Array.isArray(updatedRows) && updatedRows.length > 0)
             ? { ok: true, id: dbRow.id }
             : { not_found: true };
@@ -1032,7 +1066,7 @@ export const products = {
         return rpcData;
       }
     }
-    await upsertRow('products', dbRow);
+    await upsertRow('products', dbRow, options);
   },
   async updateStock(storeId, id, newStock, statusOverride = null, options = null) {
     checkReady();
@@ -1058,12 +1092,12 @@ export const products = {
       });
       updatePatch.metadata = nextMeta;
     }
-    const { error } = await supabase
+    const { error, status: updStatus, statusText: updStatusText } = await supabase
       .from('products')
       .update(updatePatch)
       .eq('store_id', storeId)
       .eq('id', id);
-    if (error) throw error;
+    if (error) throw normalizePostgrestError(error, updStatus, updStatusText);
   },
   async adjustStockAtomic(storeId, id, { delta = undefined, newStock = 0, status = null, storeType = null, product = null, opId = null } = {}) {
     const hasFiniteDelta = delta !== undefined && delta !== null && Number.isFinite(Number(delta));
@@ -1085,11 +1119,11 @@ export const products = {
     await products.updateStock(storeId, id, newStock, status, { storeType, product });
     return { mode: 'direct', data: { ok: true, id } };
   },
-  async delete(storeId, id) {
-    await deleteRow('products', storeId, id);
+  async delete(storeId, id, options = null) {
+    await deleteRow('products', storeId, id, options);
   },
-  async read(storeId) {
-    const rows = await readRows('products', storeId);
+  async read(storeId, options = null) {
+    const rows = await readRows('products', storeId, options);
     return rows.map(fromDBProduct);
   },
   subscribe(storeId, callback) {
@@ -1100,14 +1134,14 @@ export const products = {
 };
 
 export const sales = {
-  async upsert(storeId, sale) {
-    await upsertRow('sales', toDBSale(sale, storeId));
+  async upsert(storeId, sale, options = null) {
+    await upsertRow('sales', toDBSale(sale, storeId), options);
   },
-  async delete(storeId, id) {
-    await deleteRow('sales', storeId, id);
+  async delete(storeId, id, options = null) {
+    await deleteRow('sales', storeId, id, options);
   },
-  async read(storeId) {
-    const rows = await readRows('sales', storeId);
+  async read(storeId, options = null) {
+    const rows = await readRows('sales', storeId, options);
     return rows.map(fromDBSale);
   },
   subscribe(storeId, callback) {
@@ -1118,17 +1152,17 @@ export const sales = {
 };
 
 export const debts = {
-  async upsert(storeId, debt) {
-    await upsertRow('debts', toDBDebt(debt, storeId));
+  async upsert(storeId, debt, options = null) {
+    await upsertRow('debts', toDBDebt(debt, storeId), options);
   },
-  async delete(storeId, id) {
-    await deleteRow('debts', storeId, id);
+  async delete(storeId, id, options = null) {
+    await deleteRow('debts', storeId, id, options);
   },
-  async addPayment(storeId, debtId, paymentData) {
+  async addPayment(storeId, debtId, paymentData, options = null) {
     checkReady();
     // 1. FK (store_id, debt_id) -> debt_payments dan oldin asosiy qarz qatorini kafolatlash
     if (paymentData.updatedDebt) {
-      await debts.upsert(storeId, paymentData.updatedDebt);
+      await debts.upsert(storeId, paymentData.updatedDebt, options);
     }
 
     // 2. debt_payments jadvaliga idempotent UUID bilan kiritish (retry da takrorlanmasligi uchun)
@@ -1144,15 +1178,15 @@ export const debts = {
       collector_id: safeUUID(paymentData.collectorId),
       collector_name: paymentData.collectorName || null
     };
-    const { error: payErr } = await supabase
+    const { error: payErr, status: payStatus, statusText: payStatusText } = await supabase
       .from('debt_payments')
       .upsert(paymentRow, { onConflict: 'id', ignoreDuplicates: true });
     if (payErr && String(payErr.code || '') !== '23505') {
-      throw payErr;
+      throw normalizePostgrestError(payErr, payStatus, payStatusText);
     }
   },
-  async read(storeId) {
-    const rows = await readRows('debts', storeId);
+  async read(storeId, options = null) {
+    const rows = await readRows('debts', storeId, options);
     return rows.map(fromDBDebt);
   },
   subscribe(storeId, callback) {
@@ -1163,23 +1197,23 @@ export const debts = {
 };
 
 export const orders = {
-  async upsert(storeId, order) {
-    await upsertRow('orders', toDBOrder(order, storeId));
+  async upsert(storeId, order, options = null) {
+    await upsertRow('orders', toDBOrder(order, storeId), options);
   },
   async updateStatus(storeId, id, status) {
     checkReady();
-    const { error } = await supabase
+    const { error, status: httpStatus, statusText } = await supabase
       .from('orders')
       .update({ status: StatusMappers.order.toDB(status), updated_at: new Date().toISOString() })
       .eq('store_id', storeId)
       .eq('id', id);
-    if (error) throw error;
+    if (error) throw normalizePostgrestError(error, httpStatus, statusText);
   },
-  async delete(storeId, id) {
-    await deleteRow('orders', storeId, id);
+  async delete(storeId, id, options = null) {
+    await deleteRow('orders', storeId, id, options);
   },
-  async read(storeId) {
-    const rows = await readRows('orders', storeId);
+  async read(storeId, options = null) {
+    const rows = await readRows('orders', storeId, options);
     return rows.map(fromDBOrder);
   },
   subscribe(storeId, callback) {
@@ -1190,8 +1224,8 @@ export const orders = {
 };
 
 export const rentals = {
-  async upsert(storeId, rental) {
-    await upsertRow('rentals', toDBRental(rental, storeId));
+  async upsert(storeId, rental, options = null) {
+    await upsertRow('rentals', toDBRental(rental, storeId), options);
   },
   async updateStatus(storeId, id, status, returnedDate = null) {
     checkReady();
@@ -1200,18 +1234,18 @@ export const rentals = {
       updated_at: new Date().toISOString()
     };
     if (returnedDate) updateData.returned_date = returnedDate;
-    const { error } = await supabase
+    const { error, status: httpStatus, statusText } = await supabase
       .from('rentals')
       .update(updateData)
       .eq('store_id', storeId)
       .eq('id', id);
-    if (error) throw error;
+    if (error) throw normalizePostgrestError(error, httpStatus, statusText);
   },
-  async delete(storeId, id) {
-    await deleteRow('rentals', storeId, id);
+  async delete(storeId, id, options = null) {
+    await deleteRow('rentals', storeId, id, options);
   },
-  async read(storeId) {
-    const rows = await readRows('rentals', storeId);
+  async read(storeId, options = null) {
+    const rows = await readRows('rentals', storeId, options);
     return rows.map(fromDBRental);
   },
   subscribe(storeId, callback) {
@@ -1222,14 +1256,14 @@ export const rentals = {
 };
 
 export const installmentContracts = {
-  async upsert(storeId, contract) {
-    await upsertRow('installment_contracts', toDBInstallment(contract, storeId));
+  async upsert(storeId, contract, options = null) {
+    await upsertRow('installment_contracts', toDBInstallment(contract, storeId), options);
   },
-  async addPayment(storeId, contractId, paymentData) {
+  async addPayment(storeId, contractId, paymentData, options = null) {
     checkReady();
     // 1. FK (store_id, contract_id) -> asosiy shartnomani birinchi yangilash/kafolatlash
     if (paymentData.updatedContract) {
-      await installmentContracts.upsert(storeId, paymentData.updatedContract);
+      await installmentContracts.upsert(storeId, paymentData.updatedContract, options);
     }
 
     // 2. installment_payments jadvaliga idempotent UUID bilan yozish
@@ -1245,27 +1279,27 @@ export const installmentContracts = {
       collector_id: safeUUID(paymentData.collectedById),
       collector_name: paymentData.collectedBy || null
     };
-    const { error: payErr } = await supabase
+    const { error: payErr, status: payStatus, statusText: payStatusText } = await supabase
       .from('installment_payments')
       .upsert(payRow, { onConflict: 'id', ignoreDuplicates: true });
     if (payErr && String(payErr.code || '') !== '23505') {
-      throw payErr;
+      throw normalizePostgrestError(payErr, payStatus, payStatusText);
     }
   },
   async updateStatus(storeId, id, status) {
     checkReady();
-    const { error } = await supabase
+    const { error, status: httpStatus, statusText } = await supabase
       .from('installment_contracts')
       .update({ status: StatusMappers.installment.toDB(status), updated_at: new Date().toISOString() })
       .eq('store_id', storeId)
       .eq('id', id);
-    if (error) throw error;
+    if (error) throw normalizePostgrestError(error, httpStatus, statusText);
   },
-  async delete(storeId, id) {
-    await deleteRow('installment_contracts', storeId, id);
+  async delete(storeId, id, options = null) {
+    await deleteRow('installment_contracts', storeId, id, options);
   },
-  async read(storeId) {
-    const rows = await readRows('installment_contracts', storeId);
+  async read(storeId, options = null) {
+    const rows = await readRows('installment_contracts', storeId, options);
     return rows.map(fromDBInstallment);
   },
   subscribe(storeId, callback) {
@@ -1371,20 +1405,20 @@ export const activities = {
       created_at: new Date().toISOString()
     };
     // ignoreDuplicates: true -> retries DO NOT trigger ON CONFLICT DO UPDATE (activities has no UPDATE RLS policy)
-    const { error } = await supabase
+    const { error, status, statusText } = await supabase
       .from('activities')
       .upsert(row, { onConflict: 'store_id,id', ignoreDuplicates: true });
-    if (error && String(error.code || '') !== '23505') throw error;
+    if (error && String(error.code || '') !== '23505') throw normalizePostgrestError(error, status, statusText);
   },
   async read(storeId) {
     checkReady();
-    const { data, error } = await supabase
+    const { data, error, status, statusText } = await supabase
       .from('activities')
       .select('*')
       .eq('store_id', storeId)
       .order('timestamp_ms', { ascending: false })
       .limit(200);
-    if (error) throw error;
+    if (error) throw normalizePostgrestError(error, status, statusText);
     return (data || []).map(fromDBActivity);
   },
   subscribe(storeId, callback) {
@@ -1397,12 +1431,12 @@ export const activities = {
 export const storeEmployees = {
   async read(storeId) {
     checkReady();
-    const { data, error } = await supabase
+    const { data, error, status, statusText } = await supabase
       .from('store_employees')
       .select('*')
       .eq('store_id', storeId)
       .order('joined_at', { ascending: true });
-    if (error) throw error;
+    if (error) throw normalizePostgrestError(error, status, statusText);
     return data || [];
   },
   async updateRole(storeId, emp, newRole) {
@@ -1421,8 +1455,8 @@ export const storeEmployees = {
     } else {
       return { updated: 0 };
     }
-    const { data, error } = await query.select();
-    if (error) throw error;
+    const { data, error, status, statusText } = await query.select();
+    if (error) throw normalizePostgrestError(error, status, statusText);
     return { updated: (data || []).length };
   }
 };
@@ -1449,7 +1483,7 @@ export function formatRpcStockUpdates(stockUpdates = []) {
   });
 }
 
-export async function upsertSaleWithStock(storeId, sale, stockUpdates = []) {
+export async function upsertSaleWithStock(storeId, sale, stockUpdates = [], options = null) {
   return callRpcWithFallback(
     'pos_upsert_sale_with_stock_rpc',
     {
@@ -1458,7 +1492,7 @@ export async function upsertSaleWithStock(storeId, sale, stockUpdates = []) {
       p_stock_updates: formatRpcStockUpdates(stockUpdates)
     },
     async () => {
-      await sales.upsert(storeId, sale);
+      await sales.upsert(storeId, sale, options);
       if (Array.isArray(stockUpdates) && stockUpdates.length > 0) {
         await Promise.all(
           stockUpdates.map(u => products.updateStock(storeId, u.id, u.newStock, u.status || null, { storeType: u.storeType, product: u.product }))
@@ -1469,19 +1503,20 @@ export async function upsertSaleWithStock(storeId, sale, stockUpdates = []) {
   );
 }
 
-export async function cancelSaleWithStock(storeId, saleId, stockUpdates = [], opId = null, clientOverride = null) {
+export async function cancelSaleWithStock(storeId, saleId, stockUpdates = [], opId = null, clientOverride = null, options = null) {
   const client = clientOverride || supabase;
   if (!clientOverride) {
     checkReady();
   }
-  const { data, error } = await client.rpc('pos_cancel_sale_with_stock_rpc', {
+  const { data, error, status, statusText } = await client.rpc('pos_cancel_sale_with_stock_rpc', {
     p_store_id: storeId,
     p_sale_id: saleId,
     p_stock_updates: formatRpcStockUpdates(stockUpdates),
     p_op_id: opId || null
   });
   if (error) {
-    if (isMissingRpcError(error)) {
+    const normalizedError = normalizePostgrestError(error, status, statusText);
+    if (isMissingRpcError(normalizedError)) {
       const migErr = new Error(
         "Savdoni atomik bekor qilish uchun server migratsiyasi (pos_cancel_sale_with_stock_rpc) o'rnatilmagan. Hech qanday server ma'lumoti o'zgartirilmadi."
       );
@@ -1490,13 +1525,15 @@ export async function cancelSaleWithStock(storeId, saleId, stockUpdates = [], op
       notifySyncEvent('error', { table: 'sales', action: 'cancel', id: saleId, message: migErr.message });
       throw migErr;
     }
-    notifySyncEvent('error', { table: 'sales', action: 'cancel', id: saleId, message: error.message });
-    throw error;
+    if (!shouldSuppressRetryableErrorEvent(normalizedError, options)) {
+      notifySyncEvent('error', { table: 'sales', action: 'cancel', id: saleId, message: normalizedError.message });
+    }
+    throw normalizedError;
   }
   return { mode: 'rpc', data };
 }
 
-export async function upsertRentalWithStock(storeId, rental, stockUpdates = []) {
+export async function upsertRentalWithStock(storeId, rental, stockUpdates = [], options = null) {
   return callRpcWithFallback(
     'pos_upsert_rental_with_stock_rpc',
     {
@@ -1505,7 +1542,7 @@ export async function upsertRentalWithStock(storeId, rental, stockUpdates = []) 
       p_stock_updates: formatRpcStockUpdates(stockUpdates)
     },
     async () => {
-      await rentals.upsert(storeId, rental);
+      await rentals.upsert(storeId, rental, options);
       if (Array.isArray(stockUpdates) && stockUpdates.length > 0) {
         await Promise.all(stockUpdates.map(u => products.updateStock(storeId, u.id, u.newStock, u.status || null, { storeType: u.storeType, product: u.product })));
       }
@@ -1514,7 +1551,7 @@ export async function upsertRentalWithStock(storeId, rental, stockUpdates = []) 
   );
 }
 
-export async function deleteRentalWithStock(storeId, rentalId, stockUpdates = []) {
+export async function deleteRentalWithStock(storeId, rentalId, stockUpdates = [], options = null) {
   return callRpcWithFallback(
     'pos_delete_rental_with_stock_rpc',
     {
@@ -1523,7 +1560,7 @@ export async function deleteRentalWithStock(storeId, rentalId, stockUpdates = []
       p_stock_updates: formatRpcStockUpdates(stockUpdates)
     },
     async () => {
-      await rentals.delete(storeId, rentalId);
+      await rentals.delete(storeId, rentalId, options);
       if (Array.isArray(stockUpdates) && stockUpdates.length > 0) {
         await Promise.all(stockUpdates.map(u => products.updateStock(storeId, u.id, u.newStock, u.status || null, { storeType: u.storeType, product: u.product })));
       }
@@ -1532,7 +1569,7 @@ export async function deleteRentalWithStock(storeId, rentalId, stockUpdates = []
   );
 }
 
-export async function upsertInstallmentWithRelated(storeId, contract, { initialSale = null, relatedSales = [], stockUpdates = [] } = {}) {
+export async function upsertInstallmentWithRelated(storeId, contract, { initialSale = null, relatedSales = [], stockUpdates = [] } = {}, options = null) {
   return callRpcWithFallback(
     'pos_installment_contract_op_rpc',
     {
@@ -1545,12 +1582,12 @@ export async function upsertInstallmentWithRelated(storeId, contract, { initialS
       p_stock_updates: formatRpcStockUpdates(stockUpdates)
     },
     async () => {
-      await installmentContracts.upsert(storeId, contract);
+      await installmentContracts.upsert(storeId, contract, options);
       if (initialSale) {
-        await sales.upsert(storeId, initialSale);
+        await sales.upsert(storeId, initialSale, options);
       }
       if (Array.isArray(relatedSales) && relatedSales.length > 0) {
-        await Promise.all(relatedSales.map(s => sales.upsert(storeId, s)));
+        await Promise.all(relatedSales.map(s => sales.upsert(storeId, s, options)));
       }
       if (Array.isArray(stockUpdates) && stockUpdates.length > 0) {
         await Promise.all(stockUpdates.map(u => products.updateStock(storeId, u.id, u.newStock, u.status || null, { storeType: u.storeType, product: u.product })));
@@ -1579,14 +1616,14 @@ export async function createPublicStorefrontOrder(storeId, order) {
 }
 
 export const expenses = {
-  async upsert(storeId, expense) {
-    await upsertRow('expenses', toDBExpense(expense, storeId));
+  async upsert(storeId, expense, options = null) {
+    await upsertRow('expenses', toDBExpense(expense, storeId), options);
   },
-  async delete(storeId, id) {
-    await deleteRow('expenses', storeId, id);
+  async delete(storeId, id, options = null) {
+    await deleteRow('expenses', storeId, id, options);
   },
-  async read(storeId) {
-    const rows = await readRows('expenses', storeId);
+  async read(storeId, options = null) {
+    const rows = await readRows('expenses', storeId, options);
     return rows.map(fromDBExpense);
   },
   subscribe(storeId, callback) {
@@ -1638,14 +1675,14 @@ export function fromDBPromotion(row) {
 }
 
 export const productPromotions = {
-  async upsert(storeId, promo) {
-    await upsertRow('product_promotions', toDBPromotion(promo, storeId));
+  async upsert(storeId, promo, options = null) {
+    await upsertRow('product_promotions', toDBPromotion(promo, storeId), options);
   },
-  async delete(storeId, id) {
-    await deleteRow('product_promotions', storeId, id);
+  async delete(storeId, id, options = null) {
+    await deleteRow('product_promotions', storeId, id, options);
   },
-  async read(storeId) {
-    const rows = await readRows('product_promotions', storeId);
+  async read(storeId, options = null) {
+    const rows = await readRows('product_promotions', storeId, options);
     return rows.map(fromDBPromotion);
   },
   subscribe(storeId, callback) {
@@ -1658,8 +1695,12 @@ export const productPromotions = {
 // ═══════════════════════════════════════════════════════════════════
 // BULK LOAD (Owner va Employee uchun yagona kirish nuqtasi)
 // ═══════════════════════════════════════════════════════════════════
-export async function loadStoreData(storeId) {
+export async function loadStoreData(storeId, options = null) {
   checkReady();
+  // loadStoreData barcha jadvallarni Promise.allSettled orqali o'qiydi va xatolarni cloud.errors
+  // obyektida yuqori qatlamga qaytaradi; shuning uchun sukut bo'yicha vaqtinchalik tarmoq
+  // xatolarida 8 ta parallel qizil toast chiqarmasdan (cloud.errors saqlangan holda) ishlaydi.
+  const readOpts = { suppressRetryableErrorEvent: true, ...(options || {}) };
   const [
     cloudProducts,
     cloudSales,
@@ -1671,16 +1712,44 @@ export async function loadStoreData(storeId) {
     cloudExpenses,
     cloudPromotions
   ] = await Promise.allSettled([
-    products.read(storeId),
-    sales.read(storeId),
-    debts.read(storeId),
-    orders.read(storeId),
-    rentals.read(storeId),
-    installmentContracts.read(storeId),
+    products.read(storeId, readOpts),
+    sales.read(storeId, readOpts),
+    debts.read(storeId, readOpts),
+    orders.read(storeId, readOpts),
+    rentals.read(storeId, readOpts),
+    installmentContracts.read(storeId, readOpts),
     activities.read(storeId),
-    expenses.read(storeId),
-    productPromotions.read(storeId)
+    expenses.read(storeId, readOpts),
+    productPromotions.read(storeId, readOpts)
   ]);
+
+  const toErrorDetail = (settled) => {
+    if (settled.status !== 'rejected') return null;
+    const r = settled.reason;
+    if (!r) return { message: 'Bulutdan o‘qishda noma’lum xatolik' };
+    if (typeof r === 'string') return { message: r };
+    return {
+      message: r.message || String(r),
+      ...(r.code !== undefined && r.code !== null && r.code !== '' ? { code: r.code } : {}),
+      ...(r.status !== undefined && r.status !== null && r.status !== '' ? { status: r.status } : {}),
+      ...(r.statusText ? { statusText: r.statusText } : {}),
+      ...(r.details !== undefined && r.details !== null ? { details: r.details } : {}),
+      ...(r.hint !== undefined && r.hint !== null ? { hint: r.hint } : {}),
+      ...(r.name ? { name: r.name } : {})
+    };
+  };
+
+  const errorDetails = {
+    products: toErrorDetail(cloudProducts),
+    sales: toErrorDetail(cloudSales),
+    debts: toErrorDetail(cloudDebts),
+    orders: toErrorDetail(cloudOrders),
+    rentals: toErrorDetail(cloudRentals),
+    installments: toErrorDetail(cloudInstallments),
+    activities: toErrorDetail(cloudActivities),
+    expenses: toErrorDetail(cloudExpenses),
+    promotions: toErrorDetail(cloudPromotions)
+  };
 
   return {
     products: cloudProducts.status === 'fulfilled' ? cloudProducts.value : null,
@@ -1693,16 +1762,17 @@ export async function loadStoreData(storeId) {
     expenses: cloudExpenses.status === 'fulfilled' ? cloudExpenses.value : null,
     promotions: cloudPromotions.status === 'fulfilled' ? cloudPromotions.value : null,
     errors: {
-      products: cloudProducts.status === 'rejected' ? cloudProducts.reason?.message : null,
-      sales: cloudSales.status === 'rejected' ? cloudSales.reason?.message : null,
-      debts: cloudDebts.status === 'rejected' ? cloudDebts.reason?.message : null,
-      orders: cloudOrders.status === 'rejected' ? cloudOrders.reason?.message : null,
-      rentals: cloudRentals.status === 'rejected' ? cloudRentals.reason?.message : null,
-      installments: cloudInstallments.status === 'rejected' ? cloudInstallments.reason?.message : null,
-      activities: cloudActivities.status === 'rejected' ? cloudActivities.reason?.message : null,
-      expenses: cloudExpenses.status === 'rejected' ? cloudExpenses.reason?.message : null,
-      promotions: cloudPromotions.status === 'rejected' ? cloudPromotions.reason?.message : null
-    }
+      products: errorDetails.products?.message || null,
+      sales: errorDetails.sales?.message || null,
+      debts: errorDetails.debts?.message || null,
+      orders: errorDetails.orders?.message || null,
+      rentals: errorDetails.rentals?.message || null,
+      installments: errorDetails.installments?.message || null,
+      activities: errorDetails.activities?.message || null,
+      expenses: errorDetails.expenses?.message || null,
+      promotions: errorDetails.promotions?.message || null
+    },
+    errorDetails
   };
 }
 
